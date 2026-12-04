@@ -5,6 +5,9 @@ on:
     branches: ["main"]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -32,7 +35,7 @@ jobs:
 
       - name: Add Android platform & sync Capacitor
         run: |
-          npm install @capacitor/android
+          npm install @capacitor/android@^7.1.0
           npx cap add android || true
           npx cap sync android
 
@@ -40,8 +43,22 @@ jobs:
         working-directory: android
         run: ./gradlew assembleDebug
 
-      - name: Upload Android APK
+      - name: Copy APK with clean filename
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk PawRelay-Android.apk
+
+      - name: Upload Android APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: PawRelay-Android-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: PawRelay-Android.apk
+
+      - name: Publish APK to GitHub Release (Public Direct Download)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes || true
+          git tag -f latest
+          git push -f origin latest
+          gh release create latest PawRelay-Android.apk \
+            --title "PawRelay Android App (APK)" \
+            --notes "Standalone Android APK generated via Capacitor. Download and install on Android devices."

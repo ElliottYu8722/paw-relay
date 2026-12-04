@@ -335,9 +335,18 @@ export function AppShell() {
                 <p className="font-semibold text-slate-900">iPhone（iOS Safari 直接安裝）</p>
                 <p>用 Safari 開啟上方網址 → 點擊底部「分享」圖示 → 選擇「加入主畫面」，即可成為獨立全螢幕 iOS App。</p>
               </div>
-              <div className="rounded-xl border border-slate-200/80 p-3.5 space-y-1">
-                <p className="font-semibold text-slate-900">Android（Chrome 安裝或下載 APK）</p>
-                <p>用 Chrome 開啟網址 → 點選右上角選單「安裝應用程式」，或由 GitHub Actions 產出獨立 Android `.apk` 檔案安裝。</p>
+              <div className="rounded-xl border border-slate-200/80 p-3.5 space-y-2">
+                <p className="font-semibold text-slate-900">Android（Chrome 安裝或下載獨立 APK）</p>
+                <p>用 Chrome 開啟網址 → 點選右上角「安裝應用程式」，或直接下載獨立編譯的 Android `.apk` 安裝檔：</p>
+                <a
+                  href="https://github.com/ElliottYu8722/paw-relay/releases/latest/download/PawRelay-Android.apk"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-brand-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-800 transition"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  下載 PawRelay-Android.apk
+                </a>
               </div>
             </div>
           </div>

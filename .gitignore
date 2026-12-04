@@ -1,0 +1,33 @@
+# Dependencies
+/node_modules
+/.pnp
+.pnp.*
+
+# Next.js
+/.next/
+/out/
+
+# Production
+/build
+
+# Local env files
+.env
+.env*.local
+
+# Debug & OS
+npm-debug.log*
+.DS_Store
+*.pem
+
+# TypeScript
+*.tsbuildinfo
+next-env.d.ts
+
+# Copyrighted textbooks & raw private datasets (NEVER commit)
+*.pdf
+/textbooks/
+/教科書/
+
+# Mobile native builds
+/android/app/build/
+/ios/App/Pods/

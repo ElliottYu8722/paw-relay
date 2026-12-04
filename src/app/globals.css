@@ -1,0 +1,39 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    background-color: #FCFAF6;
+    color: #162B28;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    background-color: #FCFAF6;
+    font-feature-settings: "tnum" on, "lnum" on;
+  }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes subtlePop {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-pop {
+  animation: subtlePop 0.25s ease-out both;
+}

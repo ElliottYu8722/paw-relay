@@ -1,0 +1,18 @@
+{
+  "name": "PawRelay 毛護接力 — AI 寵物全週期照護與獸醫實證協作",
+  "short_name": "PawRelay",
+  "description": "同一份寵物健康檔，貫穿就醫前急診分級、就醫中 30 秒交接與最新期刊檢索、診後用藥防重複與慢性病照護。",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FCFAF6",
+  "theme_color": "#105851",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

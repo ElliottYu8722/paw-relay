@@ -4,14 +4,16 @@
 
 @layer base {
   html {
-    background-color: #FCFAF6;
-    color: #162B28;
+    background-color: #F8FAFC;
+    color: #09090B;
     -webkit-tap-highlight-color: transparent;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   body {
-    background-color: #FCFAF6;
-    font-feature-settings: "tnum" on, "lnum" on;
+    background-color: #F8FAFC;
+    font-feature-settings: "tnum" on, "lnum" on, "cv02" on;
   }
 }
 
@@ -23,10 +25,10 @@
   scrollbar-width: none;
 }
 
-@keyframes subtlePop {
+@keyframes fadeSlide {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
@@ -34,6 +36,6 @@
   }
 }
 
-.animate-pop {
-  animation: subtlePop 0.25s ease-out both;
+.animate-fade {
+  animation: fadeSlide 0.2s ease-out both;
 }

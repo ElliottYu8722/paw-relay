@@ -9,43 +9,31 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        ivory: {
-          50: "#FCFAF6",
-          100: "#F7F3EB",
-          200: "#EFE8DA",
-        },
-        tealcare: {
-          50: "#EFFAF8",
-          100: "#D5F2EC",
-          200: "#AEE4DA",
-          500: "#1D8A7E",
-          600: "#146E65",
-          700: "#105851",
-          800: "#0E4641",
-          900: "#0B3734",
-        },
-        triage: {
-          red: "#D9383A",
-          redBg: "#FEF2F2",
-          amber: "#D9820B",
-          amberBg: "#FFFBEB",
-          green: "#168A56",
-          greenBg: "#ECFDF5",
+        brand: {
+          50: "#F0FDFA",
+          100: "#CCFBF1",
+          200: "#99F6E4",
+          500: "#14B8A6",
+          600: "#0D9488",
+          700: "#0F766E",
+          800: "#115E59",
+          900: "#134E4A",
         },
       },
       fontFamily: {
         sans: [
-          "var(--font-noto-sans-tc)",
           "-apple-system",
           "BlinkMacSystemFont",
+          "SF Pro Text",
           "PingFang TC",
+          "Noto Sans TC",
           "Microsoft JhengHei",
           "sans-serif",
         ],
       },
       boxShadow: {
-        soft: "0 2px 14px -2px rgba(15, 52, 48, 0.06), 0 1px 4px -1px rgba(15, 52, 48, 0.04)",
-        card: "0 8px 30px -6px rgba(15, 52, 48, 0.08), 0 2px 8px -2px rgba(15, 52, 48, 0.04)",
+        hairline: "0 1px 2px rgba(15, 23, 42, 0.04)",
+        elevated: "0 4px 20px -4px rgba(15, 23, 42, 0.07), 0 1px 3px rgba(15, 23, 42, 0.04)",
       },
     },
   },

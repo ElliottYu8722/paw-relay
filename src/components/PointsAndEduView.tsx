@@ -4,11 +4,10 @@ import React, { useMemo, useState } from "react";
 import {
   Award,
   BookOpen,
+  Check,
   CheckCircle2,
-  HeartHandshake,
   Info,
   ShieldCheck,
-  Sparkles,
 } from "lucide-react";
 import { EDU_ARTICLES } from "@/data/demoData";
 import { useAppStore } from "@/lib/store";
@@ -47,7 +46,7 @@ export function PointsAndEduView() {
         setQuizFeedback({
           passed: false,
           wrongParagraphIndex: q.sourceParagraphIndex,
-          message: `有題目尚待釐清：${q.explanation}（已為您高亮對應原文段落）`,
+          message: `${q.explanation}（已於上方高亮對應原文段落）`,
         });
         return;
       }
@@ -55,58 +54,58 @@ export function PointsAndEduView() {
 
     setQuizFeedback({
       passed: true,
-      message: `太棒了！全部答對，已核實發放共好健康點數 +${activeArticle.points} 點。`,
+      message: `全部答對，已核實發放共好健康點數 +${activeArticle.points} 點。`,
     });
     completeEduQuiz(activeArticle.id, activeArticle.title, activeArticle.points);
   };
 
   return (
-    <div className="space-y-4 animate-pop">
-      {/* Points Balance Hero */}
-      <div className="rounded-3xl bg-gradient-to-br from-tealcare-900 via-tealcare-800 to-emerald-900 p-5 text-white shadow-card">
-        <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className="space-y-5 animate-fade">
+      {/* Points Summary Card */}
+      <section className="rounded-2xl bg-zinc-950 border border-zinc-800 p-5 sm:p-6 text-white shadow-elevated space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-3 py-1 text-[11px] font-medium text-tealcare-100">
-              <HeartHandshake className="h-3.5 w-3.5" />
-              共好健康點數・提升診後與慢性病配合度
-            </span>
-            <div className="mt-2 flex items-baseline gap-2">
-              <span className="text-4xl font-bold tracking-tight">{totalPoints}</span>
-              <span className="text-sm text-tealcare-200 font-medium">共好點數</span>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+              Co-Wellbeing Health Points
+            </p>
+            <div className="mt-2 flex items-baseline gap-2.5">
+              <span className="text-4xl font-semibold tracking-tight tabular-nums">
+                {totalPoints}
+              </span>
+              <span className="text-xs text-zinc-400 font-medium">已核實共好點數</span>
             </div>
           </div>
-          <div className="rounded-2xl bg-black/25 px-3.5 py-2 text-[11px] text-tealcare-100 space-y-0.5 max-w-xs">
-            <p className="font-bold text-white">核心原則（不折損醫療專業價值）</p>
-            <p>✓ 準時回診、按時給藥、居家監測、衛教學習累點</p>
-            <p>✕ 明確排除捐款換點，避免資源不平等</p>
+          <div className="rounded-xl bg-zinc-900 border border-zinc-800 px-4 py-3 text-[11px] text-zinc-300 space-y-1 max-w-xs">
+            <p className="font-semibold text-white">制度核心原則</p>
+            <p>・準時回診、按時給藥、居家監測與衛教學習累點</p>
+            <p>・明確排除捐款換點，不要求院所調降專業診療費</p>
           </div>
         </div>
 
-        <div className="mt-4 rounded-2xl bg-white/10 border border-white/15 px-3.5 py-2.5 text-[11px] text-tealcare-50 flex items-start gap-2">
-          <Info className="h-4 w-4 shrink-0 mt-0.5 text-amber-300" />
+        <div className="rounded-xl bg-zinc-900/90 border border-zinc-800 px-3.5 py-2.5 text-[11px] text-zinc-400 flex items-start gap-2">
+          <Info className="h-3.5 w-3.5 shrink-0 mt-0.5 text-zinc-500" />
           <span>
-            <strong>提案制度構想（待驗證）：</strong>
-            點數折抵未來自付醫療費之兌換金擬由合作夥伴、贊助者或保險提撥，絕不要求院所調降專業診療費；相關資金流與法規尚待檢視，目前僅為規則與核實流程示意。
+            提案構想（待驗證）：醫療自付額折抵兌換金擬由合作夥伴、贊助者或保險提撥；相關資金流與法規尚待檢視，目前僅為核實規則示意。
           </span>
         </div>
-      </div>
+      </section>
 
-      {/* Interactive Vet-Reviewed Education + Quiz */}
-      <div className="rounded-3xl bg-white p-5 shadow-soft border border-ivory-200 space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-sm font-bold text-tealcare-900 flex items-center gap-1.5">
-              <BookOpen className="h-4 w-4 text-tealcare-600" />
-              零門檻衛教學習＆理解小測驗（在家就能累點）
-            </h3>
-            <p className="text-[11px] text-slate-500">
-              題目與解說皆嚴格取材自經獸醫師審閱之原文，不新增醫療建議；每篇限領一次。
-            </p>
-          </div>
+      {/* Vet-Reviewed Education + Quiz */}
+      <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-5">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-700">
+            Vet-Reviewed Micro-Learning
+          </p>
+          <h3 className="text-base font-semibold text-slate-950 mt-0.5 flex items-center gap-2">
+            <BookOpen className="h-4 w-4 text-brand-700" strokeWidth={1.75} />
+            零門檻衛教閱讀與理解小測驗
+          </h3>
+          <p className="text-xs text-slate-500 mt-0.5">
+            題目嚴格取材自經獸醫師審閱之原文，不新增醫療建議；每篇限領一次。
+          </p>
         </div>
 
-        {/* Article Picker */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           {EDU_ARTICLES.map((art) => {
             const active = art.id === activeArticle.id;
             const done = completedEduIds.includes(art.id);
@@ -118,60 +117,63 @@ export function PointsAndEduView() {
                   setSelectedAnswers({});
                   setQuizFeedback(null);
                 }}
-                className={`rounded-2xl border p-3 text-left transition ${
+                className={`rounded-xl border p-3.5 text-left transition ${
                   active
-                    ? "border-tealcare-600 bg-tealcare-50 ring-2 ring-tealcare-200"
-                    : "border-slate-200 bg-ivory-50 hover:border-tealcare-300"
+                    ? "border-slate-900 bg-slate-50 ring-1 ring-slate-900"
+                    : "border-slate-200/80 bg-white hover:border-slate-300"
                 }`}
               >
-                <div className="flex items-center justify-between text-[10px] mb-1">
-                  <span className="font-bold text-tealcare-800">{art.category}</span>
+                <div className="flex items-center justify-between text-[10px] mb-1.5">
+                  <span className="font-semibold text-slate-500">{art.category}</span>
                   {done ? (
-                    <span className="text-emerald-700 font-bold">已領 +{art.points} ✓</span>
+                    <span className="inline-flex items-center gap-0.5 text-emerald-700 font-semibold">
+                      <Check className="h-3 w-3" /> +{art.points}
+                    </span>
                   ) : (
-                    <span className="text-amber-700 font-bold">+{art.points} 點</span>
+                    <span className="text-brand-700 font-semibold tabular-nums">+{art.points} 點</span>
                   )}
                 </div>
-                <p className="text-xs font-bold text-slate-900 line-clamp-2">{art.title}</p>
+                <p className="text-xs font-semibold text-slate-900 line-clamp-2 leading-snug">
+                  {art.title}
+                </p>
               </button>
             );
           })}
         </div>
 
-        {/* Article Body */}
-        <div className="rounded-2xl bg-ivory-50 p-4 border border-ivory-200 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-            <span className="font-bold text-tealcare-900 text-sm">{activeArticle.title}</span>
-            <span>{activeArticle.reviewedBy}・約 {activeArticle.readTimeMin} 分鐘</span>
+        <div className="rounded-xl bg-slate-50/80 border border-slate-200/70 p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/70">
+            <span className="font-semibold text-slate-950 text-sm">{activeArticle.title}</span>
+            <span className="text-[11px] text-slate-400">
+              {activeArticle.reviewedBy}・約 {activeArticle.readTimeMin} 分鐘
+            </span>
           </div>
           {activeArticle.paragraphs.map((p, idx) => {
             const highlighted = quizFeedback?.wrongParagraphIndex === idx;
             return (
               <p
                 key={idx}
-                className={`text-xs leading-relaxed rounded-xl p-2 transition ${
+                className={`text-xs leading-relaxed rounded-lg p-2.5 transition ${
                   highlighted
-                    ? "bg-amber-100 border border-amber-300 text-amber-950 font-medium"
-                    : "text-slate-700"
+                    ? "bg-amber-50 border border-amber-300 text-amber-950 font-medium"
+                    : "text-slate-600"
                 }`}
               >
-                {highlighted && <span className="font-bold mr-1">👉 [對應重點段落]</span>}
+                {highlighted && (
+                  <span className="font-semibold text-amber-800 mr-1.5">[對應原文段落]</span>
+                )}
                 {p}
               </p>
             );
           })}
         </div>
 
-        {/* 3-Question Quiz */}
         <div className="space-y-3">
-          <p className="text-xs font-bold text-tealcare-900 flex items-center gap-1.5">
-            <Sparkles className="h-3.5 w-3.5 text-tealcare-600" />
-            理解小測驗（全對即自動核實 +{activeArticle.points} 點）
-          </p>
           {activeArticle.quiz.map((q, qIdx) => (
-            <div key={q.id} className="rounded-2xl border border-slate-200 p-3.5 space-y-2">
-              <p className="text-xs font-bold text-slate-900">
-                Q{qIdx + 1}. {q.question}
+            <div key={q.id} className="rounded-xl border border-slate-200/80 p-4 space-y-2.5">
+              <p className="text-xs font-semibold text-slate-900">
+                <span className="text-slate-400 mr-1.5 tabular-nums">Q{qIdx + 1}</span>
+                {q.question}
               </p>
               <div className="space-y-1.5">
                 {q.options.map((opt, optIdx) => {
@@ -182,13 +184,14 @@ export function PointsAndEduView() {
                       onClick={() =>
                         setSelectedAnswers((prev) => ({ ...prev, [q.id]: optIdx }))
                       }
-                      className={`w-full rounded-xl border px-3 py-2 text-left text-xs transition ${
+                      className={`w-full rounded-lg border px-3 py-2 text-left text-xs transition flex items-center justify-between ${
                         chosen
-                          ? "border-tealcare-600 bg-tealcare-50 font-bold text-tealcare-900"
-                          : "border-slate-200 bg-white text-slate-700 hover:bg-ivory-50"
+                          ? "border-brand-700 bg-brand-50/70 font-semibold text-brand-900"
+                          : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
                       }`}
                     >
-                      {opt}
+                      <span>{opt}</span>
+                      {chosen && <Check className="h-3.5 w-3.5 text-brand-700 shrink-0" />}
                     </button>
                   );
                 })}
@@ -198,10 +201,10 @@ export function PointsAndEduView() {
 
           {quizFeedback && (
             <div
-              className={`rounded-2xl p-3 text-xs font-medium ${
+              className={`rounded-xl p-3.5 text-xs font-medium border ${
                 quizFeedback.passed
-                  ? "bg-emerald-50 border border-emerald-200 text-emerald-900"
-                  : "bg-amber-50 border border-amber-300 text-amber-950"
+                  ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                  : "bg-amber-50 border-amber-200 text-amber-950"
               }`}
             >
               {quizFeedback.message}
@@ -211,52 +214,54 @@ export function PointsAndEduView() {
           <button
             disabled={isCompleted}
             onClick={handleSubmitQuiz}
-            className="w-full rounded-2xl bg-tealcare-600 py-3 text-xs font-bold text-white hover:bg-tealcare-700 disabled:bg-emerald-600/80 transition flex items-center justify-center gap-1.5"
+            className="w-full rounded-xl bg-slate-900 py-3 text-xs font-semibold text-white hover:bg-slate-800 disabled:bg-emerald-700 transition inline-flex items-center justify-center gap-1.5"
           >
             {isCompleted ? (
               <>
                 <CheckCircle2 className="h-4 w-4" />
-                已完成本篇測驗並領取 +{activeArticle.points} 點
+                已完成測驗並核實 +{activeArticle.points} 點
               </>
             ) : (
               <>
                 <Award className="h-4 w-4" />
-                提交小測驗並核實點數
+                提交理解小測驗
               </>
             )}
           </button>
         </div>
-      </div>
+      </section>
 
-      {/* Points Verification Ledger */}
-      <div className="rounded-3xl bg-white p-5 shadow-soft border border-ivory-200 space-y-3">
-        <h4 className="text-sm font-bold text-tealcare-900 flex items-center gap-1.5">
-          <ShieldCheck className="h-4 w-4 text-tealcare-600" />
-          可稽核點數明細（診後配合優先・非捐款來源）
+      {/* Auditable Ledger */}
+      <section className="rounded-2xl bg-white border border-slate-200/80 p-5 shadow-hairline space-y-3">
+        <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+          <ShieldCheck className="h-3.5 w-3.5" />
+          可稽核點數明細
         </h4>
-        <div className="space-y-2">
+        <div className="divide-y divide-slate-100">
           {pointHistory.map((item) => (
             <div
               key={item.id}
-              className="rounded-2xl bg-ivory-50 border border-ivory-200 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs"
+              className="py-3 flex items-center justify-between gap-3 text-xs"
             >
               <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <span className="rounded-md bg-tealcare-100 px-2 py-0.5 text-[10px] font-bold text-tealcare-900">
+                <div className="flex items-center gap-2">
+                  <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
                     {item.category}
                   </span>
-                  <span className="text-[10px] text-slate-500">{item.date}</span>
-                  <span className="text-[10px] text-emerald-700 font-semibold">
+                  <span className="text-[11px] text-slate-400 tabular-nums">{item.date}</span>
+                  <span className="text-[10px] text-emerald-700 font-medium">
                     {item.verificationStatus}
                   </span>
                 </div>
                 <p className="mt-1 font-medium text-slate-800 truncate">{item.title}</p>
               </div>
-              <span className="shrink-0 text-sm font-bold text-tealcare-700">+{item.points}</span>
+              <span className="shrink-0 text-sm font-semibold text-brand-700 tabular-nums">
+                +{item.points}
+              </span>
             </div>
           ))}
         </div>
-      </div>
+      </section>
     </div>
   );
 }

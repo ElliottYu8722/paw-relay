@@ -22,7 +22,9 @@ export interface TriageInput {
 export const TRIAGE_PRESET_SCENARIOS = [
   {
     id: "sc-urinary",
-    label: "🐱 公貓半夜蹲砂盆無尿（紅燈示範）",
+    tag: "紅燈示範",
+    tone: "red" as const,
+    label: "公貓夜間蹲砂盆無尿排出",
     petId: "pet-pudding",
     category: "urinary" as const,
     symptomText: "凌晨 01:30 開始一直進出貓砂盆超過 6 次，每次蹲很久但完全沒有尿液結塊，還會低鳴跟舔肚子。",
@@ -30,7 +32,9 @@ export const TRIAGE_PRESET_SCENARIOS = [
   },
   {
     id: "sc-hypo",
-    label: "🐈 糖尿病貓突然無力搖晃（紅燈＋慢性病聯動）",
+    tag: "慢性病聯動",
+    tone: "red" as const,
+    label: "糖尿病貓注射後無力搖晃",
     petId: "pet-mochi",
     category: "neuro" as const,
     symptomText: "早上打完胰島素後中午突然走路搖晃、精神很差、叫牠不太理人。",
@@ -38,7 +42,9 @@ export const TRIAGE_PRESET_SCENARIOS = [
   },
   {
     id: "sc-eye",
-    label: "👁️ 眼睛突然紅腫瞇眼流淚（眼科急症）",
+    tag: "眼科急症",
+    tone: "red" as const,
+    label: "右眼突發紅腫緊閉流淚",
     petId: "pet-pudding",
     category: "eye" as const,
     symptomText: "剛剛突然抓眼睛，現在右眼完全睜不開、眼白很紅而且一直流眼淚。",
@@ -46,7 +52,9 @@ export const TRIAGE_PRESET_SCENARIOS = [
   },
   {
     id: "sc-toxin",
-    label: "🍫 誤食巧克力／百合花暴露（毒理高敏）",
+    tag: "毒理高敏",
+    tone: "red" as const,
+    label: "誤食黑巧克力／百合暴露",
     petId: "pet-odi",
     category: "toxin" as const,
     symptomText: "大概 30 分鐘前偷吃到桌上的黑巧克力，目前還沒吐但很擔心。",
@@ -54,7 +62,9 @@ export const TRIAGE_PRESET_SCENARIOS = [
   },
   {
     id: "sc-mild-gi",
-    label: "🟢 單次吐毛球、精神食慾正常（綠燈示範）",
+    tag: "綠燈示範",
+    tone: "green" as const,
+    label: "單次吐毛球・活動力如常",
     petId: "pet-pudding",
     category: "gi" as const,
     symptomText: "剛剛吐了一小坨毛球跟透明口水，吐完馬上又跑去玩逗貓棒也想吃零食。",

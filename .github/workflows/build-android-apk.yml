@@ -1,12 +1,9 @@
-name: Build Android APK (Capacitor)
+name: Build Standalone Android APK
 
 on:
+  push:
+    branches: ["main"]
   workflow_dispatch:
-    inputs:
-      server_url:
-        description: "Deployed HTTPS URL (e.g., https://paw-relay.vercel.app)"
-        required: true
-        type: string
 
 jobs:
   build-apk:
@@ -19,6 +16,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+          cache: "npm"
 
       - name: Setup Java 21
         uses: actions/setup-java@v4
@@ -29,9 +27,10 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Build static web bundle (out/)
+        run: npm run build
+
       - name: Add Android platform & sync Capacitor
-        env:
-          CAPACITOR_SERVER_URL: ${{ github.event.inputs.server_url }}
         run: |
           npm install @capacitor/android
           npx cap add android || true
@@ -41,8 +40,8 @@ jobs:
         working-directory: android
         run: ./gradlew assembleDebug
 
-      - name: Upload APK Artifact
+      - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
-          name: paw-relay-android-apk
+          name: PawRelay-Android-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk

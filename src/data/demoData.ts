@@ -20,9 +20,9 @@ export const OFFICIAL_DISCLAIMER =
   "本作品提供之資訊僅供輔助參考，不能取代獸醫師之診斷、治療或專業建議。貓犬之健康與營養需求可能因個體狀況而異，如有健康疑慮或需要調整飲食與照護方式，請諮詢合格獸醫師。";
 
 export const FAMILY_MEMBERS: FamilyMember[] = [
-  { id: "fam-1", name: "林小姐 (媽媽)", relation: "主要飼主", role: "admin", avatarColor: "bg-tealcare-600" },
-  { id: "fam-2", name: "陳先生 (爸爸)", relation: "共同照顧者", role: "caregiver", avatarColor: "bg-amber-600" },
-  { id: "fam-3", name: "林妹妹 (家人)", relation: "協助檢視", role: "viewer", avatarColor: "bg-slate-600" },
+  { id: "fam-1", name: "林小姐（媽媽）", relation: "主要飼主", role: "admin", avatarColor: "bg-slate-900" },
+  { id: "fam-2", name: "陳先生（爸爸）", relation: "共同照顧者", role: "caregiver", avatarColor: "bg-brand-700" },
+  { id: "fam-3", name: "林妹妹（家人）", relation: "協助檢視", role: "viewer", avatarColor: "bg-slate-500" },
 ];
 
 export const TAOYUAN_DEMO_CLINICS: ClinicRoutingOption[] = [
@@ -71,7 +71,7 @@ export const INITIAL_PETS: PetProfile[] = [
     weightKg: 5.2,
     neutered: true,
     sex: "male",
-    avatarEmoji: "🐱",
+    avatarEmoji: "布",
     chronicConditions: ["角膜潰瘍術後追蹤（院所記載）"],
     allergies: ["無已知藥物過敏（飼主登載）"],
     highRiskFactors: ["已絕育公貓（排尿異常高敏提醒）", "術後恢復期"],
@@ -86,7 +86,7 @@ export const INITIAL_PETS: PetProfile[] = [
     weightKg: 4.4,
     neutered: true,
     sex: "female",
-    avatarEmoji: "🐈",
+    avatarEmoji: "麻",
     chronicConditions: ["糖尿病（院所記載）", "系統性高血壓（院所記載）"],
     allergies: ["磺胺類藥物曾有嘔吐反應（院所備註）"],
     highRiskFactors: ["高齡（11 歲）", "已知糖尿病史（低血糖紅燈修飾）", "已知高血壓史"],
@@ -101,7 +101,7 @@ export const INITIAL_PETS: PetProfile[] = [
     weightKg: 10.8,
     neutered: true,
     sex: "male",
-    avatarEmoji: "🐕",
+    avatarEmoji: "歐",
     chronicConditions: ["癲癇發作追蹤（院所記載）"],
     allergies: ["無已知過敏"],
     highRiskFactors: ["需嚴格定時服用抗癲癇藥物"],

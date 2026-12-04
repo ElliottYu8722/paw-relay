@@ -6,20 +6,20 @@ export const metadata: Metadata = {
   title: "PawRelay 毛護接力｜AI 寵物全週期照護與獸醫實證協作",
   description:
     "同一份寵物健康檔，貫穿就醫前急診分級、就醫中 30 秒交接與 JAVMA/JVIM 最新期刊檢索、診後家庭防重複給藥與慢性病居家照護。",
-  manifest: "/manifest.json",
+  manifest: "./manifest.json",
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
     title: "PawRelay",
   },
   icons: {
-    icon: "/icon.svg",
-    apple: "/icon.svg",
+    icon: "./icon.svg",
+    apple: "./icon.svg",
   },
 };
 
 export const viewport: Viewport = {
-  themeColor: "#105851",
+  themeColor: "#09090B",
   width: "device-width",
   initialScale: 1,
   maximumScale: 1,
@@ -29,7 +29,7 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="zh-Hant">
-      <body className="font-sans antialiased bg-ivory-50 text-[#162B28] selection:bg-tealcare-100">
+      <body className="font-sans antialiased bg-slate-50 text-slate-950 selection:bg-brand-100">
         <AppProvider>{children}</AppProvider>
       </body>
     </html>

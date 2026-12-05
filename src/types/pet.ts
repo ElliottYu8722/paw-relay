@@ -22,10 +22,12 @@ export interface PetProfile {
   neutered: boolean;
   sex: "male" | "female";
   avatarEmoji: string;
-  chronicConditions: string[]; // Strictly clinic-recorded names
+  chronicConditions: string[];
   allergies: string[];
-  highRiskFactors: string[]; // e.g., "高齡 (>10歲)", "已知糖尿病史"
+  highRiskFactors: string[];
   primaryClinic: string;
+  vetGlucoseTarget?: { low: number; high: number };
+  vetBpTargetMax?: number;
 }
 
 export interface TriageQuestion {
@@ -63,6 +65,7 @@ export interface SoapHandover {
     recentChronicSnapshot?: string;
   };
   escalationConditions: string[];
+  firstAidWarnings?: string[];
   reevalWindow: string;
   recommendedClinics: ClinicRoutingOption[];
   syncedToDiary: boolean;
@@ -80,13 +83,14 @@ export interface DiaryMessage {
 export interface DiaryEntry {
   id: string;
   petId: string;
-  date: string; // YYYY-MM-DD
+  date: string; // YYYY-MM-DD (local)
   mood: "良好" | "偏低" | "焦躁" | "虛弱";
   appetite: "正常" | "減少" | "拒食";
   waterIntake: "正常" | "增加" | "減少";
   elimination: string;
   summary: string;
   tags: string[];
+  photoDataUrl?: string;
   photoCaption?: string;
   photoTone?: string;
   linkedHandoverId?: string;
@@ -108,8 +112,9 @@ export interface BloodTestReport {
   petId: string;
   date: string;
   labName: string;
-  sourceType: "PDF" | "拍照OCR" | "院所匯入";
+  sourceType: "PDF" | "拍照OCR" | "院所匯入" | "手動建檔";
   verifiedBy: string;
+  photoDataUrl?: string;
   metrics: BloodMetricValue[];
 }
 
@@ -120,7 +125,7 @@ export interface ClinicVisit {
   clinicName: string;
   vetName: string;
   chiefComplaint: string;
-  clinicalNotes: string; // Strictly as recorded by clinic
+  clinicalNotes: string;
   careInstructions: string;
   nextFollowUpDate?: string;
   attachments: string[];
@@ -129,7 +134,7 @@ export interface ClinicVisit {
 
 export interface DoseLog {
   id: string;
-  slotLabel: string; // e.g., "08:00 早"
+  slotLabel: string;
   date: string;
   takenAt: string;
   takenBy: string;
@@ -145,7 +150,7 @@ export interface Medication {
   route: "口服" | "點眼" | "皮下注射" | "外用";
   eyeSide?: "OD (右眼)" | "OS (左眼)" | "OU (雙眼)";
   frequencyText: string;
-  slots: string[]; // e.g., ["08:00 早", "20:00 晚"]
+  slots: string[];
   prescribingClinic: string;
   prescribingVet: string;
   clinicReasonNote: string;

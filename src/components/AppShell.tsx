@@ -11,7 +11,9 @@ import {
   Download,
   FlaskConical,
   HeartPulse,
+  LogOut,
   Pill,
+  PlayCircle,
   Plus,
   RotateCcw,
   ShieldAlert,
@@ -46,6 +48,9 @@ const OWNER_TABS: {
 
 export function AppShell() {
   const {
+    isDemoActive,
+    enterDemoMode,
+    exitDemoMode,
     mode,
     setMode,
     ownerTab,
@@ -64,28 +69,35 @@ export function AppShell() {
   const [showInstallModal, setShowInstallModal] = useState(false);
   const [showDemoMenu, setShowDemoMenu] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
+
   const [newPetName, setNewPetName] = useState("");
   const [newPetSpecies, setNewPetSpecies] = useState<"cat" | "dog">("cat");
   const [newPetBreed, setNewPetBreed] = useState("米克斯");
   const [newPetAge, setNewPetAge] = useState("4");
   const [newPetWeight, setNewPetWeight] = useState("4.8");
+  const [newPetSex, setNewPetSex] = useState<"male" | "female">("male");
 
   const handleCreatePet = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newPetName.trim()) return;
+    const ageNum = Number(newPetAge) || 3;
+    const riskFactors: string[] = [];
+    if (ageNum >= 10) riskFactors.push(`高齡（${ageNum} 歲）`);
+    if (newPetSpecies === "cat" && newPetSex === "male") riskFactors.push("公貓（排尿異常高敏提醒）");
+
     addPet({
       name: newPetName.trim(),
       species: newPetSpecies,
       breed: newPetBreed.trim() || "米克斯",
-      ageYears: Number(newPetAge) || 3,
+      ageYears: ageNum,
       weightKg: Number(newPetWeight) || 4.5,
       neutered: true,
-      sex: "male",
+      sex: newPetSex,
       avatarEmoji: newPetName.trim().slice(0, 1),
       chronicConditions: [],
       allergies: ["無已知過敏"],
-      highRiskFactors: Number(newPetAge) >= 10 ? ["高齡（>10歲）"] : [],
-      primaryClinic: "待設定合作院所",
+      highRiskFactors: riskFactors,
+      primaryClinic: "待設定常用院所",
     });
     setNewPetName("");
     setShowAddPet(false);
@@ -103,6 +115,25 @@ export function AppShell() {
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 pb-24 md:pb-12">
+      {/* Isolated Demo Mode Active Ribbon */}
+      {isDemoActive && (
+        <div className="bg-zinc-950 text-white border-b border-zinc-800 px-4 py-2">
+          <div className="mx-auto max-w-5xl flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="inline-flex items-center gap-2 text-zinc-200">
+              <span className="h-2 w-2 rounded-full bg-amber-400" />
+              目前位於 <strong className="text-white">Demo 展示沙盒</strong>（顯示模擬毛孩與示範資料，不影響您的真實檔案）
+            </span>
+            <button
+              onClick={exitDemoMode}
+              className="inline-flex items-center gap-1 rounded-md bg-white/15 hover:bg-white/25 px-2.5 py-1 text-[11px] font-semibold text-white transition"
+            >
+              <LogOut className="h-3 w-3" />
+              離開 Demo・回到乾淨空間
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Frosted Minimalist Top Bar */}
       <header className="sticky top-0 z-40 border-b border-slate-200/80 bg-white/85 backdrop-blur-md">
         <div className="mx-auto max-w-5xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
@@ -128,7 +159,6 @@ export function AppShell() {
 
           {/* Right Controls */}
           <div className="flex items-center gap-2">
-            {/* Owner / Vet Mode Segmented Switch */}
             <div className="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200/70">
               <button
                 onClick={() => setMode("owner")}
@@ -164,20 +194,24 @@ export function AppShell() {
             {DEMO_MODE_ENABLED && (
               <button
                 onClick={() => setShowDemoMenu(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:border-slate-400 hover:text-slate-900 transition"
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                  isDemoActive
+                    ? "border-amber-400 bg-amber-50 text-amber-900"
+                    : "border-dashed border-slate-300 bg-slate-50 text-slate-600 hover:border-slate-400 hover:text-slate-900"
+                }`}
                 title="競賽與簡報用 Demo 工具（正式上架可一鍵關閉）"
               >
-                <FlaskConical className="h-3.5 w-3.5 text-slate-500" strokeWidth={1.75} />
+                <FlaskConical className="h-3.5 w-3.5" strokeWidth={1.75} />
                 <span>Demo</span>
               </button>
             )}
           </div>
         </div>
 
-        {/* Pet Selector Row */}
+        {/* Pet Selector Row (ONLY shows user's real pets unless Demo Mode is active!) */}
         <div className="mx-auto max-w-5xl px-4 pb-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar">
           {pets.map((pet) => {
-            const active = pet.id === activePet.id;
+            const active = pet.id === activePet?.id;
             return (
               <button
                 key={pet.id}
@@ -196,11 +230,7 @@ export function AppShell() {
                   {pet.avatarEmoji.slice(0, 1)}
                 </span>
                 <span>{pet.name}</span>
-                <span
-                  className={`text-[10px] ${
-                    active ? "text-slate-400" : "text-slate-400"
-                  }`}
-                >
+                <span className="text-[10px] text-slate-400">
                   {pet.species === "cat" ? "貓" : "犬"}
                 </span>
               </button>
@@ -211,7 +241,7 @@ export function AppShell() {
             className="shrink-0 inline-flex items-center gap-1 rounded-full border border-dashed border-slate-300 bg-white px-3 py-1 text-xs font-medium text-slate-600 hover:border-slate-400 hover:text-slate-900 transition"
           >
             <Plus className="h-3 w-3" />
-            新增毛孩
+            {pets.length === 0 ? "建立我的第一隻毛孩" : "新增毛孩"}
           </button>
         </div>
 
@@ -307,23 +337,65 @@ export function AppShell() {
         </nav>
       )}
 
-      {/* Demo Tools Drawer / Modal (Hidden cleanly when NEXT_PUBLIC_DEMO_MODE=false) */}
+      {/* Isolated Demo Tools Modal (Completely hidden when NEXT_PUBLIC_DEMO_MODE=false) */}
       {DEMO_MODE_ENABLED && showDemoMenu && (
         <div className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="max-w-md w-full rounded-2xl bg-white p-6 shadow-2xl border border-slate-200 space-y-5 animate-fade">
+          <div className="max-w-md w-full rounded-2xl bg-white p-6 shadow-2xl border border-slate-200 space-y-5 animate-fade max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <FlaskConical className="h-4 w-4 text-brand-700" strokeWidth={1.75} />
-                <h3 className="text-base font-semibold text-slate-950">Demo 展示工具選單</h3>
+                <h3 className="text-base font-semibold text-slate-950">Demo 展示沙盒選單</h3>
               </div>
               <button onClick={() => setShowDemoMenu(false)}>
                 <X className="h-4 w-4 text-slate-400 hover:text-slate-700" />
               </button>
             </div>
 
+            {/* Enter / Exit Full Demo Sandbox */}
+            <div className="space-y-2">
+              {!isDemoActive ? (
+                <button
+                  onClick={() => {
+                    enterDemoMode();
+                    setShowDemoMenu(false);
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 py-3 text-xs font-semibold text-white hover:bg-slate-800 transition"
+                >
+                  <PlayCircle className="h-4 w-4" />
+                  載入完整 Demo 情境（3 隻模擬毛孩＋完整假資料）
+                </button>
+              ) : (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    onClick={() => {
+                      resetDemoData();
+                      setShowDemoMenu(false);
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-100"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    還原示範資料
+                  </button>
+                  <button
+                    onClick={() => {
+                      exitDemoMode();
+                      setShowDemoMenu(false);
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-rose-600 py-2.5 text-xs font-semibold text-white hover:bg-rose-700"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    離開 Demo
+                  </button>
+                </div>
+              )}
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                Demo 模式完全獨立於您的真實資料之外；所有模擬毛孩（布丁、麻糬、歐弟）、假家庭成員、假血檢與桃園示範院所皆僅於此模式顯示。
+              </p>
+            </div>
+
             <div className="space-y-2">
               <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                快速載入模擬急診情境（評審／簡報用）
+                一鍵進入模擬急診案例（評審／錄影用）
               </p>
               <div className="divide-y divide-slate-100 rounded-xl border border-slate-200/80 overflow-hidden">
                 {TRIAGE_PRESET_SCENARIOS.map((sc) => (
@@ -354,21 +426,9 @@ export function AppShell() {
               </div>
             </div>
 
-            <div className="pt-3 border-t border-slate-100 space-y-2.5">
-              <button
-                onClick={() => {
-                  resetDemoData();
-                  setShowDemoMenu(false);
-                }}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 transition"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                還原所有示範資料至初始狀態
-              </button>
-              <p className="text-[11px] text-slate-400 leading-relaxed">
-                正式產品上線時，僅需將環境變數 <code className="font-mono text-slate-600">NEXT_PUBLIC_DEMO_MODE</code> 設為 <code className="font-mono text-slate-600">false</code>，此 Demo 按鍵與選單即會完全隱藏。
-              </p>
-            </div>
+            <p className="text-[11px] text-slate-400 leading-relaxed pt-2 border-t border-slate-100">
+              正式產品發布時，將環境變數 <code className="font-mono text-slate-600">NEXT_PUBLIC_DEMO_MODE</code> 設為 <code className="font-mono text-slate-600">false</code> 即可完全移除此按鈕。
+            </p>
           </div>
         </div>
       )}
@@ -452,7 +512,7 @@ export function AppShell() {
                   className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 focus:bg-white focus:border-brand-700 focus:outline-none"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-3 gap-2">
                 <div>
                   <label className="block font-medium text-slate-700 mb-1">物種</label>
                   <select
@@ -462,6 +522,17 @@ export function AppShell() {
                   >
                     <option value="cat">貓</option>
                     <option value="dog">犬</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">性別</label>
+                  <select
+                    value={newPetSex}
+                    onChange={(e) => setNewPetSex(e.target.value as "male" | "female")}
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5"
+                  >
+                    <option value="male">公</option>
+                    <option value="female">母</option>
                   </select>
                 </div>
                 <div>

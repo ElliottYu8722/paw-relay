@@ -10,6 +10,7 @@ import {
   HeartPulse,
   Play,
   Plus,
+  Settings2,
   Square,
   Syringe,
   Zap,
@@ -28,7 +29,8 @@ import {
   YAxis,
 } from "recharts";
 import { DisclaimerBanner } from "@/components/DisclaimerBanner";
-import { useAppStore } from "@/lib/store";
+import { NoPetOnboarding } from "@/components/NoPetOnboarding";
+import { getLocalTime, getLocalToday, useAppStore } from "@/lib/store";
 
 type ChronicTab = "diabetes" | "hypertension" | "epilepsy";
 
@@ -47,8 +49,10 @@ const HTN_RED_FLAGS = [
 
 export function ChronicCareView() {
   const {
+    isDemoActive,
     activePet,
     setOwnerTab,
+    updatePetTargets,
     glucose,
     insulin,
     bp,
@@ -61,28 +65,42 @@ export function ChronicCareView() {
     showToast,
   } = useAppStore();
 
-  const defaultTab: ChronicTab = activePet.chronicConditions.some((c) => c.includes("癲癇"))
+  const defaultTab: ChronicTab = activePet?.chronicConditions.some((c) => c.includes("癲癇"))
     ? "epilepsy"
     : "diabetes";
   const [tab, setTab] = useState<ChronicTab>(defaultTab);
 
-  const [newGluVal, setNewGluVal] = useState("168");
+  // Vet target editor
+  const [showTargetEditor, setShowTargetEditor] = useState(false);
+  const [targetLowInput, setTargetLowInput] = useState("100");
+  const [targetHighInput, setTargetHighInput] = useState("250");
+  const [bpTargetInput, setBpTargetInput] = useState("160");
+
+  // Diabetes inputs
+  const [newGluVal, setNewGluVal] = useState("");
   const [newGluRel, setNewGluRel] = useState<
     "餐前" | "注射後 2h" | "注射後 4h" | "注射後 6h" | "注射後 8h" | "睡前"
   >("注射後 4h");
-  const [insSlot, setInsSlot] = useState("20:00 晚");
+  const [insName, setInsName] = useState("依院所處方胰島素");
+  const [insDose, setInsDose] = useState("依院所設定劑量");
+  const [insSlot, setInsSlot] = useState("08:00 早");
   const [insSite, setInsSite] = useState<"左肩胛" | "右肩胛" | "左側腹" | "右側腹">("右肩胛");
   const [insFed, setInsFed] = useState(true);
   const [insDupAlert, setInsDupAlert] = useState<{ by: string; at: string; slot: string } | null>(null);
   const [checkedHypo, setCheckedHypo] = useState<string[]>([]);
 
-  const [newBpVal, setNewBpVal] = useState("152");
+  // Hypertension inputs
+  const [newBpVal, setNewBpVal] = useState("");
+  const [newBpMethod, setNewBpMethod] = useState<"都卜勒 (Doppler)" | "示波法 (Oscillometric)">("都卜勒 (Doppler)");
   const [newBpStress, setNewBpStress] = useState<"放鬆" | "輕微緊張" | "高度緊張">("放鬆");
+  const [newBpFundus, setNewBpFundus] = useState("");
   const [checkedHtnRed, setCheckedHtnRed] = useState<string[]>([]);
 
+  // Epilepsy live stopwatch
   const [timerRunning, setTimerRunning] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [szObs, setSzObs] = useState("");
+  const [szTrigger, setSzTrigger] = useState("");
   const [szCluster, setSzCluster] = useState(false);
 
   useEffect(() => {
@@ -92,39 +110,48 @@ export function ChronicCareView() {
   }, [timerRunning]);
 
   const petGlucose = useMemo(
-    () => glucose.filter((g) => g.petId === activePet.id),
-    [glucose, activePet.id]
+    () => (activePet ? glucose.filter((g) => g.petId === activePet.id) : []),
+    [glucose, activePet]
   );
   const petInsulin = useMemo(
-    () => insulin.filter((i) => i.petId === activePet.id),
-    [insulin, activePet.id]
+    () => (activePet ? insulin.filter((i) => i.petId === activePet.id) : []),
+    [insulin, activePet]
   );
   const petBp = useMemo(
-    () => bp.filter((b) => b.petId === activePet.id),
-    [bp, activePet.id]
+    () => (activePet ? bp.filter((b) => b.petId === activePet.id) : []),
+    [bp, activePet]
   );
   const petSeizures = useMemo(
-    () => seizures.filter((s) => s.petId === activePet.id),
-    [seizures, activePet.id]
+    () => (activePet ? seizures.filter((s) => s.petId === activePet.id) : []),
+    [seizures, activePet]
   );
 
   const latestFructosamine = useMemo(() => {
+    if (!activePet) return undefined;
     const reports = bloodTests.filter((b) => b.petId === activePet.id);
     const latest = reports[reports.length - 1];
     return latest?.metrics.find((m) => m.code === "FRUC");
-  }, [bloodTests, activePet.id]);
+  }, [bloodTests, activePet]);
 
-  const today = new Date().toISOString().slice(0, 10);
+  if (!activePet) {
+    return <NoPetOnboarding contextTitle="慢性病居家追蹤（糖尿病／高血壓／癲癇）" />;
+  }
+
+  const today = getLocalToday();
+  const glucoseTarget =
+    activePet.vetGlucoseTarget || (isDemoActive && activePet.id === "pet-mochi" ? { low: 100, high: 250 } : null);
+  const bpTargetMax =
+    activePet.vetBpTargetMax || (isDemoActive && activePet.id === "pet-mochi" ? 160 : null);
 
   const handleLogInsulin = () => {
     const res = addInsulinRecord({
       petId: activePet.id,
       date: today,
       slotLabel: insSlot,
-      insulinName: "模擬長效胰島素（U-100 示範）",
-      concentration: "100 IU/mL",
-      syringeType: "U-100 專用針筒",
-      doseUnits: "依院所處方登錄（示範 1.5 U）",
+      insulinName: insName.trim() || "依院所處方胰島素",
+      concentration: "依藥瓶標示",
+      syringeType: "專用針筒",
+      doseUnits: insDose.trim() || "依院所處方",
       site: insSite,
       fedBefore: insFed,
     });
@@ -135,19 +162,20 @@ export function ChronicCareView() {
 
   const handleSaveSeizure = () => {
     setTimerRunning(false);
-    const dur = Math.max(10, elapsedSec);
+    const dur = Math.max(5, elapsedSec);
     addSeizureRecord({
       petId: activePet.id,
-      timestamp: `${today} ${new Date().toTimeString().slice(0, 5)}`,
+      timestamp: `${today} ${getLocalTime()}`,
       date: today,
       durationSec: dur,
-      observation: szObs.trim() || "飼主使用計時器記錄之發作事件（飼主觀察，非診斷）",
+      observation: szObs.trim() || "飼主以計時器記錄之發作事件（飼主觀察，非診斷）",
       cluster24h: szCluster,
       postIctalRecoveryMin: 15,
-      possibleTrigger: "待與獸醫師討論",
+      possibleTrigger: szTrigger.trim() || "待與獸醫師討論",
     });
     setElapsedSec(0);
     setSzObs("");
+    setSzTrigger("");
     setSzCluster(false);
   };
 
@@ -155,7 +183,6 @@ export function ChronicCareView() {
     <div className="space-y-5 animate-fade">
       <DisclaimerBanner compact label="慢性病居家追蹤・目標區間與劑量一律由獸醫師設定" />
 
-      {/* Clean Segmented Tabs */}
       <div className="inline-grid grid-cols-3 w-full sm:w-auto gap-1 rounded-xl bg-slate-200/70 p-1">
         {[
           { id: "diabetes" as const, label: "糖尿病", icon: Syringe },
@@ -182,7 +209,6 @@ export function ChronicCareView() {
       {/* === DIABETES === */}
       {tab === "diabetes" && (
         <div className="space-y-5">
-          {/* Hypoglycemia Red Flag Check */}
           <section className="rounded-2xl bg-white border border-slate-200/90 border-l-4 border-l-rose-600 p-4 sm:p-5 shadow-hairline space-y-3">
             <p className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
               <AlertTriangle className="h-4 w-4 text-rose-600" strokeWidth={1.75} />
@@ -213,7 +239,7 @@ export function ChronicCareView() {
             {checkedHypo.length > 0 && (
               <div className="rounded-xl bg-rose-600 p-3.5 text-white flex flex-wrap items-center justify-between gap-2 animate-fade">
                 <span className="text-xs font-semibold">
-                  已知糖尿病合併低血糖警戒徵兆：請立即聯絡獸醫師或改走急診模式（切勿自行調整劑量）
+                  低血糖警戒徵兆：請立即聯絡獸醫師或改走急診模式（切勿自行調整劑量）
                 </span>
                 <button
                   onClick={() => setOwnerTab("triage")}
@@ -225,7 +251,6 @@ export function ChronicCareView() {
             )}
           </section>
 
-          {/* Glucose Curve */}
           <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -236,18 +261,66 @@ export function ChronicCareView() {
                   單日血糖曲線（{activePet.name}）
                 </h3>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  綠色區間為獸醫師設定目標範圍（100–250 mg/dL）
+                  {glucoseTarget
+                    ? `獸醫師設定目標區間：${glucoseTarget.low}–${glucoseTarget.high} mg/dL`
+                    : "目標區間待獸醫師設定（系統不自行產生臨床閾值）"}
                 </p>
               </div>
-              {latestFructosamine && (
-                <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-1.5 text-xs tabular-nums">
-                  <span className="text-slate-500">院所果糖胺 </span>
-                  <span className="font-semibold text-slate-900">
-                    {latestFructosamine.value} {latestFructosamine.unit}
-                  </span>
-                </div>
-              )}
+              <div className="flex items-center gap-2">
+                {latestFructosamine && (
+                  <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-1.5 text-xs tabular-nums">
+                    <span className="text-slate-500">院所果糖胺 </span>
+                    <span className="font-semibold text-slate-900">
+                      {latestFructosamine.value} {latestFructosamine.unit}
+                    </span>
+                  </div>
+                )}
+                <button
+                  onClick={() => setShowTargetEditor((v) => !v)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  <Settings2 className="h-3.5 w-3.5" />
+                  設定醫師目標值
+                </button>
+              </div>
             </div>
+
+            {showTargetEditor && (
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 flex flex-wrap items-end gap-2.5 text-xs">
+                <div>
+                  <label className="block text-slate-500 mb-1">目標下限 (mg/dL)</label>
+                  <input
+                    type="number"
+                    value={targetLowInput}
+                    onChange={(e) => setTargetLowInput(e.target.value)}
+                    className="w-28 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-500 mb-1">目標上限 (mg/dL)</label>
+                  <input
+                    type="number"
+                    value={targetHighInput}
+                    onChange={(e) => setTargetHighInput(e.target.value)}
+                    className="w-28 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 tabular-nums"
+                  />
+                </div>
+                <button
+                  onClick={() => {
+                    updatePetTargets(activePet.id, {
+                      vetGlucoseTarget: {
+                        low: Number(targetLowInput) || 100,
+                        high: Number(targetHighInput) || 250,
+                      },
+                    });
+                    setShowTargetEditor(false);
+                  }}
+                  className="rounded-lg bg-slate-900 px-3.5 py-1.5 font-semibold text-white"
+                >
+                  儲存目標區間
+                </button>
+              </div>
+            )}
 
             {petGlucose.length > 0 ? (
               <div className="h-52 w-full">
@@ -255,12 +328,19 @@ export function ChronicCareView() {
                   <LineChart data={petGlucose} margin={{ top: 10, right: 16, left: -12, bottom: 5 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
                     <XAxis dataKey="timeLabel" tick={{ fontSize: 10, fill: "#64748B" }} />
-                    <YAxis domain={[60, 320]} tick={{ fontSize: 11, fill: "#64748B" }} />
+                    <YAxis domain={["auto", "auto"]} tick={{ fontSize: 11, fill: "#64748B" }} />
                     <Tooltip
                       contentStyle={{ borderRadius: 10, border: "1px solid #E2E8F0", fontSize: 12 }}
                       formatter={(v: number) => [`${v} mg/dL`, "居家血糖"]}
                     />
-                    <ReferenceArea y1={100} y2={250} fill="#10B981" fillOpacity={0.1} />
+                    {glucoseTarget && (
+                      <ReferenceArea
+                        y1={glucoseTarget.low}
+                        y2={glucoseTarget.high}
+                        fill="#10B981"
+                        fillOpacity={0.1}
+                      />
+                    )}
                     <Line
                       type="monotone"
                       dataKey="valueMgDl"
@@ -273,7 +353,7 @@ export function ChronicCareView() {
               </div>
             ) : (
               <p className="text-xs text-slate-400 text-center py-6">
-                尚無血糖紀錄（切換寵物至「麻糬」可檢視完整示範曲線，或於下方新增）。
+                尚無居家血糖紀錄，請直接於下方輸入讀值開始繪製血糖曲線。
               </p>
             )}
 
@@ -282,7 +362,7 @@ export function ChronicCareView() {
                 type="number"
                 value={newGluVal}
                 onChange={(e) => setNewGluVal(e.target.value)}
-                placeholder="血糖數值 (mg/dL)"
+                placeholder="輸入血糖讀值 (mg/dL)"
                 className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 tabular-nums"
               />
               <select
@@ -297,25 +377,27 @@ export function ChronicCareView() {
                 <option value="注射後 8h">注射後 8h</option>
               </select>
               <button
-                onClick={() =>
+                disabled={!newGluVal.trim()}
+                onClick={() => {
+                  if (!newGluVal.trim()) return;
                   addGlucoseReading({
                     petId: activePet.id,
-                    timestamp: `${today} ${new Date().toTimeString().slice(0, 5)}`,
-                    timeLabel: `${new Date().toTimeString().slice(0, 5)} ${newGluRel}`,
-                    valueMgDl: Number(newGluVal) || 160,
+                    timestamp: `${today} ${getLocalTime()}`,
+                    timeLabel: `${getLocalTime()} ${newGluRel}`,
+                    valueMgDl: Number(newGluVal),
                     relativeToMeal: newGluRel,
                     source: "手持血糖機",
-                  })
-                }
-                className="inline-flex items-center justify-center gap-1 rounded-lg bg-slate-900 px-3 py-2 font-semibold text-white hover:bg-slate-800"
+                  });
+                  setNewGluVal("");
+                }}
+                className="inline-flex items-center justify-center gap-1 rounded-lg bg-slate-900 px-3 py-2 font-semibold text-white hover:bg-slate-800 disabled:opacity-40"
               >
                 <Plus className="h-3.5 w-3.5" />
-                登錄讀值
+                新增血糖紀錄
               </button>
             </div>
           </section>
 
-          {/* Insulin Rotation */}
           <section className="rounded-2xl bg-white border border-slate-200/80 p-5 shadow-hairline space-y-3.5">
             <div>
               <h4 className="text-sm font-semibold text-slate-950 flex items-center gap-1.5">
@@ -323,8 +405,23 @@ export function ChronicCareView() {
                 胰島素注射記錄與部位輪替（家庭防重複注射）
               </h4>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                劑量與針筒規格僅由獸醫師設定；漏打或不確定是否已施打時，切勿自行補打。
+                劑量與針筒規格僅依獸醫師處方登錄；漏打或不確定是否已施打時，切勿自行補打。
               </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              <input
+                value={insName}
+                onChange={(e) => setInsName(e.target.value)}
+                placeholder="胰島素名稱（依藥瓶）"
+                className="rounded-lg border border-slate-200 bg-slate-50 p-2"
+              />
+              <input
+                value={insDose}
+                onChange={(e) => setInsDose(e.target.value)}
+                placeholder="處方劑量（依獸醫師記載）"
+                className="rounded-lg border border-slate-200 bg-slate-50 p-2"
+              />
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
@@ -333,7 +430,7 @@ export function ChronicCareView() {
                 onChange={(e) => setInsSlot(e.target.value)}
                 className="rounded-lg border border-slate-200 bg-slate-50 p-2"
               >
-                <option value="08:00 早">08:00 早（可測試防呆）</option>
+                <option value="08:00 早">08:00 早</option>
                 <option value="20:00 晚">20:00 晚</option>
               </select>
               <select
@@ -358,7 +455,7 @@ export function ChronicCareView() {
                 onClick={handleLogInsulin}
                 className="rounded-lg bg-brand-700 px-3 py-2 font-semibold text-white hover:bg-brand-800"
               >
-                完成注射勾選
+                新增注射紀錄
               </button>
             </div>
 
@@ -370,7 +467,7 @@ export function ChronicCareView() {
                     className="rounded-lg bg-slate-50 border border-slate-200/80 px-3.5 py-2 text-xs flex flex-wrap justify-between gap-2 tabular-nums"
                   >
                     <span className="font-medium text-slate-900">
-                      {ins.date} {ins.slotLabel}・{ins.site}（{ins.fedBefore ? "已進食" : "未進食"}）
+                      {ins.date} {ins.slotLabel}・{ins.site}・{ins.doseUnits}（{ins.fedBefore ? "已進食" : "未進食"}）
                     </span>
                     <span className="text-slate-500">
                       {ins.givenBy} 於 {ins.givenAt} 記錄
@@ -424,16 +521,39 @@ export function ChronicCareView() {
           </section>
 
           <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-4">
-            <div>
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-700">
-                Systolic Blood Pressure
-              </p>
-              <h3 className="text-base font-semibold text-slate-950 mt-0.5">
-                收縮壓趨勢與眼科眼底追蹤
-              </h3>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                虛線為獸醫師參考目標值（160 mmHg）；每筆記錄標註量測方式與緊張度。
-              </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-700">
+                  Systolic Blood Pressure
+                </p>
+                <h3 className="text-base font-semibold text-slate-950 mt-0.5">
+                  收縮壓趨勢與眼科眼底追蹤
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  {bpTargetMax
+                    ? `獸醫師參考目標上限：${bpTargetMax} mmHg`
+                    : "目標血壓值待獸醫師設定（系統不自行產生閾值）"}
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5 text-xs">
+                <input
+                  type="number"
+                  value={bpTargetInput}
+                  onChange={(e) => setBpTargetInput(e.target.value)}
+                  className="w-20 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 tabular-nums"
+                  title="獸醫師設定目標上限"
+                />
+                <button
+                  onClick={() =>
+                    updatePetTargets(activePet.id, {
+                      vetBpTargetMax: Number(bpTargetInput) || 160,
+                    })
+                  }
+                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  設定目標線
+                </button>
+              </div>
             </div>
 
             {petBp.length > 0 ? (
@@ -442,19 +562,19 @@ export function ChronicCareView() {
                   <LineChart data={petBp} margin={{ top: 10, right: 16, left: -12, bottom: 5 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
                     <XAxis dataKey="date" tick={{ fontSize: 10, fill: "#64748B" }} />
-                    <YAxis domain={[110, 210]} tick={{ fontSize: 11, fill: "#64748B" }} />
+                    <YAxis domain={["auto", "auto"]} tick={{ fontSize: 11, fill: "#64748B" }} />
                     <Tooltip
                       contentStyle={{ borderRadius: 10, border: "1px solid #E2E8F0", fontSize: 12 }}
                       formatter={(v: number) => [`${v} mmHg`, "收縮壓"]}
                     />
-                    <ReferenceLine y={160} stroke="#D97706" strokeDasharray="4 4" />
+                    {bpTargetMax && <ReferenceLine y={bpTargetMax} stroke="#D97706" strokeDasharray="4 4" />}
                     <Line type="monotone" dataKey="systolicMmHg" stroke="#E11D48" strokeWidth={2.5} dot={{ r: 4.5 }} />
                   </LineChart>
                 </ResponsiveContainer>
               </div>
             ) : (
               <p className="text-xs text-slate-400 text-center py-6">
-                尚無血壓紀錄（切換至「麻糬」可檢視示範趨勢，或於下方新增）。
+                尚無血壓紀錄，請直接於下方新增收縮壓與量測條件。
               </p>
             )}
 
@@ -475,40 +595,63 @@ export function ChronicCareView() {
                 ))}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-3 border-t border-slate-100 text-xs">
-              <input
-                type="number"
-                value={newBpVal}
-                onChange={(e) => setNewBpVal(e.target.value)}
-                placeholder="收縮壓 mmHg"
-                className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 tabular-nums"
-              />
-              <select
-                value={newBpStress}
-                onChange={(e) => setNewBpStress(e.target.value as typeof newBpStress)}
-                className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
-              >
-                <option value="放鬆">量測狀態：放鬆</option>
-                <option value="輕微緊張">量測狀態：輕微緊張</option>
-                <option value="高度緊張">量測狀態：高度緊張</option>
-              </select>
-              <button
-                onClick={() =>
-                  addBpRecord({
-                    petId: activePet.id,
-                    date: today,
-                    systolicMmHg: Number(newBpVal) || 150,
-                    method: "都卜勒 (Doppler)",
-                    cuffSize: "#2 號袖帶",
-                    limb: "尾巴根部",
-                    stressLevel: newBpStress,
-                    location: "居家",
-                  })
-                }
-                className="rounded-lg bg-slate-900 px-3 py-2 font-semibold text-white hover:bg-slate-800"
-              >
-                登錄收縮壓
-              </button>
+            <div className="space-y-2 pt-3 border-t border-slate-100 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <input
+                  type="number"
+                  value={newBpVal}
+                  onChange={(e) => setNewBpVal(e.target.value)}
+                  placeholder="輸入收縮壓 (mmHg)"
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 tabular-nums"
+                />
+                <select
+                  value={newBpMethod}
+                  onChange={(e) => setNewBpMethod(e.target.value as typeof newBpMethod)}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
+                >
+                  <option value="都卜勒 (Doppler)">都卜勒 (Doppler)</option>
+                  <option value="示波法 (Oscillometric)">示波法 (Oscillometric)</option>
+                </select>
+                <select
+                  value={newBpStress}
+                  onChange={(e) => setNewBpStress(e.target.value as typeof newBpStress)}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
+                >
+                  <option value="放鬆">緊張度：放鬆</option>
+                  <option value="輕微緊張">緊張度：輕微緊張</option>
+                  <option value="高度緊張">緊張度：高度緊張</option>
+                </select>
+              </div>
+              <div className="flex gap-2">
+                <input
+                  value={newBpFundus}
+                  onChange={(e) => setNewBpFundus(e.target.value)}
+                  placeholder="眼科眼底檢查備註（選填，依院所記載）..."
+                  className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
+                />
+                <button
+                  disabled={!newBpVal.trim()}
+                  onClick={() => {
+                    if (!newBpVal.trim()) return;
+                    addBpRecord({
+                      petId: activePet.id,
+                      date: today,
+                      systolicMmHg: Number(newBpVal),
+                      method: newBpMethod,
+                      cuffSize: "依量測規格",
+                      limb: "前肢／尾巴",
+                      stressLevel: newBpStress,
+                      location: "居家",
+                      fundusNote: newBpFundus.trim() || undefined,
+                    });
+                    setNewBpVal("");
+                    setNewBpFundus("");
+                  }}
+                  className="shrink-0 rounded-lg bg-slate-900 px-4 py-2 font-semibold text-white hover:bg-slate-800 disabled:opacity-40"
+                >
+                  新增血壓紀錄
+                </button>
+              </div>
             </div>
           </section>
         </div>
@@ -517,7 +660,6 @@ export function ChronicCareView() {
       {/* === EPILEPSY === */}
       {tab === "epilepsy" && (
         <div className="space-y-5">
-          {/* Sleek Matte Obsidian Seizure Timer */}
           <section className="rounded-2xl bg-zinc-950 border border-zinc-800 p-5 sm:p-6 text-white shadow-elevated space-y-4">
             <div className="flex items-center justify-between gap-4">
               <div>
@@ -532,9 +674,7 @@ export function ChronicCareView() {
               <button
                 onClick={() => setTimerRunning((r) => !r)}
                 className={`h-12 w-12 rounded-xl flex items-center justify-center transition ${
-                  timerRunning
-                    ? "bg-rose-600 hover:bg-rose-700"
-                    : "bg-brand-600 hover:bg-brand-500"
+                  timerRunning ? "bg-rose-600 hover:bg-rose-700" : "bg-brand-600 hover:bg-brand-500"
                 }`}
               >
                 {timerRunning ? <Square className="h-5 w-5" /> : <Play className="h-5 w-5 ml-0.5" />}
@@ -551,25 +691,31 @@ export function ChronicCareView() {
               <input
                 value={szObs}
                 onChange={(e) => setSzObs(e.target.value)}
-                placeholder="記錄發作外觀觀察（例如：側倒、四肢划動、流口水）..."
+                placeholder="發作外觀觀察（例如：側倒、四肢划動、流口水）..."
                 className="rounded-lg bg-zinc-900 border border-zinc-800 px-3 py-2 text-white placeholder:text-zinc-500 focus:border-brand-500 focus:outline-none"
               />
-              <div className="flex items-center justify-between gap-2 rounded-lg bg-zinc-900 border border-zinc-800 px-3 py-2">
-                <label className="flex items-center gap-1.5 cursor-pointer text-zinc-300">
-                  <input
-                    type="checkbox"
-                    checked={szCluster}
-                    onChange={(e) => setSzCluster(e.target.checked)}
-                  />
-                  24h 內多次發作（叢集）
-                </label>
-                <button
-                  onClick={handleSaveSeizure}
-                  className="rounded-md bg-white px-3 py-1 font-semibold text-zinc-950 hover:bg-zinc-200 transition"
-                >
-                  儲存日誌
-                </button>
-              </div>
+              <input
+                value={szTrigger}
+                onChange={(e) => setSzTrigger(e.target.value)}
+                placeholder="可能誘因（例如：漏藥、巨響受驚，選填）..."
+                className="rounded-lg bg-zinc-900 border border-zinc-800 px-3 py-2 text-white placeholder:text-zinc-500 focus:border-brand-500 focus:outline-none"
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2 rounded-lg bg-zinc-900 border border-zinc-800 px-3 py-2 text-xs">
+              <label className="flex items-center gap-1.5 cursor-pointer text-zinc-300">
+                <input
+                  type="checkbox"
+                  checked={szCluster}
+                  onChange={(e) => setSzCluster(e.target.checked)}
+                />
+                24 小時內多次發作（叢集）
+              </label>
+              <button
+                onClick={handleSaveSeizure}
+                className="rounded-md bg-white px-3.5 py-1.5 font-semibold text-zinc-950 hover:bg-zinc-200 transition"
+              >
+                儲存發作日誌
+              </button>
             </div>
           </section>
 
@@ -627,14 +773,13 @@ export function ChronicCareView() {
               </>
             ) : (
               <p className="text-xs text-slate-400 text-center py-6">
-                尚無發作日誌（切換上方寵物至「歐弟」可檢視示範資料）。
+                尚無發作日誌，發作時可按下上方計時器並記錄觀察細節。
               </p>
             )}
           </section>
         </div>
       )}
 
-      {/* Duplicate Insulin Modal */}
       {insDupAlert && (
         <div className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="max-w-md w-full rounded-2xl bg-white p-6 shadow-2xl border border-rose-200 space-y-4 animate-fade">

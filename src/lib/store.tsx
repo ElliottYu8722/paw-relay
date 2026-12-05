@@ -2,7 +2,7 @@
 
 import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
 import {
-  FAMILY_MEMBERS,
+  FAMILY_MEMBERS as DEMO_FAMILY_MEMBERS,
   INITIAL_AUDIT_LOGS,
   INITIAL_BLOOD_TESTS,
   INITIAL_BP,
@@ -23,6 +23,7 @@ import {
   ClinicVisit,
   DiaryEntry,
   FamilyMember,
+  FamilyRole,
   GlucoseReading,
   InsulinRecord,
   Medication,
@@ -32,13 +33,26 @@ import {
   SoapHandover,
 } from "@/types/pet";
 
-const STORAGE_KEY = "paw_relay_state_v1";
+const REAL_STORAGE_KEY = "paw_relay_real_workspace_v2";
 
 export type AppMode = "owner" | "vet";
 export type OwnerTab = "triage" | "diary" | "meds" | "chronic" | "points";
 
-interface PersistedState {
+export function getLocalToday(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+    d.getDate()
+  ).padStart(2, "0")}`;
+}
+
+export function getLocalTime(): string {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+interface WorkspaceState {
   pets: PetProfile[];
+  familyMembers: FamilyMember[];
   handovers: SoapHandover[];
   diaries: DiaryEntry[];
   bloodTests: BloodTestReport[];
@@ -53,51 +67,34 @@ interface PersistedState {
   completedEduIds: string[];
 }
 
-interface ToastNotification {
-  id: string;
-  title: string;
-  body: string;
-  tone: "teal" | "red" | "amber";
-}
+const CLEAN_PRODUCTION_STATE: WorkspaceState = {
+  pets: [],
+  familyMembers: [
+    {
+      id: "self-owner",
+      name: "我（主要飼主）",
+      relation: "主要飼主",
+      role: "admin",
+      avatarColor: "bg-slate-900",
+    },
+  ],
+  handovers: [],
+  diaries: [],
+  bloodTests: [],
+  visits: [],
+  meds: [],
+  glucose: [],
+  insulin: [],
+  bp: [],
+  seizures: [],
+  auditLogs: [],
+  pointHistory: [],
+  completedEduIds: [],
+};
 
-interface AppContextValue extends PersistedState {
-  mode: AppMode;
-  setMode: (mode: AppMode) => void;
-  ownerTab: OwnerTab;
-  setOwnerTab: (tab: OwnerTab) => void;
-  activePetId: string;
-  setActivePetId: (id: string) => void;
-  activePet: PetProfile;
-  activeMember: FamilyMember;
-  setActiveMemberId: (id: string) => void;
-  vetJournalSeedQuery: string;
-  jumpToVetJournal: (query: string) => void;
-  pendingDemoScenarioId: string | null;
-  triggerDemoScenario: (scenarioId: string, petId: string) => void;
-  clearPendingDemoScenario: () => void;
-  toast: ToastNotification | null;
-  showToast: (title: string, body: string, tone?: ToastNotification["tone"]) => void;
-  dismissToast: () => void;
-
-  // Actions
-  addPet: (pet: Omit<PetProfile, "id">) => void;
-  saveHandover: (handover: SoapHandover, syncToDiary: boolean) => void;
-  addDiaryEntry: (entry: Omit<DiaryEntry, "id" | "messages">) => void;
-  addDiaryMessage: (diaryId: string, content: string, senderRole?: "owner" | "vet" | "assistant") => void;
-  addBloodTest: (report: Omit<BloodTestReport, "id">) => void;
-  toggleVisitAuth: (visitId: string) => void;
-  recordMedDose: (medId: string, slotLabel: string, forceDuplicate?: boolean) => { duplicate: boolean; existingBy?: string; existingAt?: string };
-  updateMedStatus: (medId: string, status: Medication["status"]) => void;
-  addGlucoseReading: (reading: Omit<GlucoseReading, "id" | "loggedBy">) => void;
-  addInsulinRecord: (record: Omit<InsulinRecord, "id" | "givenBy" | "givenAt">, forceDuplicate?: boolean) => { duplicate: boolean; existingBy?: string; existingAt?: string };
-  addBpRecord: (record: Omit<BloodPressureRecord, "id">) => void;
-  addSeizureRecord: (record: Omit<SeizureRecord, "id" | "recordedBy">) => void;
-  completeEduQuiz: (articleId: string, title: string, points: number) => void;
-  resetDemoData: () => void;
-}
-
-const DEFAULT_STATE: PersistedState = {
+const DEMO_SANDBOX_STATE: WorkspaceState = {
   pets: INITIAL_PETS,
+  familyMembers: DEMO_FAMILY_MEMBERS,
   handovers: INITIAL_HANDOVERS,
   diaries: INITIAL_DIARIES,
   bloodTests: INITIAL_BLOOD_TESTS,
@@ -112,40 +109,103 @@ const DEFAULT_STATE: PersistedState = {
   completedEduIds: [],
 };
 
+interface ToastNotification {
+  id: string;
+  title: string;
+  body: string;
+  tone: "teal" | "red" | "amber";
+}
+
+interface AppContextValue extends WorkspaceState {
+  isDemoActive: boolean;
+  enterDemoMode: () => void;
+  exitDemoMode: () => void;
+  resetDemoData: () => void;
+
+  mode: AppMode;
+  setMode: (mode: AppMode) => void;
+  ownerTab: OwnerTab;
+  setOwnerTab: (tab: OwnerTab) => void;
+  activePetId: string;
+  setActivePetId: (id: string) => void;
+  activePet: PetProfile | null;
+  activeMember: FamilyMember;
+  setActiveMemberId: (id: string) => void;
+
+  vetJournalSeedQuery: string;
+  jumpToVetJournal: (query: string) => void;
+  pendingDemoScenarioId: string | null;
+  triggerDemoScenario: (scenarioId: string, petId: string) => void;
+  clearPendingDemoScenario: () => void;
+
+  toast: ToastNotification | null;
+  showToast: (title: string, body: string, tone?: ToastNotification["tone"]) => void;
+  dismissToast: () => void;
+
+  // Real CRUD Actions
+  addPet: (pet: Omit<PetProfile, "id">) => void;
+  updatePetTargets: (petId: string, updates: Partial<Pick<PetProfile, "vetGlucoseTarget" | "vetBpTargetMax">>) => void;
+  addFamilyMember: (name: string, relation: string, role: FamilyRole) => void;
+  removeFamilyMember: (memberId: string) => void;
+  saveHandover: (handover: SoapHandover, syncToDiary: boolean) => void;
+  addDiaryEntry: (entry: Omit<DiaryEntry, "id" | "messages">) => void;
+  deleteDiaryEntry: (diaryId: string) => void;
+  addDiaryMessage: (diaryId: string, content: string, senderRole?: "owner" | "vet" | "assistant") => void;
+  addBloodTest: (report: Omit<BloodTestReport, "id">) => void;
+  addClinicVisit: (visit: Omit<ClinicVisit, "id">) => void;
+  toggleVisitAuth: (visitId: string) => void;
+  addMedication: (med: Omit<Medication, "id" | "logs">) => void;
+  deleteMedication: (medId: string) => void;
+  recordMedDose: (medId: string, slotLabel: string, forceDuplicate?: boolean) => { duplicate: boolean; existingBy?: string; existingAt?: string };
+  updateMedStatus: (medId: string, status: Medication["status"]) => void;
+  addGlucoseReading: (reading: Omit<GlucoseReading, "id" | "loggedBy">) => void;
+  addInsulinRecord: (record: Omit<InsulinRecord, "id" | "givenBy" | "givenAt">, forceDuplicate?: boolean) => { duplicate: boolean; existingBy?: string; existingAt?: string };
+  addBpRecord: (record: Omit<BloodPressureRecord, "id">) => void;
+  addSeizureRecord: (record: Omit<SeizureRecord, "id" | "recordedBy">) => void;
+  completeEduQuiz: (articleId: string, title: string, points: number) => void;
+}
+
 const AppContext = createContext<AppContextValue | null>(null);
 
-function nowTimeString() {
-  const d = new Date();
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-}
-
-function todayDateString() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
 export function AppProvider({ children }: { children: React.ReactNode }) {
-  const [state, setState] = useState<PersistedState>(DEFAULT_STATE);
+  // Real user state (persisted cleanly in localStorage, 100% empty of fake data by default)
+  const [realState, setRealState] = useState<WorkspaceState>(CLEAN_PRODUCTION_STATE);
+  // Isolated Demo sandbox state (NEVER pollutes realState)
+  const [demoState, setDemoState] = useState<WorkspaceState>(DEMO_SANDBOX_STATE);
+  const [isDemoActive, setIsDemoActive] = useState<boolean>(false);
   const [hydrated, setHydrated] = useState(false);
+
   const [mode, setMode] = useState<AppMode>("owner");
   const [ownerTab, setOwnerTab] = useState<OwnerTab>("triage");
-  const [activePetId, setActivePetId] = useState<string>(INITIAL_PETS[0].id);
-  const [activeMemberId, setActiveMemberId] = useState<string>(FAMILY_MEMBERS[0].id);
+  const [activePetId, setActivePetId] = useState<string>("");
+  const [activeMemberId, setActiveMemberId] = useState<string>("self-owner");
   const [vetJournalSeedQuery, setVetJournalSeedQuery] = useState<string>(
-    "feline diabetes mellitus insulin consensus"
+    "feline diabetes mellitus SGLT2 inhibitor"
   );
   const [pendingDemoScenarioId, setPendingDemoScenarioId] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastNotification | null>(null);
 
   useEffect(() => {
     try {
-      const saved = localStorage.getItem(STORAGE_KEY);
+      const saved = localStorage.getItem(REAL_STORAGE_KEY);
       if (saved) {
-        const parsed = JSON.parse(saved) as Partial<PersistedState>;
-        setState({ ...DEFAULT_STATE, ...parsed });
+        const parsed = JSON.parse(saved) as Partial<WorkspaceState>;
+        const merged: WorkspaceState = {
+          ...CLEAN_PRODUCTION_STATE,
+          ...parsed,
+          familyMembers:
+            parsed.familyMembers && parsed.familyMembers.length > 0
+              ? parsed.familyMembers
+              : CLEAN_PRODUCTION_STATE.familyMembers,
+        };
+        setRealState(merged);
+        if (merged.pets[0]) {
+          setActivePetId(merged.pets[0].id);
+        }
+        setActiveMemberId(merged.familyMembers[0].id);
       }
     } catch {
-      // Ignore corrupt storage
+      // Ignore storage read errors
     }
     setHydrated(true);
   }, []);
@@ -153,11 +213,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!hydrated) return;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      localStorage.setItem(REAL_STORAGE_KEY, JSON.stringify(realState));
     } catch {
       // Ignore quota errors
     }
-  }, [state, hydrated]);
+  }, [realState, hydrated]);
+
+  const currentState = isDemoActive ? demoState : realState;
+  const setCurrentState = (updater: (prev: WorkspaceState) => WorkspaceState) => {
+    if (isDemoActive) {
+      setDemoState(updater);
+    } else {
+      setRealState(updater);
+    }
+  };
 
   const showToast = (title: string, body: string, tone: ToastNotification["tone"] = "teal") => {
     const id = `toast-${Date.now()}`;
@@ -167,50 +236,137 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }, 4500);
   };
 
-  const activePet = useMemo(
-    () => state.pets.find((p) => p.id === activePetId) || state.pets[0],
-    [state.pets, activePetId]
-  );
+  const activePet = useMemo(() => {
+    if (currentState.pets.length === 0) return null;
+    return currentState.pets.find((p) => p.id === activePetId) || currentState.pets[0];
+  }, [currentState.pets, activePetId]);
 
-  const activeMember = useMemo(
-    () => FAMILY_MEMBERS.find((m) => m.id === activeMemberId) || FAMILY_MEMBERS[0],
-    [activeMemberId]
-  );
+  const activeMember = useMemo(() => {
+    return (
+      currentState.familyMembers.find((m) => m.id === activeMemberId) ||
+      currentState.familyMembers[0]
+    );
+  }, [currentState.familyMembers, activeMemberId]);
 
   const appendAudit = (actor: string, action: string, detail: string): AuditLogEntry => ({
     id: `al-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    timestamp: `${todayDateString()} ${nowTimeString()}`,
+    timestamp: `${getLocalToday()} ${getLocalTime()}`,
     actor,
     action,
     detail,
   });
 
+  // === DEMO ISOLATION CONTROLS ===
+  const enterDemoMode = () => {
+    setIsDemoActive(true);
+    setDemoState(DEMO_SANDBOX_STATE);
+    setActivePetId(DEMO_SANDBOX_STATE.pets[0].id);
+    setActiveMemberId(DEMO_SANDBOX_STATE.familyMembers[0].id);
+    showToast("已進入 Demo 展示模式", "已載入 3 隻模擬毛孩與完整示範情境（不影響您的真實資料）。");
+  };
+
+  const exitDemoMode = () => {
+    setIsDemoActive(false);
+    setActivePetId(realState.pets[0]?.id || "");
+    setActiveMemberId(realState.familyMembers[0]?.id || "self-owner");
+    showToast("已回到乾淨正式空間", "所有模擬示範資料已完全隱藏，僅顯示您建立的真實紀錄。");
+  };
+
+  const resetDemoData = () => {
+    setDemoState(DEMO_SANDBOX_STATE);
+    setIsDemoActive(true);
+    setActivePetId(DEMO_SANDBOX_STATE.pets[0].id);
+    setActiveMemberId(DEMO_SANDBOX_STATE.familyMembers[0].id);
+    showToast("已還原 Demo 初始情境", "示範毛孩與所有演練資料已重置。");
+  };
+
+  const triggerDemoScenario = (scenarioId: string, petId: string) => {
+    setIsDemoActive(true);
+    setDemoState(DEMO_SANDBOX_STATE);
+    setMode("owner");
+    setOwnerTab("triage");
+    setActivePetId(petId);
+    setActiveMemberId(DEMO_SANDBOX_STATE.familyMembers[0].id);
+    setPendingDemoScenarioId(scenarioId);
+  };
+
+  // === REAL USER ACTIONS ===
   const addPet = (petData: Omit<PetProfile, "id">) => {
     const newPet: PetProfile = { ...petData, id: `pet-${Date.now()}` };
-    setState((prev) => ({
+    setCurrentState((prev) => ({
       ...prev,
       pets: [...prev.pets, newPet],
-      auditLogs: [appendAudit(activeMember.name, "新增寵物健康檔", `${newPet.name}（${newPet.breed}）`), ...prev.auditLogs],
+      auditLogs: [
+        appendAudit(activeMember.name, "建立寵物健康檔", `${newPet.name}（${newPet.breed}）`),
+        ...prev.auditLogs,
+      ],
     }));
     setActivePetId(newPet.id);
-    showToast("已建立寵物健康檔", `${newPet.name} 已加入您的家庭健康檔案。`);
+    showToast("已建立寵物健康檔", `${newPet.name} 已加入您的健康管理檔案。`);
+  };
+
+  const updatePetTargets = (
+    petId: string,
+    updates: Partial<Pick<PetProfile, "vetGlucoseTarget" | "vetBpTargetMax">>
+  ) => {
+    setCurrentState((prev) => ({
+      ...prev,
+      pets: prev.pets.map((p) => (p.id === petId ? { ...p, ...updates } : p)),
+    }));
+    showToast("已更新獸醫師設定目標值", "趨勢圖參考區間已即時同步。");
+  };
+
+  const addFamilyMember = (name: string, relation: string, role: FamilyRole) => {
+    const colors = ["bg-slate-900", "bg-brand-700", "bg-slate-600", "bg-emerald-700"];
+    const member: FamilyMember = {
+      id: `fam-${Date.now()}`,
+      name: name.trim(),
+      relation: relation.trim() || "家庭成員",
+      role,
+      avatarColor: colors[currentState.familyMembers.length % colors.length],
+    };
+    setCurrentState((prev) => ({
+      ...prev,
+      familyMembers: [...prev.familyMembers, member],
+      auditLogs: [
+        appendAudit(activeMember.name, "新增家庭共享成員", `${member.name}（${member.relation}）`),
+        ...prev.auditLogs,
+      ],
+    }));
+    showToast("已新增家庭成員", `${member.name} 已加入共享照護群組。`);
+  };
+
+  const removeFamilyMember = (memberId: string) => {
+    if (currentState.familyMembers.length <= 1) return;
+    setCurrentState((prev) => ({
+      ...prev,
+      familyMembers: prev.familyMembers.filter((m) => m.id !== memberId),
+    }));
+    if (activeMemberId === memberId) {
+      const remaining = currentState.familyMembers.find((m) => m.id !== memberId);
+      if (remaining) setActiveMemberId(remaining.id);
+    }
   };
 
   const saveHandover = (handover: SoapHandover, syncToDiary: boolean) => {
     const finalized: SoapHandover = { ...handover, syncedToDiary: syncToDiary };
-    setState((prev) => {
+    const petName = activePet?.name || "毛孩";
+    setCurrentState((prev) => {
       const nextDiaries = syncToDiary
         ? [
             {
               id: `d-${Date.now()}`,
               petId: handover.petId,
-              date: todayDateString(),
+              date: getLocalToday(),
               mood: handover.level === "red" ? "焦躁" : handover.level === "amber" ? "偏低" : "良好",
               appetite: handover.level === "red" ? "減少" : "正常",
               waterIntake: "正常",
-              elimination: "見急診交接單記錄",
+              elimination: "詳見連結之 30 秒急診交接單",
               summary: `【急診交接回寫】${handover.actionTitle}｜${handover.chiefComplaintTimeline}`,
-              tags: ["急診交接回寫", handover.level === "red" ? "紅燈行動" : handover.level === "amber" ? "黃燈觀察" : "綠燈追蹤"],
+              tags: [
+                "急診交接回寫",
+                handover.level === "red" ? "紅燈行動" : handover.level === "amber" ? "黃燈觀察" : "綠燈追蹤",
+              ],
               linkedHandoverId: handover.id,
               messages: [],
             } as DiaryEntry,
@@ -223,11 +379,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             {
               id: `v-${Date.now()}`,
               petId: handover.petId,
-              date: todayDateString(),
+              date: getLocalToday(),
               clinicName: handover.recommendedClinics[0]?.name || "急診預先交接（待院所接診）",
               vetName: "值班急診團隊",
               chiefComplaint: handover.chiefComplaintTimeline,
-              clinicalNotes: `系統整理交接單（非診斷）：${handover.actionTitle}`,
+              clinicalNotes: `事前檢傷交接單（非診斷）：${handover.actionTitle}`,
               careInstructions: handover.reevalWindow,
               attachments: handover.multimodalNote ? [handover.multimodalNote] : ["30 秒急診預先交接單"],
               authorizedForEmergency: true,
@@ -243,9 +399,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         visits: nextVisits,
         auditLogs: [
           appendAudit(
-            "系統自動回寫",
+            "系統記錄",
             "產出 30 秒急診交接單",
-            `${activePet.name}｜${handover.actionTitle}${syncToDiary ? "（已回寫健康日記與就診紀錄）" : ""}`
+            `${petName}｜${handover.actionTitle}${syncToDiary ? "（已回寫健康日記與就診紀錄）" : ""}`
           ),
           ...prev.auditLogs,
         ],
@@ -253,19 +409,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
 
     showToast(
-      "30 秒交接單已存檔",
-      syncToDiary ? "已自動回寫至今日健康日記與就診時間軸，獸醫師端可立即檢視。" : "已儲存至交接紀錄。"
+      "30 秒交接單已儲存",
+      syncToDiary ? "已自動回寫至健康日記與就診紀錄，點擊日記即可重新展開交接單。" : "已儲存至交接紀錄。"
     );
   };
 
   const addDiaryEntry = (entry: Omit<DiaryEntry, "id" | "messages">) => {
     const newEntry: DiaryEntry = { ...entry, id: `d-${Date.now()}`, messages: [] };
-    setState((prev) => ({
+    setCurrentState((prev) => ({
       ...prev,
       diaries: [newEntry, ...prev.diaries],
-      auditLogs: [appendAudit(activeMember.name, "新增健康日記", `${activePet.name}｜${entry.date} 居家觀察`), ...prev.auditLogs],
+      auditLogs: [
+        appendAudit(activeMember.name, "新增健康日記", `${activePet?.name || ""}｜${entry.date} 居家觀察`),
+        ...prev.auditLogs,
+      ],
     }));
-    showToast("健康日記已更新", "今日觀察已整理至時間軸，並同步納入下次就診前重點清單。");
+    showToast("健康日記已儲存", "今日觀察與照片已加入時間軸。");
+  };
+
+  const deleteDiaryEntry = (diaryId: string) => {
+    setCurrentState((prev) => ({
+      ...prev,
+      diaries: prev.diaries.filter((d) => d.id !== diaryId),
+    }));
   };
 
   const addDiaryMessage = (
@@ -275,8 +441,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   ) => {
     if (!content.trim()) return;
     const senderName =
-      senderRole === "vet" ? "值班獸醫師（示範）" : senderRole === "assistant" ? "獸醫助理（示範）" : activeMember.name;
-    setState((prev) => ({
+      senderRole === "vet"
+        ? "值班獸醫師"
+        : senderRole === "assistant"
+        ? "獸醫助理"
+        : activeMember.name;
+    setCurrentState((prev) => ({
       ...prev,
       diaries: prev.diaries.map((d) =>
         d.id === diaryId
@@ -289,7 +459,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                   senderName,
                   senderRole,
                   content: content.trim(),
-                  timestamp: nowTimeString(),
+                  timestamp: getLocalTime(),
                 },
               ],
             }
@@ -300,16 +470,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const addBloodTest = (report: Omit<BloodTestReport, "id">) => {
     const newReport: BloodTestReport = { ...report, id: `bt-${Date.now()}` };
-    setState((prev) => ({
+    setCurrentState((prev) => ({
       ...prev,
       bloodTests: [...prev.bloodTests, newReport],
-      auditLogs: [appendAudit(activeMember.name, "人工確認血檢入帳", `${activePet.name}｜${report.date} ${report.labName}`), ...prev.auditLogs],
+      auditLogs: [
+        appendAudit(activeMember.name, "新增血檢紀錄", `${activePet?.name || ""}｜${report.date}（${report.metrics.length} 項）`),
+        ...prev.auditLogs,
+      ],
     }));
-    showToast("血檢報告已入帳", "已更新單項趨勢圖與「建議與獸醫師討論的項目」。");
+    showToast("已新增血檢紀錄", `已將 ${report.metrics.length} 項數值更新至趨勢圖。`);
+  };
+
+  const addClinicVisit = (visit: Omit<ClinicVisit, "id">) => {
+    const newVisit: ClinicVisit = { ...visit, id: `v-${Date.now()}` };
+    setCurrentState((prev) => ({
+      ...prev,
+      visits: [newVisit, ...prev.visits],
+      auditLogs: [
+        appendAudit(activeMember.name, "新增就診紀錄", `${activePet?.name || ""}｜${visit.date} ${visit.clinicName}`),
+        ...prev.auditLogs,
+      ],
+    }));
+    showToast("已新增就診紀錄", "已加入可搜尋就診時間軸。");
   };
 
   const toggleVisitAuth = (visitId: string) => {
-    setState((prev) => ({
+    setCurrentState((prev) => ({
       ...prev,
       visits: prev.visits.map((v) =>
         v.id === visitId ? { ...v, authorizedForEmergency: !v.authorizedForEmergency } : v
@@ -317,9 +503,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }));
   };
 
+  const addMedication = (med: Omit<Medication, "id" | "logs">) => {
+    const newMed: Medication = { ...med, id: `med-${Date.now()}`, logs: [] };
+    setCurrentState((prev) => ({
+      ...prev,
+      meds: [newMed, ...prev.meds],
+      auditLogs: [
+        appendAudit(activeMember.name, "新增用藥紀錄", `${activePet?.name || ""}｜${med.name}`),
+        ...prev.auditLogs,
+      ],
+    }));
+    showToast("已新增處方用藥", `${med.name} 已加入每日給藥排程。`);
+  };
+
+  const deleteMedication = (medId: string) => {
+    setCurrentState((prev) => ({
+      ...prev,
+      meds: prev.meds.filter((m) => m.id !== medId),
+    }));
+  };
+
   const recordMedDose = (medId: string, slotLabel: string, forceDuplicate = false) => {
-    const today = todayDateString();
-    const target = state.meds.find((m) => m.id === medId);
+    const today = getLocalToday();
+    const target = currentState.meds.find((m) => m.id === medId);
     if (!target) return { duplicate: false };
 
     const existing = target.logs.find(
@@ -329,8 +535,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return { duplicate: true, existingBy: existing.takenBy, existingAt: existing.takenAt };
     }
 
-    const time = nowTimeString();
-    setState((prev) => ({
+    const time = getLocalTime();
+    setCurrentState((prev) => ({
       ...prev,
       meds: prev.meds.map((m) =>
         m.id === medId
@@ -356,7 +562,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           id: `pt-${Date.now()}`,
           date: today,
           category: "依排程給藥",
-          title: `${activePet.name}｜${target.name}（${slotLabel}）按時登錄給藥`,
+          title: `${activePet?.name || ""}｜${target.name}（${slotLabel}）按時登錄給藥`,
           points: 5,
           verificationStatus: "系統已核實",
         },
@@ -366,21 +572,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         appendAudit(
           activeMember.name,
           "完成給藥勾選",
-          `${activePet.name}｜${target.name}${target.eyeSide ? ` (${target.eyeSide})` : ""} ${slotLabel}，已同步通知家庭成員`
+          `${activePet?.name || ""}｜${target.name}${target.eyeSide ? ` (${target.eyeSide})` : ""} ${slotLabel}`
         ),
         ...prev.auditLogs,
       ],
     }));
 
     showToast(
-      "已同步通知家庭成員（防重複給藥）",
-      `${activeMember.name} 已於 ${time} 完成「${target.name}（${slotLabel}）」給藥，共好點數 +5。`
+      "已完成給藥登錄並同步家庭成員",
+      `${activeMember.name} 已於 ${time} 完成「${target.name}（${slotLabel}）」，共好點數 +5。`
     );
     return { duplicate: false };
   };
 
   const updateMedStatus = (medId: string, status: Medication["status"]) => {
-    setState((prev) => ({
+    setCurrentState((prev) => ({
       ...prev,
       meds: prev.meds.map((m) => (m.id === medId ? { ...m, status } : m)),
     }));
@@ -392,41 +598,41 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       id: `g-${Date.now()}`,
       loggedBy: activeMember.name,
     };
-    setState((prev) => ({
+    setCurrentState((prev) => ({
       ...prev,
       glucose: [...prev.glucose, newItem],
       pointHistory: [
         {
           id: `pt-${Date.now()}`,
-          date: todayDateString(),
+          date: getLocalToday(),
           category: "提交居家監測",
-          title: `${activePet.name}｜登錄居家血糖讀值（${reading.valueMgDl} mg/dL）`,
+          title: `${activePet?.name || ""}｜登錄居家血糖（${reading.valueMgDl} mg/dL）`,
           points: 10,
           verificationStatus: "系統已核實",
         },
         ...prev.pointHistory,
       ],
       auditLogs: [
-        appendAudit(activeMember.name, "登錄血糖讀值", `${activePet.name}｜${reading.valueMgDl} mg/dL（${reading.relativeToMeal}）`),
+        appendAudit(activeMember.name, "登錄血糖讀值", `${activePet?.name || ""}｜${reading.valueMgDl} mg/dL（${reading.relativeToMeal}）`),
         ...prev.auditLogs,
       ],
     }));
-    showToast("血糖紀錄已更新", "已併入單日曲線（系統不調整劑量，數值僅供與獸醫師討論），共好點數 +10。");
+    showToast("已新增血糖紀錄", "已更新至單日曲線，共好點數 +10。");
   };
 
   const addInsulinRecord = (
     record: Omit<InsulinRecord, "id" | "givenBy" | "givenAt">,
     forceDuplicate = false
   ) => {
-    const existing = state.insulin.find(
+    const existing = currentState.insulin.find(
       (i) => i.petId === record.petId && i.date === record.date && i.slotLabel === record.slotLabel
     );
     if (existing && !forceDuplicate) {
       return { duplicate: true, existingBy: existing.givenBy, existingAt: existing.givenAt };
     }
 
-    const time = nowTimeString();
-    setState((prev) => ({
+    const time = getLocalTime();
+    setCurrentState((prev) => ({
       ...prev,
       insulin: [
         {
@@ -441,70 +647,70 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         appendAudit(
           activeMember.name,
           "記錄胰島素注射",
-          `${activePet.name}｜${record.slotLabel}（部位：${record.site}，注射前${record.fedBefore ? "已進食" : "未進食"}）`
+          `${activePet?.name || ""}｜${record.slotLabel}（${record.site}）`
         ),
         ...prev.auditLogs,
       ],
     }));
 
     showToast(
-      "胰島素注射已同步全家",
-      `${activeMember.name} 已於 ${time} 完成 ${record.slotLabel} 注射（${record.site}），其他家人已收到防重複提醒。`
+      "已完成胰島素注射記錄",
+      `${activeMember.name} 已於 ${time} 登錄 ${record.slotLabel}（${record.site}）。`
     );
     return { duplicate: false };
   };
 
   const addBpRecord = (record: Omit<BloodPressureRecord, "id">) => {
-    setState((prev) => ({
+    setCurrentState((prev) => ({
       ...prev,
       bp: [...prev.bp, { ...record, id: `bp-${Date.now()}` }],
       pointHistory: [
         {
           id: `pt-${Date.now()}`,
-          date: todayDateString(),
+          date: getLocalToday(),
           category: "提交居家監測",
-          title: `${activePet.name}｜登錄血壓量測（${record.systolicMmHg} mmHg）`,
+          title: `${activePet?.name || ""}｜登錄收縮壓（${record.systolicMmHg} mmHg）`,
           points: 10,
           verificationStatus: "系統已核實",
         },
         ...prev.pointHistory,
       ],
     }));
-    showToast("血壓紀錄已更新", "已標註量測方式與緊張度，共好點數 +10。");
+    showToast("已新增血壓紀錄", "已記錄量測方式與緊張度，共好點數 +10。");
   };
 
   const addSeizureRecord = (record: Omit<SeizureRecord, "id" | "recordedBy">) => {
-    setState((prev) => ({
+    setCurrentState((prev) => ({
       ...prev,
       seizures: [
         { ...record, id: `sz-${Date.now()}`, recordedBy: activeMember.name },
         ...prev.seizures,
       ],
       auditLogs: [
-        appendAudit(activeMember.name, "登錄癲癇發作日誌", `${activePet.name}｜持續 ${record.durationSec} 秒`),
+        appendAudit(activeMember.name, "登錄發作日誌", `${activePet?.name || ""}｜持續 ${record.durationSec} 秒`),
         ...prev.auditLogs,
       ],
     }));
     if (record.durationSec >= 300 || record.cluster24h) {
       showToast(
         "紅燈警戒：發作過久或叢集發作",
-        "請立即聯絡獸醫師或切換至急診模式，系統已將本次日誌備妥可帶入交接單。",
+        "請立即聯絡獸醫師或切換至急診分級模式。",
         "red"
       );
     } else {
-      showToast("發作日誌已儲存", "已更新發作頻率圖與交接單背景紀錄。");
+      showToast("已儲存發作日誌", "已更新發作時間與頻率紀錄。");
     }
   };
 
   const completeEduQuiz = (articleId: string, title: string, points: number) => {
-    if (state.completedEduIds.includes(articleId)) return;
-    setState((prev) => ({
+    if (currentState.completedEduIds.includes(articleId)) return;
+    setCurrentState((prev) => ({
       ...prev,
       completedEduIds: [...prev.completedEduIds, articleId],
       pointHistory: [
         {
           id: `pt-${Date.now()}`,
-          date: todayDateString(),
+          date: getLocalToday(),
           category: "衛教學習測驗",
           title: `完成獸醫審閱衛教小測驗：${title}`,
           points,
@@ -513,7 +719,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ...prev.pointHistory,
       ],
     }));
-    showToast("衛教小測驗全數答對！", `已核實發放共好健康點數 +${points} 點（本篇限領一次）。`);
+    showToast("衛教小測驗全數答對", `已核實發放共好健康點數 +${points} 點。`);
   };
 
   const jumpToVetJournal = (query: string) => {
@@ -521,29 +727,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setMode("vet");
   };
 
-  const triggerDemoScenario = (scenarioId: string, petId: string) => {
-    setMode("owner");
-    setOwnerTab("triage");
-    setActivePetId(petId);
-    setPendingDemoScenarioId(scenarioId);
-  };
-
-  const clearPendingDemoScenario = () => {
-    setPendingDemoScenarioId(null);
-  };
-
-  const resetDemoData = () => {
-    localStorage.removeItem(STORAGE_KEY);
-    setState(DEFAULT_STATE);
-    setActivePetId(INITIAL_PETS[0].id);
-    setActiveMemberId(FAMILY_MEMBERS[0].id);
-    showToast("已還原 Demo 初始情境", "3 隻示範毛孩與所有互動資料已重置，可重新上台演練！");
-  };
-
   return (
     <AppContext.Provider
       value={{
-        ...state,
+        ...currentState,
+        isDemoActive,
+        enterDemoMode,
+        exitDemoMode,
+        resetDemoData,
         mode,
         setMode,
         ownerTab,
@@ -557,16 +748,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         jumpToVetJournal,
         pendingDemoScenarioId,
         triggerDemoScenario,
-        clearPendingDemoScenario,
+        clearPendingDemoScenario: () => setPendingDemoScenarioId(null),
         toast,
         showToast,
         dismissToast: () => setToast(null),
         addPet,
+        updatePetTargets,
+        addFamilyMember,
+        removeFamilyMember,
         saveHandover,
         addDiaryEntry,
+        deleteDiaryEntry,
         addDiaryMessage,
         addBloodTest,
+        addClinicVisit,
         toggleVisitAuth,
+        addMedication,
+        deleteMedication,
         recordMedDose,
         updateMedStatus,
         addGlucoseReading,
@@ -574,7 +772,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         addBpRecord,
         addSeizureRecord,
         completeEduQuiz,
-        resetDemoData,
       }}
     >
       {children}

@@ -3,12 +3,15 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
+  AlertOctagon,
   ArrowRight,
   BookOpenCheck,
   Camera,
   Check,
   ChevronRight,
   Clock,
+  Copy,
+  ExternalLink,
   FileText,
   MapPin,
   Paperclip,
@@ -17,8 +20,10 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { DisclaimerBanner } from "@/components/DisclaimerBanner";
+import { NoPetOnboarding } from "@/components/NoPetOnboarding";
 import { useAppStore } from "@/lib/store";
 import {
+  CATEGORY_LABELS,
   detectCategory,
   evaluateTriageRuleEngine,
   getDynamicQuestions,
@@ -55,15 +60,16 @@ const LEVEL_META: Record<
 
 const QUICK_SYMPTOM_CHIPS = [
   { label: "排尿異常／無尿", template: "頻繁進出廁所或貓砂盆、排尿困難或無尿液排出。" },
+  { label: "吐血／誤吞尖銳異物", template: "疑似誤吞尖銳異物（如玻璃、骨頭）或出現吐血、出血現象。" },
   { label: "呼吸急促／張口喘", template: "呼吸明顯費力、起伏劇烈或出現張口呼吸。" },
-  { label: "誤食毒物／異物", template: "疑似誤食巧克力、植物、人類藥物或不明異物。" },
+  { label: "誤食毒物／藥物", template: "疑似誤食巧克力、百合、人類藥物或不明毒物。" },
   { label: "眼部突發紅腫", template: "眼睛突然緊閉睜不開、明顯紅腫、流淚或混濁。" },
   { label: "抽搐／突然無力", template: "出現肢體抽動、抽搐、走路搖晃或突然虛弱無力。" },
-  { label: "反覆嘔吐／腹瀉", template: "短時間內出現多次嘔吐或軟便腹瀉。" },
 ];
 
 export function TriageView() {
   const {
+    isDemoActive,
     activePet,
     meds,
     glucose,
@@ -83,19 +89,24 @@ export function TriageView() {
   const [mediaNote, setMediaNote] = useState<string>("");
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [currentResult, setCurrentResult] = useState<SoapHandover | null>(null);
+  const [copiedSoap, setCopiedSoap] = useState(false);
 
   const category = useMemo(() => detectCategory(symptomText), [symptomText]);
   const questions = useMemo(
-    () => getDynamicQuestions(category, activePet),
+    () => (activePet ? getDynamicQuestions(category, activePet) : []),
     [category, activePet]
   );
 
   const activeMeds = useMemo(
-    () => meds.filter((m) => m.petId === activePet.id && m.status === "active"),
-    [meds, activePet.id]
+    () =>
+      activePet
+        ? meds.filter((m) => m.petId === activePet.id && m.status === "active")
+        : [],
+    [meds, activePet]
   );
 
   const recentChronicSnapshot = useMemo(() => {
+    if (!activePet) return undefined;
     const parts: string[] = [];
     const petGlucose = glucose.filter((g) => g.petId === activePet.id);
     const petInsulin = insulin.filter((i) => i.petId === activePet.id);
@@ -115,11 +126,11 @@ export function TriageView() {
       parts.push(`最近發作 ${petSeizures[0].timestamp}（持續 ${petSeizures[0].durationSec} 秒）`);
     }
     return parts.length ? parts.join("；") : undefined;
-  }, [activePet.id, glucose, insulin, seizures]);
+  }, [activePet, glucose, insulin, seizures]);
 
   const petHandovers = useMemo(
-    () => handovers.filter((h) => h.petId === activePet.id),
-    [handovers, activePet.id]
+    () => (activePet ? handovers.filter((h) => h.petId === activePet.id) : []),
+    [handovers, activePet]
   );
 
   useEffect(() => {
@@ -135,6 +146,10 @@ export function TriageView() {
     }
     clearPendingDemoScenario();
   }, [pendingDemoScenarioId, clearPendingDemoScenario]);
+
+  if (!activePet) {
+    return <NoPetOnboarding contextTitle="急診事前分級與 30 秒交接單" />;
+  }
 
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -157,6 +172,7 @@ export function TriageView() {
       hasMedia: Boolean(mediaPreview),
       mediaNote: mediaNote || undefined,
       recentChronicSnapshot,
+      includeDemoClinics: isDemoActive,
     });
     setCurrentResult(result);
     setStep("result");
@@ -166,6 +182,28 @@ export function TriageView() {
     if (!currentResult) return;
     saveHandover(currentResult, true);
     setCurrentResult({ ...currentResult, syncedToDiary: true });
+  };
+
+  const handleCopySoapText = async () => {
+    if (!currentResult) return;
+    const text = [
+      `【PawRelay 30 秒急診預先交接單（供獸醫師參考，非醫療診斷）】`,
+      `毛孩：${activePet.name}（${activePet.species === "cat" ? "貓" : "犬"}／${activePet.breed}／${activePet.ageYears}歲／${activePet.weightKg}kg）`,
+      `行動分級：${currentResult.actionTitle}`,
+      `主訴時間軸：${currentResult.chiefComplaintTimeline}`,
+      `關鍵觀察：${currentResult.keyObservations.join("；")}`,
+      `既有病史：${currentResult.authorizedHistory.chronicConditions.join("、")}`,
+      `目前用藥：${currentResult.authorizedHistory.activeMedsSummary.join("；")}`,
+      `過敏史：${currentResult.authorizedHistory.allergies.join("、")}`,
+    ].join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedSoap(true);
+      showToast("已複製 30 秒交接單純文字", "可直接貼到 LINE 傳送給急診院所或家人。");
+      setTimeout(() => setCopiedSoap(false), 2000);
+    } catch {
+      // ignore
+    }
   };
 
   const resetFlow = () => {
@@ -179,7 +217,7 @@ export function TriageView() {
 
   return (
     <div className="space-y-6 animate-fade">
-      {/* Clean Clinical Header Card */}
+      {/* Header Card */}
       <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1.5 max-w-xl">
@@ -190,8 +228,9 @@ export function TriageView() {
               急診事前分級與 30 秒交接摘要
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 leading-relaxed">
-              結合 <span className="font-medium text-slate-900">{activePet.name}</span>{" "}
-              已授權的病史與用藥，透過臨床規則護欄評估行動層級並整理交接單，不執行醫療診斷。
+              自動依您輸入的症狀切換對應臨床追問題庫，並整合{" "}
+              <span className="font-medium text-slate-900">{activePet.name}</span>{" "}
+              已授權的病史與用藥產出交接單，不執行醫療診斷。
             </p>
           </div>
           {step !== "input" && (
@@ -211,7 +250,9 @@ export function TriageView() {
             <span className="text-slate-400">/</span>
             <span>{activePet.breed}</span>
             <span className="text-slate-400">/</span>
-            <span className="tabular-nums">{activePet.ageYears} 歲・{activePet.weightKg} kg</span>
+            <span className="tabular-nums">
+              {activePet.ageYears} 歲・{activePet.weightKg} kg
+            </span>
           </span>
           {activePet.highRiskFactors.map((f) => (
             <span
@@ -228,20 +269,23 @@ export function TriageView() {
       {/* STEP 1: INPUT */}
       {step === "input" && (
         <div className="space-y-6">
-          {/* Primary Symptom Entry */}
           <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <label className="text-sm font-semibold text-slate-900">
                 描述目前觀察到的異常變化
               </label>
-              <span className="text-[11px] text-slate-400">口語描述即可</span>
+              {symptomText.trim() && (
+                <span className="rounded-md bg-brand-50 border border-brand-200 px-2 py-0.5 text-[11px] font-medium text-brand-800">
+                  偵測分類：{CATEGORY_LABELS[category]}
+                </span>
+              )}
             </div>
 
             <textarea
               value={symptomText}
               onChange={(e) => setSymptomText(e.target.value)}
               rows={3}
-              placeholder={`例如：${activePet.name} 凌晨開始頻繁進出貓砂盆但沒有尿液排出、呼吸急促或誤食家中物品...`}
+              placeholder={`例如：${activePet.name} 吃到碎玻璃一直吐血、頻繁蹲砂盆無尿、或呼吸很喘...`}
               className="w-full rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-brand-700 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-700/10 transition"
             />
 
@@ -285,7 +329,7 @@ export function TriageView() {
                 }}
                 className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-5 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-35 disabled:cursor-not-allowed transition"
               >
-                進入關鍵追問
+                進入對應關鍵追問
                 <ArrowRight className="h-3.5 w-3.5" strokeWidth={2} />
               </button>
             </div>
@@ -298,14 +342,13 @@ export function TriageView() {
             )}
           </section>
 
-          {/* Saved Handovers */}
           {petHandovers.length > 0 && (
             <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-3">
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  {activePet.name} 的近期 30 秒交接單
+                  {activePet.name} 的歷史 30 秒交接單
                 </h3>
-                <span className="text-[11px] text-slate-400">點擊出示給值班團隊</span>
+                <span className="text-[11px] text-slate-400">點擊重新出示給值班團隊</span>
               </div>
               <div className="space-y-2">
                 {petHandovers.map((ho) => (
@@ -345,10 +388,15 @@ export function TriageView() {
       {/* STEP 2: DYNAMIC QUESTIONS */}
       {step === "questions" && (
         <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-elevated space-y-6 animate-fade">
-          <div className="rounded-xl bg-slate-50 border border-slate-200/70 p-4 text-xs text-slate-700 space-y-1">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-              主訴紀錄
-            </p>
+          <div className="rounded-xl bg-slate-50 border border-slate-200/70 p-4 text-xs text-slate-700 space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                主訴紀錄
+              </p>
+              <span className="rounded bg-brand-50 border border-brand-200 px-2 py-0.5 text-[10px] font-semibold text-brand-800">
+                已切換至「{CATEGORY_LABELS[category]}」專屬追問
+              </span>
+            </div>
             <p className="text-sm text-slate-900 leading-relaxed">{symptomText}</p>
             {mediaNote && (
               <p className="text-brand-700 font-medium flex items-center gap-1.5 pt-1">
@@ -446,6 +494,21 @@ export function TriageView() {
               </p>
             </div>
 
+            {/* Critical Do-Not-Harm Warnings (e.g., Do NOT induce vomiting for glass!) */}
+            {currentResult.firstAidWarnings && currentResult.firstAidWarnings.length > 0 && (
+              <div className="rounded-xl bg-rose-50 border border-rose-200 p-4 space-y-1.5">
+                <p className="text-xs font-semibold text-rose-900 flex items-center gap-1.5">
+                  <AlertOctagon className="h-4 w-4 text-rose-600 shrink-0" />
+                  出發前安全注意事項（避免二度傷害）
+                </p>
+                <ul className="space-y-1 text-xs text-rose-900 list-disc pl-4 leading-relaxed">
+                  {currentResult.firstAidWarnings.map((w) => (
+                    <li key={w}>{w}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
             <div className="rounded-xl bg-slate-50 border border-slate-200/70 p-4 space-y-1.5">
               <p className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
                 <AlertCircle className="h-3.5 w-3.5 text-rose-600" />
@@ -472,9 +535,13 @@ export function TriageView() {
                   {activePet.sex === "male" ? "公" : "母"} / {activePet.weightKg} kg
                 </h4>
               </div>
-              <span className="text-[11px] font-mono text-zinc-400 tabular-nums">
-                {currentResult.createdAt}
-              </span>
+              <button
+                onClick={handleCopySoapText}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 px-3 py-1.5 text-xs font-medium text-white transition"
+              >
+                {copiedSoap ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedSoap ? "已複製文字" : "複製傳至 LINE"}
+              </button>
             </div>
 
             <div className="p-5 sm:p-6 space-y-4 text-xs">
@@ -546,7 +613,7 @@ export function TriageView() {
                   <FileText className="h-4 w-4" strokeWidth={1.75} />
                   {currentResult.syncedToDiary
                     ? "已回寫今日健康日記與就診紀錄"
-                    : "一鍵回寫健康日記與就診紀錄"}
+                    : "儲存並回寫至健康日記"}
                 </button>
                 <button
                   onClick={() => jumpToVetJournal(currentResult.suggestedJournalQuery)}
@@ -559,65 +626,78 @@ export function TriageView() {
             </div>
           </section>
 
-          {/* Taoyuan Demo Clinic Routing */}
+          {/* Real-world Nearby 24H Hospital Search + Demo Clinics (ONLY in Demo Mode) */}
           <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h4 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
                 <MapPin className="h-4 w-4 text-brand-700" strokeWidth={1.75} />
-                桃園急診／專科導流方向（示範場域資料）
+                {isDemoActive ? "桃園急診／專科導流方向（Demo 示範院所）" : "尋找附近急診與出發前電聯確認"}
               </h4>
               <span className="text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200/80 px-2.5 py-0.5 rounded-full">
-                出發前請先電聯確認可收治
+                有營業不等於此刻可收治・出發前務必先電聯
               </span>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {currentResult.recommendedClinics.map((clinic) => (
-                <div
-                  key={clinic.id}
-                  className="rounded-xl border border-slate-200/80 bg-slate-50/40 p-4 flex flex-col justify-between gap-3"
-                >
-                  <div className="space-y-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <p className="text-sm font-semibold text-slate-900">{clinic.name}</p>
-                        <p className="text-[11px] text-slate-500 tabular-nums">
-                          {clinic.district}・約 {clinic.distanceKm} km
-                        </p>
-                      </div>
-                      {clinic.singleVetNightShift && (
-                        <span className="shrink-0 rounded-md bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
-                          夜間單醫值班
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap gap-1">
-                      {clinic.capabilities.map((cap) => (
-                        <span
-                          key={cap}
-                          className="rounded-md bg-white border border-slate-200 px-2 py-0.5 text-[10px] font-medium text-slate-600"
-                        >
-                          {cap}
-                        </span>
-                      ))}
-                    </div>
-                    <p className="text-[11px] text-slate-500 leading-relaxed">{clinic.note}</p>
-                  </div>
-                  <button
-                    onClick={() =>
-                      showToast(
-                        "先電聯確認收治",
-                        `模擬撥號至 ${clinic.name}（${clinic.phone}），建議主動說明交接單重點。`
-                      )
-                    }
-                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-900 hover:text-white hover:border-slate-900 transition"
+            <a
+              href="https://www.google.com/maps/search/24小時+動物醫院+急診/"
+              target="_blank"
+              rel="noreferrer"
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-xs font-semibold text-white hover:bg-slate-800 transition"
+            >
+              <MapPin className="h-4 w-4" />
+              開啟 Google 地圖搜尋離我最近的 24 小時動物急診醫院
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+
+            {isDemoActive && currentResult.recommendedClinics.length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                {currentResult.recommendedClinics.map((clinic) => (
+                  <div
+                    key={clinic.id}
+                    className="rounded-xl border border-slate-200/80 bg-slate-50/40 p-4 flex flex-col justify-between gap-3"
                   >
-                    <Phone className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    電聯確認收治（{clinic.phone}）
-                  </button>
-                </div>
-              ))}
-            </div>
+                    <div className="space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="text-sm font-semibold text-slate-900">{clinic.name}</p>
+                          <p className="text-[11px] text-slate-500 tabular-nums">
+                            {clinic.district}・約 {clinic.distanceKm} km
+                          </p>
+                        </div>
+                        {clinic.singleVetNightShift && (
+                          <span className="shrink-0 rounded-md bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                            夜間單醫值班
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {clinic.capabilities.map((cap) => (
+                          <span
+                            key={cap}
+                            className="rounded-md bg-white border border-slate-200 px-2 py-0.5 text-[10px] font-medium text-slate-600"
+                          >
+                            {cap}
+                          </span>
+                        ))}
+                      </div>
+                      <p className="text-[11px] text-slate-500 leading-relaxed">{clinic.note}</p>
+                    </div>
+                    <button
+                      onClick={() =>
+                        showToast(
+                          "先電聯確認收治",
+                          `示範院所 ${clinic.name}（${clinic.phone}），出發前請確認值班醫師可立即接診。`
+                        )
+                      }
+                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-900 hover:text-white hover:border-slate-900 transition"
+                    >
+                      <Phone className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      示範電聯確認（{clinic.phone}）
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </section>
         </div>
       )}

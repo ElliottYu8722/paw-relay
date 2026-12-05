@@ -238,6 +238,11 @@ export function PointsAndEduView() {
           可稽核點數明細
         </h4>
         <div className="divide-y divide-slate-100">
+          {pointHistory.length === 0 && (
+            <p className="py-6 text-center text-xs text-slate-400">
+              目前尚未累積點數。完成上方衛教理解小測驗、按時登錄給藥或居家監測紀錄即可開始累積。
+            </p>
+          )}
           {pointHistory.map((item) => (
             <div
               key={item.id}

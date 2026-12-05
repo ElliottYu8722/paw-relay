@@ -44,6 +44,7 @@ export function VetWorkspaceView() {
   const { activePet, handovers, bloodTests, meds, vetJournalSeedQuery } = useAppStore();
 
   const [query, setQuery] = useState(vetJournalSeedQuery);
+  const [isComposingQuery, setIsComposingQuery] = useState(false);
   const [journal, setJournal] = useState<JournalFilterKey>("all");
   const [trialsOnly, setTrialsOnly] = useState(false);
   const [consensusOnly, setConsensusOnly] = useState(false);
@@ -58,20 +59,21 @@ export function VetWorkspaceView() {
   const [expandedPmid, setExpandedPmid] = useState<string | null>(null);
 
   const latestHandover = useMemo(
-    () => handovers.find((h) => h.petId === activePet.id) || handovers[0],
-    [handovers, activePet.id]
+    () => (activePet ? handovers.find((h) => h.petId === activePet.id) || null : null),
+    [handovers, activePet]
   );
 
   const latestBloodFlags = useMemo(() => {
+    if (!activePet) return [];
     const reports = bloodTests.filter((b) => b.petId === activePet.id);
     const latest = reports[reports.length - 1];
     if (!latest) return [];
     return latest.metrics.filter((m) => m.value > m.refHigh || m.value < m.refLow);
-  }, [bloodTests, activePet.id]);
+  }, [bloodTests, activePet]);
 
   const activeMeds = useMemo(
-    () => meds.filter((m) => m.petId === activePet.id && m.status === "active"),
-    [meds, activePet.id]
+    () => (activePet ? meds.filter((m) => m.petId === activePet.id && m.status === "active") : []),
+    [meds, activePet]
   );
 
   const runSearch = useCallback(
@@ -141,65 +143,73 @@ export function VetWorkspaceView() {
         </div>
       </section>
 
-      {/* Incoming Patient Context Strip */}
-      <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              Authorized Patient Context
-            </p>
-            <h3 className="text-base font-semibold text-slate-950 mt-0.5">
-              {activePet.name} ・ {activePet.breed} ・{" "}
-              <span className="tabular-nums">
-                {activePet.ageYears} 歲 / {activePet.weightKg} kg
-              </span>
-            </h3>
+      {/* Incoming Patient Context Strip (ONLY shows real pet if created, NEVER fake data!) */}
+      {activePet ? (
+        <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                Authorized Patient Context
+              </p>
+              <h3 className="text-base font-semibold text-slate-950 mt-0.5">
+                {activePet.name} ・ {activePet.breed} ・{" "}
+                <span className="tabular-nums">
+                  {activePet.ageYears} 歲 / {activePet.weightKg} kg
+                </span>
+              </h3>
+            </div>
+            {latestHandover && (
+              <button
+                onClick={() => {
+                  setQuery(latestHandover.suggestedJournalQuery);
+                  runSearch(latestHandover.suggestedJournalQuery);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-brand-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-brand-800 transition"
+              >
+                <BookOpenCheck className="h-3.5 w-3.5" strokeWidth={1.75} />
+                以此病例帶入文獻查詢
+              </button>
+            )}
           </div>
-          {latestHandover && (
-            <button
-              onClick={() => {
-                setQuery(latestHandover.suggestedJournalQuery);
-                runSearch(latestHandover.suggestedJournalQuery);
-              }}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-brand-800 transition"
-            >
-              <BookOpenCheck className="h-3.5 w-3.5" strokeWidth={1.75} />
-              以此病例帶入文獻查詢
-            </button>
-          )}
-        </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-          <div className="rounded-xl bg-slate-50/80 border border-slate-200/70 p-3.5">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
-              最新交接主訴
-            </p>
-            <p className="text-slate-700 line-clamp-3 leading-relaxed">
-              {latestHandover?.chiefComplaintTimeline || "近期無急診交接紀錄"}
-            </p>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+            <div className="rounded-xl bg-slate-50/80 border border-slate-200/70 p-3.5">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
+                最新交接主訴
+              </p>
+              <p className="text-slate-700 line-clamp-3 leading-relaxed">
+                {latestHandover?.chiefComplaintTimeline || "尚無急診交接紀錄"}
+              </p>
+            </div>
+            <div className="rounded-xl bg-slate-50/80 border border-slate-200/70 p-3.5">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
+                目前使用中處方藥
+              </p>
+              <p className="text-slate-700 line-clamp-3 leading-relaxed">
+                {activeMeds.length
+                  ? activeMeds.map((m) => `${m.name}${m.eyeSide ? ` (${m.eyeSide})` : ""}`).join("；")
+                  : "尚無登錄使用中處方"}
+              </p>
+            </div>
+            <div className="rounded-xl bg-amber-50/50 border border-amber-200/80 p-3.5">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-amber-800 mb-1">
+                血檢待討論項目
+              </p>
+              <p className="text-amber-950 line-clamp-3 leading-relaxed tabular-nums">
+                {latestBloodFlags.length
+                  ? latestBloodFlags.map((m) => `${m.code}: ${m.value} ${m.unit}`).join("、")
+                  : "目前無超出參考區間項目"}
+              </p>
+            </div>
           </div>
-          <div className="rounded-xl bg-slate-50/80 border border-slate-200/70 p-3.5">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
-              目前使用中處方藥
-            </p>
-            <p className="text-slate-700 line-clamp-3 leading-relaxed">
-              {activeMeds.length
-                ? activeMeds.map((m) => `${m.name}${m.eyeSide ? ` (${m.eyeSide})` : ""}`).join("；")
-                : "無登錄使用中處方"}
-            </p>
-          </div>
-          <div className="rounded-xl bg-amber-50/50 border border-amber-200/80 p-3.5">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-amber-800 mb-1">
-              血檢待討論項目
-            </p>
-            <p className="text-amber-950 line-clamp-3 leading-relaxed tabular-nums">
-              {latestBloodFlags.length
-                ? latestBloodFlags.map((m) => `${m.code}: ${m.value} ${m.unit}`).join("、")
-                : "最近一次血檢項目皆於報告區間內"}
-            </p>
-          </div>
-        </div>
-      </section>
+        </section>
+      ) : (
+        <section className="rounded-2xl bg-white border border-slate-200/80 p-5 shadow-hairline flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+          <span>
+            目前尚無飼主端同步之寵物病例檔（乾淨模式）；您可直接於下方即時搜尋最新獸醫實證文獻。
+          </span>
+        </section>
+      )}
 
       {/* Live Journal Search Engine */}
       <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-5">
@@ -218,6 +228,7 @@ export function VetWorkspaceView() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            if (isComposingQuery) return;
             runSearch();
           }}
           className="flex gap-2"
@@ -227,6 +238,8 @@ export function VetWorkspaceView() {
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
+              onCompositionStart={() => setIsComposingQuery(true)}
+              onCompositionEnd={() => setIsComposingQuery(false)}
               placeholder="輸入英文臨床關鍵字、藥物或試驗主題（如 feline SGLT2, ACVIM epilepsy, corneal ulcer）..."
               className="w-full rounded-xl border border-slate-200 bg-slate-50/60 pl-10 pr-4 py-2.5 text-xs sm:text-sm focus:border-brand-700 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-700/10"
             />
@@ -241,7 +254,6 @@ export function VetWorkspaceView() {
           </button>
         </form>
 
-        {/* Quick Topic Chips */}
         <div className="flex flex-wrap gap-1.5">
           {QUICK_VET_QUERIES.map((preset) => (
             <button
@@ -257,7 +269,6 @@ export function VetWorkspaceView() {
           ))}
         </div>
 
-        {/* Journal & Evidence Filters */}
         <div className="space-y-3 pt-3 border-t border-slate-100">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-[11px] font-semibold text-slate-400 mr-1">期刊範圍</span>
@@ -316,14 +327,12 @@ export function VetWorkspaceView() {
           </div>
         </div>
 
-        {/* Error */}
         {error && (
           <div className="rounded-xl bg-rose-50 border border-rose-200 p-4 text-xs text-rose-800">
             檢索連線異常：{error}。請確認網路狀態或調整關鍵字後重試。
           </div>
         )}
 
-        {/* Skeleton */}
         {loading && (
           <div className="space-y-3 py-2">
             {[1, 2, 3].map((i) => (
@@ -332,14 +341,12 @@ export function VetWorkspaceView() {
           </div>
         )}
 
-        {/* Empty */}
         {!loading && !error && articles.length === 0 && (
           <div className="rounded-xl bg-slate-50 p-8 text-center text-xs text-slate-500 border border-slate-200/60">
             此篩選條件下無相符文獻，建議放寬「臨床試驗」或切回「全部核心期刊」重新檢索。
           </div>
         )}
 
-        {/* Live PubMed Results */}
         {!loading && articles.length > 0 && (
           <div className="divide-y divide-slate-200/80 rounded-xl border border-slate-200/80 overflow-hidden">
             {articles.map((art) => {

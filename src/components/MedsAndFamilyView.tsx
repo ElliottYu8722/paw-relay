@@ -3,11 +3,14 @@
 import React, { useMemo, useState } from "react";
 import {
   AlertOctagon,
+  AlertTriangle,
   Bell,
+  CalendarPlus,
   Check,
   CheckCircle2,
   Eye,
   History,
+  Pencil,
   Pill,
   Plus,
   ShieldAlert,
@@ -18,6 +21,7 @@ import {
 } from "lucide-react";
 import { DisclaimerBanner } from "@/components/DisclaimerBanner";
 import { NoPetOnboarding } from "@/components/NoPetOnboarding";
+import { downloadMedicationCalendarIcs } from "@/lib/icsExport";
 import { getLocalToday, useAppStore } from "@/lib/store";
 import { FamilyRole, Medication } from "@/types/pet";
 
@@ -31,10 +35,12 @@ export function MedsAndFamilyView() {
     removeFamilyMember,
     meds,
     addMedication,
+    updateMedication,
     deleteMedication,
     auditLogs,
     recordMedDose,
     updateMedStatus,
+    showToast,
   } = useAppStore();
 
   const [dupAlert, setDupAlert] = useState<{
@@ -51,10 +57,12 @@ export function MedsAndFamilyView() {
   const [memberRelation, setMemberRelation] = useState("");
   const [memberRole, setMemberRole] = useState<FamilyRole>("caregiver");
 
-  // Add Medication form
-  const [showAddMed, setShowAddMed] = useState(false);
+  // Add / Edit Medication form
+  const [showMedForm, setShowMedForm] = useState(false);
+  const [editingMedId, setEditingMedId] = useState<string | null>(null);
   const [medForm, setMedForm] = useState({
     name: "",
+    ingredient: "",
     dosage: "1 顆",
     route: "口服" as Medication["route"],
     eyeSide: "OD (右眼)" as NonNullable<Medication["eyeSide"]>,
@@ -65,12 +73,27 @@ export function MedsAndFamilyView() {
     remainingDoses: "14",
   });
 
-  const today = useMemo(() => getLocalToday(), []);
+  // Always compute live local date (fixes midnight stale date bug!)
+  const today = getLocalToday();
 
   const petMeds = useMemo(
     () => (activePet ? meds.filter((m) => m.petId === activePet.id) : []),
     [meds, activePet]
   );
+
+  // Detect duplicate active ingredients (compliant flag: suggest discussing with vet)
+  const duplicateIngredients = useMemo(() => {
+    const activeOnly = petMeds.filter((m) => m.status === "active");
+    const counts = new Map<string, number>();
+    activeOnly.forEach((m) => {
+      const key = m.ingredient.trim().toLowerCase();
+      if (!key) return;
+      counts.set(key, (counts.get(key) || 0) + 1);
+    });
+    return Array.from(counts.entries())
+      .filter(([, cnt]) => cnt >= 2)
+      .map(([ing]) => ing);
+  }, [petMeds]);
 
   if (!activePet) {
     return <NoPetOnboarding contextTitle="用藥紀錄與家庭防重複給藥" />;
@@ -80,7 +103,7 @@ export function MedsAndFamilyView() {
     petMeds.filter((m) => m.route === "點眼" && m.status === "active").length >= 2;
 
   const handleDoseClick = (medId: string, medName: string, slotLabel: string) => {
-    const res = recordMedDose(medId, slotLabel, false);
+    const res = recordMedDose(medId, slotLabel, "given", false);
     if (res.duplicate) {
       setDupAlert({
         medId,
@@ -101,17 +124,51 @@ export function MedsAndFamilyView() {
     setShowAddMember(false);
   };
 
-  const handleCreateMed = (e: React.FormEvent) => {
+  const openAddMedForm = () => {
+    setEditingMedId(null);
+    setMedForm({
+      name: "",
+      ingredient: "",
+      dosage: "1 顆",
+      route: "口服",
+      eyeSide: "OD (右眼)",
+      slotsText: "08:00 早, 20:00 晚",
+      prescribingClinic: activePet.primaryClinic,
+      prescribingVet: "",
+      clinicReasonNote: "",
+      remainingDoses: "14",
+    });
+    setShowMedForm(true);
+  };
+
+  const openEditMedForm = (med: Medication) => {
+    setEditingMedId(med.id);
+    setMedForm({
+      name: med.name,
+      ingredient: med.ingredient,
+      dosage: med.dosage,
+      route: med.route,
+      eyeSide: med.eyeSide || "OD (右眼)",
+      slotsText: med.slots.join(", "),
+      prescribingClinic: med.prescribingClinic,
+      prescribingVet: med.prescribingVet,
+      clinicReasonNote: med.clinicReasonNote,
+      remainingDoses: String(med.remainingDoses),
+    });
+    setShowMedForm(true);
+  };
+
+  const handleSubmitMed = (e: React.FormEvent) => {
     e.preventDefault();
     if (!medForm.name.trim()) return;
     const slots = medForm.slotsText
       .split(/[,，、]/)
       .map((s) => s.trim())
       .filter(Boolean);
-    addMedication({
-      petId: activePet.id,
+
+    const payload = {
       name: medForm.name.trim(),
-      ingredient: medForm.name.trim(),
+      ingredient: medForm.ingredient.trim() || medForm.name.trim(),
       dosage: medForm.dosage.trim() || "依處方",
       route: medForm.route,
       eyeSide: medForm.route === "點眼" ? medForm.eyeSide : undefined,
@@ -120,29 +177,34 @@ export function MedsAndFamilyView() {
       prescribingClinic: medForm.prescribingClinic.trim() || activePet.primaryClinic,
       prescribingVet: medForm.prescribingVet.trim() || "原開立獸醫師",
       clinicReasonNote: medForm.clinicReasonNote.trim() || "依院所處方登錄",
-      status: "active",
-      vetConfirmed: false,
-      remainingDoses: Number(medForm.remainingDoses) || 14,
-    });
-    setMedForm({
-      ...medForm,
-      name: "",
-      clinicReasonNote: "",
-    });
-    setShowAddMed(false);
+      remainingDoses: Number(medForm.remainingDoses) || 0,
+    };
+
+    if (editingMedId) {
+      updateMedication(editingMedId, payload);
+    } else {
+      addMedication({
+        petId: activePet.id,
+        ...payload,
+        status: "active",
+        vetConfirmed: false,
+      });
+    }
+    setEditingMedId(null);
+    setShowMedForm(false);
   };
 
   return (
     <div className="space-y-5 animate-fade">
-      <DisclaimerBanner compact label="用藥紀錄・僅依院所處方排程・不提供劑量建議" />
+      <DisclaimerBanner compact label="用藥紀錄・僅依院所處方排程・不提供劑量或換藥建議" />
 
-      {/* Real Editable Family Sharing Section */}
+      {/* Family Role Switcher */}
       <section className="rounded-2xl bg-white border border-slate-200/80 p-5 shadow-hairline space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Users className="h-4 w-4 text-brand-700" strokeWidth={1.75} />
             <h3 className="text-sm font-semibold text-slate-950">
-              家庭成員共享照護（防重複給藥同步）
+              家庭成員共享照護（目前本機角色切換）
             </h3>
           </div>
           <button
@@ -242,6 +304,17 @@ export function MedsAndFamilyView() {
         </div>
       </section>
 
+      {/* Duplicate Active Ingredient Notice */}
+      {duplicateIngredients.length > 0 && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950 flex items-start gap-2.5">
+          <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+          <span>
+            <strong className="font-semibold">建議與獸醫師討論：</strong>
+            目前使用中處方偵測到相同標示成分（{duplicateIngredients.join("、")}），請於回診或用藥前與原開立獸醫師核對，切勿自行停藥。
+          </span>
+        </div>
+      )}
+
       {hasMultipleEyeDrops && (
         <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600 flex items-start gap-2.5 shadow-hairline">
           <Eye className="h-4 w-4 text-brand-700 shrink-0 mt-0.5" strokeWidth={1.75} />
@@ -252,13 +325,13 @@ export function MedsAndFamilyView() {
         </div>
       )}
 
-      {/* Medication Header + Add Button */}
+      {/* Medication Header */}
       <div className="flex items-center justify-between">
         <h3 className="text-sm font-semibold text-slate-900">
           {activePet.name}・處方用藥與每日排程
         </h3>
         <button
-          onClick={() => setShowAddMed((v) => !v)}
+          onClick={openAddMedForm}
           className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition"
         >
           <Plus className="h-3.5 w-3.5" />
@@ -266,13 +339,15 @@ export function MedsAndFamilyView() {
         </button>
       </div>
 
-      {/* Add Medication Drawer */}
-      {showAddMed && (
+      {/* Add / Edit Medication Form */}
+      {showMedForm && (
         <form
-          onSubmit={handleCreateMed}
+          onSubmit={handleSubmitMed}
           className="rounded-2xl bg-white border border-brand-600/40 p-5 shadow-elevated space-y-3 text-xs animate-fade"
         >
-          <h4 className="text-sm font-semibold text-slate-950">依院所處方新增用藥</h4>
+          <h4 className="text-sm font-semibold text-slate-950">
+            {editingMedId ? "編輯處方（既有給藥歷史將完整保留）" : "依院所處方新增用藥"}
+          </h4>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             <input
               required
@@ -282,11 +357,20 @@ export function MedsAndFamilyView() {
               className="rounded-lg border border-slate-200 bg-slate-50 p-2.5"
             />
             <input
+              value={medForm.ingredient}
+              onChange={(e) => setMedForm({ ...medForm, ingredient: e.target.value })}
+              placeholder="主成分（選填，用於重複成分比對）"
+              className="rounded-lg border border-slate-200 bg-slate-50 p-2.5"
+            />
+            <input
               value={medForm.dosage}
               onChange={(e) => setMedForm({ ...medForm, dosage: e.target.value })}
               placeholder="單次劑量（例：1 滴、半顆）"
               className="rounded-lg border border-slate-200 bg-slate-50 p-2.5"
             />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
             <select
               value={medForm.route}
               onChange={(e) =>
@@ -295,13 +379,10 @@ export function MedsAndFamilyView() {
               className="rounded-lg border border-slate-200 bg-slate-50 p-2.5"
             >
               <option value="口服">口服</option>
-              <option value="點眼">點眼（可標註眼別 OD/OS/OU）</option>
+              <option value="點眼">點眼（OD/OS/OU）</option>
               <option value="皮下注射">皮下注射</option>
               <option value="外用">外用</option>
             </select>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             {medForm.route === "點眼" && (
               <select
                 value={medForm.eyeSide}
@@ -328,7 +409,7 @@ export function MedsAndFamilyView() {
               type="number"
               value={medForm.remainingDoses}
               onChange={(e) => setMedForm({ ...medForm, remainingDoses: e.target.value })}
-              placeholder="剩餘總劑數"
+              placeholder="剩餘劑數"
               className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 tabular-nums"
             />
           </div>
@@ -337,7 +418,7 @@ export function MedsAndFamilyView() {
             <input
               value={medForm.prescribingClinic}
               onChange={(e) => setMedForm({ ...medForm, prescribingClinic: e.target.value })}
-              placeholder="開立院所名稱（選填）"
+              placeholder="開立院所名稱"
               className="rounded-lg border border-slate-200 bg-slate-50 p-2.5"
             />
             <input
@@ -351,7 +432,10 @@ export function MedsAndFamilyView() {
           <div className="flex justify-end gap-2">
             <button
               type="button"
-              onClick={() => setShowAddMed(false)}
+              onClick={() => {
+                setShowMedForm(false);
+                setEditingMedId(null);
+              }}
               className="rounded-lg px-3 py-1.5 text-slate-600 hover:bg-slate-100"
             >
               取消
@@ -360,7 +444,7 @@ export function MedsAndFamilyView() {
               type="submit"
               className="rounded-lg bg-brand-700 px-4 py-1.5 font-semibold text-white hover:bg-brand-800"
             >
-              儲存用藥排程
+              {editingMedId ? "儲存修改" : "儲存用藥排程"}
             </button>
           </div>
         </form>
@@ -399,22 +483,44 @@ export function MedsAndFamilyView() {
                   </div>
                   <p className="text-xs text-slate-500">
                     {med.route}・{med.dosage}・{med.frequencyText}
+                    {med.ingredient && med.ingredient !== med.name ? `・成分：${med.ingredient}` : ""}
                   </p>
                   <p className="text-[11px] text-slate-400">
                     {med.prescribingClinic}（{med.prescribingVet}）・{med.clinicReasonNote}
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    onClick={() => {
+                      downloadMedicationCalendarIcs(activePet, med);
+                      showToast(
+                        "已匯出手機行事曆提醒 (.ics)",
+                        "點開下載的 .ics 檔案即可加入 iPhone / Android 系統每日定時鬧鐘提醒。"
+                      );
+                    }}
+                    title="匯出至手機行事曆設定真實每日提醒"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    <CalendarPlus className="h-3.5 w-3.5 text-brand-700" />
+                    行事曆提醒
+                  </button>
                   <select
                     value={med.status}
                     onChange={(e) => updateMedStatus(med.id, e.target.value as typeof med.status)}
-                    className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700"
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-700"
                   >
-                    <option value="active">目前使用中</option>
+                    <option value="active">使用中</option>
                     <option value="stopped">已停用</option>
-                    <option value="unsure">待回診確認</option>
+                    <option value="unsure">待確認</option>
                   </select>
+                  <button
+                    onClick={() => openEditMedForm(med)}
+                    title="編輯處方（保留歷史紀錄）"
+                    className="p-1.5 text-slate-400 hover:text-slate-900"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
                   <button
                     onClick={() => deleteMedication(med.id)}
                     title="刪除此用藥"
@@ -431,40 +537,74 @@ export function MedsAndFamilyView() {
                 </div>
               )}
 
+              {/* Daily Slots with 3-state logging (Given / Missed / Vomited) */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {med.slots.map((slot) => {
-                  const givenToday = med.logs.find(
-                    (l) => l.date === today && l.slotLabel === slot && l.status === "given"
+                  const latestTodayLog = med.logs.find(
+                    (l) => l.date === today && l.slotLabel === slot
                   );
+                  const isGiven = latestTodayLog?.status === "given";
+                  const isMissed = latestTodayLog?.status === "missed";
+                  const isVomited = latestTodayLog?.status === "vomited";
+
                   return (
-                    <button
+                    <div
                       key={slot}
-                      disabled={activeMember.role === "viewer"}
-                      onClick={() => handleDoseClick(med.id, med.name, slot)}
-                      className={`rounded-xl border p-3.5 text-left transition flex items-center justify-between gap-2 ${
-                        givenToday
-                          ? "border-emerald-200 bg-emerald-50/50"
-                          : "border-slate-200/90 bg-slate-50/50 hover:border-slate-400 hover:bg-white"
-                      } ${activeMember.role === "viewer" ? "opacity-50 cursor-not-allowed" : ""}`}
+                      className={`rounded-xl border p-3.5 space-y-2.5 transition ${
+                        isGiven
+                          ? "border-emerald-200 bg-emerald-50/45"
+                          : isMissed || isVomited
+                          ? "border-amber-200 bg-amber-50/50"
+                          : "border-slate-200/90 bg-slate-50/50"
+                      }`}
                     >
-                      <div>
-                        <p className="text-xs font-semibold text-slate-900 tabular-nums">{slot}</p>
-                        {givenToday ? (
-                          <p className="text-[11px] text-emerald-800 mt-0.5 tabular-nums">
-                            {givenToday.takenBy} 已於 {givenToday.takenAt} 給藥
-                          </p>
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-semibold text-slate-900 tabular-nums">{slot}</p>
+                          {latestTodayLog ? (
+                            <p
+                              className={`text-[11px] mt-0.5 tabular-nums ${
+                                isGiven ? "text-emerald-800" : "text-amber-900"
+                              }`}
+                            >
+                              {latestTodayLog.takenBy} 於 {latestTodayLog.takenAt}{" "}
+                              {isGiven ? "已完成給藥" : isMissed ? "標記漏給" : "記錄餵後吐出"}
+                            </p>
+                          ) : (
+                            <p className="text-[11px] text-slate-400 mt-0.5">今日尚未記錄</p>
+                          )}
+                        </div>
+                        {isGiven ? (
+                          <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
                         ) : (
-                          <p className="text-[11px] text-slate-400 mt-0.5">
-                            點擊登錄並通知家庭成員
-                          </p>
+                          <Bell className="h-4 w-4 text-slate-400 shrink-0" />
                         )}
                       </div>
-                      {givenToday ? (
-                        <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" strokeWidth={2} />
-                      ) : (
-                        <Bell className="h-4 w-4 text-slate-400 shrink-0" strokeWidth={1.75} />
-                      )}
-                    </button>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          disabled={activeMember.role === "viewer"}
+                          onClick={() => handleDoseClick(med.id, med.name, slot)}
+                          className="flex-1 rounded-lg bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800 disabled:opacity-40 transition"
+                        >
+                          {isGiven ? "已給藥（再點測防呆）" : "勾選已給藥"}
+                        </button>
+                        <button
+                          disabled={activeMember.role === "viewer"}
+                          onClick={() => recordMedDose(med.id, slot, "missed", true)}
+                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-amber-50 hover:text-amber-900 disabled:opacity-40 transition"
+                        >
+                          漏給
+                        </button>
+                        <button
+                          disabled={activeMember.role === "viewer"}
+                          onClick={() => recordMedDose(med.id, slot, "vomited", true)}
+                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-rose-50 hover:text-rose-800 disabled:opacity-40 transition"
+                        >
+                          吐出
+                        </button>
+                      </div>
+                    </div>
                   );
                 })}
               </div>
@@ -535,7 +675,7 @@ export function MedsAndFamilyView() {
               </button>
               <button
                 onClick={() => {
-                  recordMedDose(dupAlert.medId, dupAlert.slotLabel, true);
+                  recordMedDose(dupAlert.medId, dupAlert.slotLabel, "given", true);
                   setDupAlert(null);
                 }}
                 className="rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs font-medium text-slate-600 hover:bg-slate-50"

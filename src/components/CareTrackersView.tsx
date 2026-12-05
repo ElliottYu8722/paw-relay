@@ -1,0 +1,1353 @@
+"use client";
+
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  Activity,
+  AlertOctagon,
+  AlertTriangle,
+  ArrowRight,
+  Camera,
+  Check,
+  Play,
+  Plus,
+  Settings2,
+  Square,
+  Syringe,
+  Trash2,
+  X,
+} from "lucide-react";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Line,
+  LineChart,
+  ReferenceArea,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { DisclaimerBanner } from "@/components/DisclaimerBanner";
+import { NoPetOnboarding } from "@/components/NoPetOnboarding";
+import { StoredImage } from "@/components/StoredImage";
+import { TRACKER_TEMPLATES, TrackerTemplate } from "@/data/trackerTemplates";
+import { saveImageToDb } from "@/lib/imageDb";
+import { compressImageFile } from "@/lib/imageUtils";
+import { getLocalTime, getLocalToday, useAppStore } from "@/lib/store";
+import { CareTracker, TrackerMetricDef } from "@/types/pet";
+
+export function CareTrackersView() {
+  const {
+    activePet,
+    setOwnerTab,
+    careTrackers,
+    trackerEntries,
+    addCareTracker,
+    updateCareTracker,
+    deleteCareTracker,
+    addTrackerEntry,
+    deleteTrackerEntry,
+    showToast,
+  } = useAppStore();
+
+  const petTrackers = useMemo(
+    () => (activePet ? careTrackers.filter((t) => t.petId === activePet.id) : []),
+    [careTrackers, activePet]
+  );
+
+  const [selectedTrackerId, setSelectedTrackerId] = useState<string>("");
+  const activeTracker: CareTracker | null =
+    petTrackers.find((t) => t.id === selectedTrackerId) || petTrackers[0] || null;
+
+  // Create New Tracker Modal / Builder State
+  const [showBuilder, setShowBuilder] = useState(false);
+  const [builderStep, setBuilderStep] = useState<"templates" | "customize">("templates");
+  const [draftTitle, setDraftTitle] = useState("");
+  const [draftTag, setDraftTag] = useState("自訂追蹤");
+  const [draftDesc, setDraftDesc] = useState("");
+  const [draftModules, setDraftModules] = useState({
+    metrics: true,
+    events: false,
+    treatment: false,
+    photos: true,
+  });
+  const [draftMetrics, setDraftMetrics] = useState<TrackerMetricDef[]>([
+    { key: "m1", label: "主要追蹤數值", unit: "cm" },
+  ]);
+  const [draftTreatLabel, setDraftTreatLabel] = useState("處置／用藥執行");
+  const [draftTreatSubstance, setDraftTreatSubstance] = useState("");
+  const [draftTreatDose, setDraftTreatDose] = useState("");
+  const [draftSyringeSpec, setDraftSyringeSpec] = useState<
+    "U-40 專用針筒" | "U-100 專用針筒" | "不適用（口服／外用）" | "皮下輸液套"
+  >("不適用（口服／外用）");
+  const [draftTreatSlots, setDraftTreatSlots] = useState("08:00 早, 20:00 晚");
+  const [draftTreatSites, setDraftTreatSites] = useState("不適用, 左肩胛, 右肩胛, 左側腹, 右側腹");
+  const [draftAskFed, setDraftAskFed] = useState(false);
+  const [draftRedFlags, setDraftRedFlags] = useState("");
+
+  // Active Tracker UI state
+  const [selectedMetricKey, setSelectedMetricKey] = useState<string>("");
+  const [showTargetEditor, setShowTargetEditor] = useState(false);
+  const [targetEditLow, setTargetEditLow] = useState("");
+  const [targetEditHigh, setTargetEditHigh] = useState("");
+  const [checkedRedFlags, setCheckedRedFlags] = useState<string[]>([]);
+  const [zoomPhotoUrl, setZoomPhotoUrl] = useState<string | null>(null);
+  const [dupAlert, setDupAlert] = useState<{ by: string; at: string; slot: string } | null>(null);
+
+  // Entry forms inside active tracker
+  const [metricInputValues, setMetricInputValues] = useState<Record<string, string>>({});
+  const [metricContext, setMetricContext] = useState("");
+  const [metricNote, setMetricNote] = useState("");
+
+  // Treatment entry form
+  const [treatSlot, setTreatSlot] = useState("");
+  const [treatSubstance, setTreatSubstance] = useState("");
+  const [treatDose, setTreatDose] = useState("");
+  const [treatSyringe, setTreatSyringe] = useState<string>("不適用（口服／外用）");
+  const [treatSite, setTreatSite] = useState("");
+  const [treatFed, setTreatFed] = useState(true);
+
+  // Event + live stopwatch form
+  const [timerRunning, setTimerRunning] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [eventObs, setEventObs] = useState("");
+  const [eventRecoveryMin, setEventRecoveryMin] = useState("");
+  const [eventTrigger, setEventTrigger] = useState("");
+  const [eventCluster, setEventCluster] = useState(false);
+
+  // Photo entry form
+  const [photoNote, setPhotoNote] = useState("");
+
+  useEffect(() => {
+    if (!timerRunning) return;
+    const id = setInterval(() => setElapsedSec((s) => s + 1), 1000);
+    return () => clearInterval(id);
+  }, [timerRunning]);
+
+  // Sync treatment defaults when switching trackers
+  useEffect(() => {
+    if (!activeTracker) return;
+    setCheckedRedFlags([]);
+    setSelectedMetricKey(activeTracker.metricDefs[0]?.key || "");
+    if (activeTracker.treatmentDef) {
+      setTreatSlot(activeTracker.treatmentDef.slots[0] || "今日執行");
+      setTreatSubstance(activeTracker.treatmentDef.defaultSubstance);
+      setTreatDose(activeTracker.treatmentDef.defaultDose);
+      setTreatSyringe(activeTracker.treatmentDef.syringeSpec || "不適用（口服／外用）");
+      setTreatSite(activeTracker.treatmentDef.sites?.[0] || "");
+    }
+  }, [activeTracker?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const activeEntries = useMemo(
+    () =>
+      activeTracker
+        ? trackerEntries.filter((e) => e.trackerId === activeTracker.id)
+        : [],
+    [trackerEntries, activeTracker]
+  );
+
+  const metricEntriesAsc = useMemo(
+    () =>
+      activeEntries
+        .filter((e) => e.entryType === "metric")
+        .slice()
+        .reverse(),
+    [activeEntries]
+  );
+
+  const treatmentEntries = useMemo(
+    () => activeEntries.filter((e) => e.entryType === "treatment"),
+    [activeEntries]
+  );
+
+  const eventEntries = useMemo(
+    () => activeEntries.filter((e) => e.entryType === "event"),
+    [activeEntries]
+  );
+
+  const photoEntries = useMemo(
+    () => activeEntries.filter((e) => e.photoRef),
+    [activeEntries]
+  );
+
+  if (!activePet) {
+    return <NoPetOnboarding contextTitle="長期照護與自訂追蹤計畫" />;
+  }
+
+  const activeMetricDef =
+    activeTracker?.metricDefs.find((m) => m.key === selectedMetricKey) ||
+    activeTracker?.metricDefs[0];
+
+  const chartData = activeMetricDef
+    ? metricEntriesAsc
+        .filter((e) => e.values && e.values[activeMetricDef.key] !== undefined)
+        .map((e) => ({
+          label: `${e.date.slice(5)} ${e.time}`,
+          value: e.values![activeMetricDef.key],
+          context: e.contextNote || "",
+        }))
+    : [];
+
+  const loadTemplateIntoBuilder = (tpl: TrackerTemplate) => {
+    setDraftTitle(tpl.templateId === "tpl-blank" ? "" : tpl.title);
+    setDraftTag(tpl.categoryTag);
+    setDraftDesc(tpl.description || "");
+    setDraftModules({ ...tpl.modules });
+    setDraftMetrics(tpl.metricDefs.map((m) => ({ ...m })));
+    if (tpl.treatmentDef) {
+      setDraftTreatLabel(tpl.treatmentDef.label);
+      setDraftTreatSubstance(tpl.treatmentDef.defaultSubstance);
+      setDraftTreatDose(tpl.treatmentDef.defaultDose);
+      setDraftSyringeSpec(tpl.treatmentDef.syringeSpec || "不適用（口服／外用）");
+      setDraftTreatSlots(tpl.treatmentDef.slots.join(", "));
+      setDraftTreatSites((tpl.treatmentDef.sites || []).join(", "));
+      setDraftAskFed(Boolean(tpl.treatmentDef.askFedBefore));
+    } else {
+      setDraftTreatLabel("處置／治療執行");
+      setDraftTreatSubstance("");
+      setDraftTreatDose("");
+      setDraftSyringeSpec("不適用（口服／外用）");
+      setDraftTreatSlots("08:00 早, 20:00 晚");
+      setDraftTreatSites("左肩胛, 右肩胛, 左側腹, 右側腹");
+      setDraftAskFed(false);
+    }
+    setDraftRedFlags(tpl.redFlagChecklist.join("\n"));
+    setBuilderStep("customize");
+  };
+
+  const handleCreateTracker = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!draftTitle.trim()) return;
+
+    const cleanMetrics = draftModules.metrics
+      ? draftMetrics
+          .filter((m) => m.label.trim())
+          .map((m, idx) => ({
+            ...m,
+            key: m.key || `m-${idx + 1}`,
+            label: m.label.trim(),
+            unit: m.unit.trim() || "-",
+          }))
+      : [];
+
+    const slots = draftTreatSlots
+      .split(/[,，、]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const sites = draftTreatSites
+      .split(/[,，、]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const flags = draftRedFlags
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const newId = addCareTracker({
+      petId: activePet.id,
+      title: draftTitle.trim(),
+      categoryTag: draftTag.trim() || "自訂追蹤",
+      description: draftDesc.trim() || undefined,
+      modules: draftModules,
+      metricDefs: cleanMetrics,
+      treatmentDef: draftModules.treatment
+        ? {
+            label: draftTreatLabel.trim() || "處置執行",
+            defaultSubstance: draftTreatSubstance.trim() || "依院所處方",
+            defaultDose: draftTreatDose.trim() || "依院所劑量",
+            syringeSpec: draftSyringeSpec,
+            slots: slots.length ? slots : ["今日執行"],
+            sites: sites.length ? sites : undefined,
+            askFedBefore: draftAskFed,
+            preventDuplicate: true,
+          }
+        : undefined,
+      redFlagChecklist: flags,
+    });
+
+    setSelectedTrackerId(newId);
+    setShowBuilder(false);
+    setBuilderStep("templates");
+  };
+
+  const handleLogMetric = () => {
+    if (!activeTracker) return;
+    const numericMap: Record<string, number> = {};
+    for (const def of activeTracker.metricDefs) {
+      const raw = metricInputValues[def.key];
+      if (raw !== undefined && raw.trim() !== "" && !Number.isNaN(Number(raw))) {
+        numericMap[def.key] = Number(raw);
+      }
+    }
+    if (Object.keys(numericMap).length === 0) {
+      showToast("請至少輸入一項數值", "填入本次量測數據後即可新增紀錄。", "amber");
+      return;
+    }
+    const today = getLocalToday();
+    const time = getLocalTime();
+    addTrackerEntry({
+      trackerId: activeTracker.id,
+      petId: activePet.id,
+      date: today,
+      time,
+      timestamp: `${today} ${time}`,
+      entryType: "metric",
+      values: numericMap,
+      contextNote: metricContext.trim() || undefined,
+      note: metricNote.trim() || undefined,
+    });
+    setMetricInputValues({});
+    setMetricContext("");
+    setMetricNote("");
+  };
+
+  const handleLogTreatment = () => {
+    if (!activeTracker) return;
+    const today = getLocalToday();
+    const time = getLocalTime();
+    const res = addTrackerEntry({
+      trackerId: activeTracker.id,
+      petId: activePet.id,
+      date: today,
+      time,
+      timestamp: `${today} ${time}`,
+      entryType: "treatment",
+      treatmentSlot: treatSlot,
+      substance: treatSubstance.trim() || "依院所處方",
+      dose: treatDose.trim() || "依醫囑",
+      syringeSpec: treatSyringe,
+      site: treatSite || undefined,
+      fedBefore: activeTracker.treatmentDef?.askFedBefore ? treatFed : undefined,
+    });
+    if (res.duplicate) {
+      setDupAlert({
+        by: res.existingBy || "家人",
+        at: res.existingAt || "稍早",
+        slot: treatSlot,
+      });
+    }
+  };
+
+  const handleLogEvent = () => {
+    if (!activeTracker) return;
+    setTimerRunning(false);
+    const today = getLocalToday();
+    const time = getLocalTime();
+    const recMin =
+      eventRecoveryMin.trim() !== "" && !Number.isNaN(Number(eventRecoveryMin))
+        ? Number(eventRecoveryMin)
+        : undefined;
+
+    addTrackerEntry({
+      trackerId: activeTracker.id,
+      petId: activePet.id,
+      date: today,
+      time,
+      timestamp: `${today} ${time}`,
+      entryType: "event",
+      durationSec: elapsedSec > 0 ? elapsedSec : undefined,
+      recoveryMin: recMin,
+      cluster24h: eventCluster,
+      note: eventObs.trim() || "已記錄事件觀察（飼主觀察，非診斷）",
+      triggerNote: eventTrigger.trim() || undefined,
+    });
+    setElapsedSec(0);
+    setEventObs("");
+    setEventRecoveryMin("");
+    setEventTrigger("");
+    setEventCluster(false);
+  };
+
+  const handleUploadTrackerPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !activeTracker) return;
+    try {
+      const dataUrl = await compressImageFile(file);
+      const photoRef = await saveImageToDb(dataUrl);
+      const today = getLocalToday();
+      const time = getLocalTime();
+      addTrackerEntry({
+        trackerId: activeTracker.id,
+        petId: activePet.id,
+        date: today,
+        time,
+        timestamp: `${today} ${time}`,
+        entryType: "photo",
+        photoRef,
+        note: photoNote.trim() || file.name,
+      });
+      setPhotoNote("");
+    } catch {
+      showToast("照片上傳失敗", "請重新選擇圖片檔。", "amber");
+    }
+  };
+
+  const handleSaveTarget = () => {
+    if (!activeTracker || !activeMetricDef) return;
+    const nextDefs = activeTracker.metricDefs.map((m) =>
+      m.key === activeMetricDef.key
+        ? {
+            ...m,
+            targetLow: targetEditLow.trim() !== "" ? Number(targetEditLow) : undefined,
+            targetHigh: targetEditHigh.trim() !== "" ? Number(targetEditHigh) : undefined,
+          }
+        : m
+    );
+    updateCareTracker(activeTracker.id, { metricDefs: nextDefs });
+    setShowTargetEditor(false);
+  };
+
+  return (
+    <div className="space-y-5 animate-fade">
+      <DisclaimerBanner compact label="照護追蹤計畫・目標值與處置劑量一律依獸醫師設定，系統不自行判定" />
+
+      {/* Top Bar: User's Custom Trackers + Create New Tracker */}
+      <section className="rounded-2xl bg-white border border-slate-200/80 p-5 shadow-hairline space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-700">
+              Custom Care Trackers
+            </p>
+            <h2 className="text-base font-semibold text-slate-950 mt-0.5">
+              {activePet.name}・專屬長期照護與病程追蹤計畫
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              不限任何病種：可自由新增腫瘤團塊量測、腎病皮下輸液、心臟 SRR、糖尿病（口服／注射皆適用）、眼壓、癲癇或完全自訂項目。
+            </p>
+          </div>
+          <button
+            onClick={() => {
+              setBuilderStep("templates");
+              setShowBuilder(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            新增追蹤計畫
+          </button>
+        </div>
+
+        {petTrackers.length > 0 ? (
+          <div className="flex flex-wrap gap-2">
+            {petTrackers.map((t) => {
+              const active = activeTracker?.id === t.id;
+              return (
+                <button
+                  key={t.id}
+                  onClick={() => setSelectedTrackerId(t.id)}
+                  className={`rounded-xl border px-3.5 py-2 text-left text-xs transition ${
+                    active
+                      ? "bg-slate-900 text-white border-slate-900 shadow-hairline"
+                      : "bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-300 hover:bg-white"
+                  }`}
+                >
+                  <span className="font-semibold">{t.title}</span>
+                  <span className={`ml-2 text-[10px] ${active ? "text-slate-300" : "text-slate-400"}`}>
+                    {t.categoryTag}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="rounded-xl bg-slate-50 border border-dashed border-slate-300 p-8 text-center space-y-3">
+            <p className="text-sm font-semibold text-slate-800">
+              尚未替 {activePet.name} 建立任何追蹤計畫
+            </p>
+            <p className="text-xs text-slate-500 max-w-md mx-auto">
+              可從常見臨床範本快速建立，或完全從零自訂您要追蹤的數值指標（如團塊公分數、呼吸次數、血壓、體重、外觀照片）。
+            </p>
+            <button
+              onClick={() => {
+                setBuilderStep("templates");
+                setShowBuilder(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-700 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-800 transition"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              建立第一個追蹤計畫
+            </button>
+          </div>
+        )}
+      </section>
+
+      {/* ACTIVE TRACKER WORKSPACE */}
+      {activeTracker && (
+        <div className="space-y-5 animate-fade">
+          {/* Tracker Info Header */}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <div>
+              <h3 className="text-base font-semibold text-slate-950">{activeTracker.title}</h3>
+              {activeTracker.description && (
+                <p className="text-xs text-slate-500 mt-0.5">{activeTracker.description}</p>
+              )}
+            </div>
+            <button
+              onClick={() => deleteCareTracker(activeTracker.id)}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-500 hover:text-rose-600 hover:border-rose-200 transition"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              刪除此計畫
+            </button>
+          </div>
+
+          {/* Customizable Red Flag Quick Check */}
+          {activeTracker.redFlagChecklist.length > 0 && (
+            <section className="rounded-2xl bg-white border border-slate-200/90 border-l-4 border-l-rose-600 p-4 sm:p-5 shadow-hairline space-y-3">
+              <p className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
+                <AlertTriangle className="h-4 w-4 text-rose-600" strokeWidth={1.75} />
+                本計畫紅燈警戒快篩（勾選任一項即建議聯絡獸醫師或改走急診）
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {activeTracker.redFlagChecklist.map((sign) => {
+                  const checked = checkedRedFlags.includes(sign);
+                  return (
+                    <button
+                      key={sign}
+                      onClick={() =>
+                        setCheckedRedFlags((prev) =>
+                          checked ? prev.filter((s) => s !== sign) : [...prev, sign]
+                        )
+                      }
+                      className={`rounded-lg px-3 py-1.5 text-xs font-medium border transition ${
+                        checked
+                          ? "bg-rose-600 text-white border-rose-600"
+                          : "bg-slate-50 text-slate-700 border-slate-200 hover:border-rose-300"
+                      }`}
+                    >
+                      {sign}
+                    </button>
+                  );
+                })}
+              </div>
+              {checkedRedFlags.length > 0 && (
+                <div className="rounded-xl bg-rose-600 p-3.5 text-white flex flex-wrap items-center justify-between gap-2 animate-fade">
+                  <span className="text-xs font-semibold">
+                    已觸發警戒觀察條件：請立即聯絡原看診獸醫師或切換急診分級模式
+                  </span>
+                  <button
+                    onClick={() => setOwnerTab("triage")}
+                    className="inline-flex items-center gap-1 rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-rose-700"
+                  >
+                    前往急診分級 <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* MODULE 1: NUMERIC METRICS & TREND CHART */}
+          {activeTracker.modules.metrics && activeTracker.metricDefs.length > 0 && (
+            <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-700">
+                    Numeric Trends
+                  </p>
+                  <h4 className="text-sm font-semibold text-slate-950 mt-0.5">
+                    數值趨勢追蹤（{activeMetricDef?.label}）
+                  </h4>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    {activeMetricDef?.targetLow !== undefined || activeMetricDef?.targetHigh !== undefined
+                      ? `獸醫師設定目標：${activeMetricDef?.targetLow ?? "—"} ～ ${
+                          activeMetricDef?.targetHigh ?? "—"
+                        } ${activeMetricDef?.unit}`
+                      : "目標區間待獸醫師設定（系統不自行產生臨床閾值）"}
+                  </p>
+                </div>
+                <button
+                  onClick={() => {
+                    setTargetEditLow(
+                      activeMetricDef?.targetLow !== undefined ? String(activeMetricDef.targetLow) : ""
+                    );
+                    setTargetEditHigh(
+                      activeMetricDef?.targetHigh !== undefined ? String(activeMetricDef.targetHigh) : ""
+                    );
+                    setShowTargetEditor((v) => !v);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  <Settings2 className="h-3.5 w-3.5" />
+                  設定醫師目標值
+                </button>
+              </div>
+
+              {showTargetEditor && activeMetricDef && (
+                <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 flex flex-wrap items-end gap-2.5 text-xs">
+                  <div>
+                    <label className="block text-slate-500 mb-1">
+                      目標下限 ({activeMetricDef.unit})
+                    </label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={targetEditLow}
+                      onChange={(e) => setTargetEditLow(e.target.value)}
+                      placeholder="可留空"
+                      className="w-28 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-500 mb-1">
+                      目標上限 ({activeMetricDef.unit})
+                    </label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={targetEditHigh}
+                      onChange={(e) => setTargetEditHigh(e.target.value)}
+                      placeholder="可留空"
+                      className="w-28 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 tabular-nums"
+                    />
+                  </div>
+                  <button
+                    onClick={handleSaveTarget}
+                    className="rounded-lg bg-slate-900 px-3.5 py-1.5 font-semibold text-white"
+                  >
+                    儲存目標區間
+                  </button>
+                </div>
+              )}
+
+              {/* Metric Tabs */}
+              <div className="flex flex-wrap gap-1.5">
+                {activeTracker.metricDefs.map((m) => (
+                  <button
+                    key={m.key}
+                    onClick={() => setSelectedMetricKey(m.key)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-medium border transition ${
+                      activeMetricDef?.key === m.key
+                        ? "bg-slate-900 text-white border-slate-900"
+                        : "bg-white text-slate-600 border-slate-200 hover:border-slate-300"
+                    }`}
+                  >
+                    {m.label} ({m.unit})
+                  </button>
+                ))}
+              </div>
+
+              {chartData.length > 0 && activeMetricDef ? (
+                <div className="h-52 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <LineChart data={chartData} margin={{ top: 10, right: 16, left: -12, bottom: 5 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
+                      <XAxis dataKey="label" tick={{ fontSize: 10, fill: "#64748B" }} />
+                      <YAxis domain={["auto", "auto"]} tick={{ fontSize: 11, fill: "#64748B" }} />
+                      <Tooltip
+                        contentStyle={{ borderRadius: 10, border: "1px solid #E2E8F0", fontSize: 12 }}
+                        formatter={(v: number) => [`${v} ${activeMetricDef.unit}`, activeMetricDef.label]}
+                      />
+                      {activeMetricDef.targetLow !== undefined &&
+                        activeMetricDef.targetHigh !== undefined && (
+                          <ReferenceArea
+                            y1={activeMetricDef.targetLow}
+                            y2={activeMetricDef.targetHigh}
+                            fill="#10B981"
+                            fillOpacity={0.1}
+                          />
+                        )}
+                      {activeMetricDef.targetLow === undefined &&
+                        activeMetricDef.targetHigh !== undefined && (
+                          <ReferenceLine
+                            y={activeMetricDef.targetHigh}
+                            stroke="#D97706"
+                            strokeDasharray="4 4"
+                          />
+                        )}
+                      <Line
+                        type="monotone"
+                        dataKey="value"
+                        stroke="#0F766E"
+                        strokeWidth={2.5}
+                        dot={{ r: 4.5, fill: "#0F766E", strokeWidth: 2, stroke: "#fff" }}
+                      />
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+              ) : (
+                <p className="text-xs text-slate-400 text-center py-6">
+                  尚無「{activeMetricDef?.label}」數值紀錄，請於下方新增。
+                </p>
+              )}
+
+              {/* Record New Numeric Entry */}
+              <div className="space-y-2.5 pt-3 border-t border-slate-100 text-xs">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {activeTracker.metricDefs.map((def) => (
+                    <div key={def.key}>
+                      <label className="block text-[11px] text-slate-500 mb-1">
+                        {def.label} ({def.unit})
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={metricInputValues[def.key] || ""}
+                        onChange={(e) =>
+                          setMetricInputValues((prev) => ({ ...prev, [def.key]: e.target.value }))
+                        }
+                        placeholder={`輸入 ${def.unit}`}
+                        className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 tabular-nums focus:bg-white focus:border-brand-700 focus:outline-none"
+                      />
+                    </div>
+                  ))}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    value={metricContext}
+                    onChange={(e) => setMetricContext(e.target.value)}
+                    placeholder="量測條件（選填，例：餐前、院所都卜勒 #2 袖帶放鬆、游標卡尺）"
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
+                  />
+                  <div className="flex gap-2">
+                    <input
+                      value={metricNote}
+                      onChange={(e) => setMetricNote(e.target.value)}
+                      placeholder="補充備註（例：眼底檢查結果、外觀質地）"
+                      className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
+                    />
+                    <button
+                      onClick={handleLogMetric}
+                      className="shrink-0 rounded-lg bg-slate-900 px-4 py-2 font-semibold text-white hover:bg-slate-800"
+                    >
+                      新增紀錄
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Recent Numeric Records Table */}
+              {metricEntriesAsc.length > 0 && (
+                <div className="divide-y divide-slate-100 rounded-xl border border-slate-200/80 overflow-hidden text-xs">
+                  {metricEntriesAsc
+                    .slice()
+                    .reverse()
+                    .slice(0, 6)
+                    .map((e) => (
+                      <div key={e.id} className="bg-white px-3.5 py-2.5 flex items-start justify-between gap-2">
+                        <div className="space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-2 tabular-nums">
+                            <span className="font-semibold text-slate-900">{e.timestamp}</span>
+                            {activeTracker.metricDefs.map((def) =>
+                              e.values?.[def.key] !== undefined ? (
+                                <span
+                                  key={def.key}
+                                  className="rounded bg-slate-100 px-2 py-0.5 font-semibold text-brand-800"
+                                >
+                                  {def.label} {e.values[def.key]} {def.unit}
+                                </span>
+                              ) : null
+                            )}
+                          </div>
+                          {(e.contextNote || e.note) && (
+                            <p className="text-[11px] text-slate-500">
+                              {[e.contextNote, e.note].filter(Boolean).join(" ・ ")}
+                            </p>
+                          )}
+                        </div>
+                        <button
+                          onClick={() => deleteTrackerEntry(e.id)}
+                          className="p-1 text-slate-400 hover:text-rose-600 shrink-0"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* MODULE 2: TREATMENT / INTERVENTION EXECUTION (Oral / U-40 / U-100 / SubQ Fluids) */}
+          {activeTracker.modules.treatment && activeTracker.treatmentDef && (
+            <section className="rounded-2xl bg-white border border-slate-200/80 p-5 shadow-hairline space-y-3.5">
+              <div>
+                <h4 className="text-sm font-semibold text-slate-950 flex items-center gap-1.5">
+                  <Syringe className="h-4 w-4 text-brand-700" strokeWidth={1.75} />
+                  {activeTracker.treatmentDef.label}（支援防重複執行警示）
+                </h4>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  可自由切換口服藥（不需針筒）、U-40 針筒、U-100 針筒或皮下輸液；劑量一律依院所處方，漏執行切勿自行加倍。
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                <input
+                  value={treatSubstance}
+                  onChange={(e) => setTreatSubstance(e.target.value)}
+                  placeholder="藥品／輸液名稱"
+                  className="rounded-lg border border-slate-200 bg-slate-50 p-2"
+                />
+                <input
+                  value={treatDose}
+                  onChange={(e) => setTreatDose(e.target.value)}
+                  placeholder="處方劑量／量（依醫囑）"
+                  className="rounded-lg border border-slate-200 bg-slate-50 p-2"
+                />
+                <select
+                  value={treatSyringe}
+                  onChange={(e) => setTreatSyringe(e.target.value)}
+                  className="rounded-lg border border-slate-200 bg-slate-50 p-2 font-medium"
+                >
+                  <option value="不適用（口服／外用）">規格：不適用（口服／外用）</option>
+                  <option value="U-40 專用針筒">規格：U-40 專用針筒（切勿與 U-100 混用）</option>
+                  <option value="U-100 專用針筒">規格：U-100 專用針筒（切勿與 U-40 混用）</option>
+                  <option value="皮下輸液套">規格：皮下輸液套</option>
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                <select
+                  value={treatSlot}
+                  onChange={(e) => setTreatSlot(e.target.value)}
+                  className="rounded-lg border border-slate-200 bg-slate-50 p-2"
+                >
+                  {activeTracker.treatmentDef.slots.map((s) => (
+                    <option key={s} value={s}>
+                      時段：{s}
+                    </option>
+                  ))}
+                </select>
+
+                {activeTracker.treatmentDef.sites && activeTracker.treatmentDef.sites.length > 0 && (
+                  <select
+                    value={treatSite}
+                    onChange={(e) => setTreatSite(e.target.value)}
+                    className="rounded-lg border border-slate-200 bg-slate-50 p-2"
+                  >
+                    {activeTracker.treatmentDef.sites.map((st) => (
+                      <option key={st} value={st}>
+                        部位：{st}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {activeTracker.treatmentDef.askFedBefore && (
+                  <label className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 cursor-pointer text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={treatFed}
+                      onChange={(e) => setTreatFed(e.target.checked)}
+                    />
+                    執行前已進食
+                  </label>
+                )}
+
+                <button
+                  onClick={handleLogTreatment}
+                  className="rounded-lg bg-brand-700 px-3 py-2 font-semibold text-white hover:bg-brand-800"
+                >
+                  登錄本次執行
+                </button>
+              </div>
+
+              {treatmentEntries.length > 0 && (
+                <div className="space-y-1.5 pt-2">
+                  {treatmentEntries.slice(0, 6).map((e) => (
+                    <div
+                      key={e.id}
+                      className="rounded-lg bg-slate-50 border border-slate-200/80 px-3.5 py-2 text-xs flex flex-wrap justify-between gap-2 tabular-nums"
+                    >
+                      <span className="font-medium text-slate-900">
+                        {e.date} {e.treatmentSlot}・{e.substance}（{e.dose}
+                        {e.syringeSpec && e.syringeSpec !== "不適用（口服／外用）" ? `・${e.syringeSpec}` : ""}
+                        {e.site && e.site !== "口服不適用" && e.site !== "不適用" ? `・${e.site}` : ""}
+                        {e.fedBefore !== undefined ? `・${e.fedBefore ? "已進食" : "未進食"}` : ""}）
+                      </span>
+                      <div className="flex items-center gap-2 text-slate-500">
+                        <span>
+                          {e.recordedBy} 於 {e.time}
+                        </span>
+                        <button
+                          onClick={() => deleteTrackerEntry(e.id)}
+                          className="text-slate-400 hover:text-rose-600"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* MODULE 3: EVENT LOG & OPTIONAL STOPWATCH (ZERO FABRICATED RECOVERY TIMES!) */}
+          {activeTracker.modules.events && (
+            <section className="space-y-4">
+              <div className="rounded-2xl bg-zinc-950 border border-zinc-800 p-5 sm:p-6 text-white shadow-elevated space-y-4">
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                      Event Timer & Log ・ 發作／異常事件輔助計時器
+                    </p>
+                    <div className="mt-1.5 text-4xl font-semibold font-mono tracking-tight tabular-nums">
+                      {String(Math.floor(elapsedSec / 60)).padStart(2, "0")}:
+                      {String(elapsedSec % 60).padStart(2, "0")}
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => setTimerRunning((r) => !r)}
+                    className={`h-12 w-12 rounded-xl flex items-center justify-center transition ${
+                      timerRunning ? "bg-rose-600 hover:bg-rose-700" : "bg-brand-600 hover:bg-brand-500"
+                    }`}
+                  >
+                    {timerRunning ? <Square className="h-5 w-5" /> : <Play className="h-5 w-5 ml-0.5" />}
+                  </button>
+                </div>
+
+                {elapsedSec >= 300 && (
+                  <div className="rounded-lg bg-rose-600 px-3.5 py-2 text-xs font-semibold">
+                    已持續達 5 分鐘警戒門檻，請立即聯絡獸醫師或前往 24H 急診院所。
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                  <input
+                    value={eventObs}
+                    onChange={(e) => setEventObs(e.target.value)}
+                    placeholder="外觀觀察（例如：側倒抽動、咳嗽、嘔吐）..."
+                    className="rounded-lg bg-zinc-900 border border-zinc-800 px-3 py-2 text-white placeholder:text-zinc-500"
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    value={eventRecoveryMin}
+                    onChange={(e) => setEventRecoveryMin(e.target.value)}
+                    placeholder="恢復時間（分鐘，選填，未填不預設）"
+                    className="rounded-lg bg-zinc-900 border border-zinc-800 px-3 py-2 text-white placeholder:text-zinc-500 tabular-nums"
+                  />
+                  <input
+                    value={eventTrigger}
+                    onChange={(e) => setEventTrigger(e.target.value)}
+                    placeholder="可能誘因（選填，如漏藥、化療後第 2 天）"
+                    className="rounded-lg bg-zinc-900 border border-zinc-800 px-3 py-2 text-white placeholder:text-zinc-500"
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-2 rounded-lg bg-zinc-900 border border-zinc-800 px-3 py-2 text-xs">
+                  <label className="flex items-center gap-1.5 cursor-pointer text-zinc-300">
+                    <input
+                      type="checkbox"
+                      checked={eventCluster}
+                      onChange={(e) => setEventCluster(e.target.checked)}
+                    />
+                    24 小時內多次發生（叢集）
+                  </label>
+                  <button
+                    onClick={handleLogEvent}
+                    className="rounded-md bg-white px-3.5 py-1.5 font-semibold text-zinc-950 hover:bg-zinc-200 transition"
+                  >
+                    儲存事件日誌
+                  </button>
+                </div>
+              </div>
+
+              {eventEntries.length > 0 && (
+                <div className="rounded-2xl bg-white border border-slate-200/80 p-5 shadow-hairline space-y-4">
+                  <h4 className="text-sm font-semibold text-slate-950 flex items-center gap-1.5">
+                    <Activity className="h-4 w-4 text-brand-700" />
+                    歷史事件紀錄
+                  </h4>
+                  {eventEntries.some((e) => e.durationSec) && (
+                    <div className="h-40 w-full">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart data={eventEntries.slice().reverse()}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
+                          <XAxis dataKey="date" tick={{ fontSize: 10, fill: "#64748B" }} />
+                          <YAxis tick={{ fontSize: 11, fill: "#64748B" }} />
+                          <Tooltip
+                            contentStyle={{ borderRadius: 10, border: "1px solid #E2E8F0", fontSize: 12 }}
+                            formatter={(v: number) => [`${v} 秒`, "持續時間"]}
+                          />
+                          <Bar dataKey="durationSec" fill="#0F766E" radius={[6, 6, 0, 0]} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  )}
+                  <div className="divide-y divide-slate-100 rounded-xl border border-slate-200/80 overflow-hidden text-xs">
+                    {eventEntries.map((ev) => (
+                      <div key={ev.id} className="bg-white p-3.5 flex justify-between gap-3">
+                        <div className="space-y-1">
+                          <div className="font-semibold text-slate-900 tabular-nums">
+                            {ev.timestamp}
+                            {ev.durationSec ? `・持續 ${ev.durationSec} 秒` : ""}
+                            {ev.recoveryMin !== undefined ? `・恢復約 ${ev.recoveryMin} 分鐘` : ""}
+                            {ev.cluster24h && (
+                              <span className="ml-2 rounded bg-rose-50 border border-rose-200 px-1.5 py-0.5 text-[10px] text-rose-700">
+                                24h 叢集
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-slate-600">{ev.note}</p>
+                          {ev.triggerNote && (
+                            <p className="text-[11px] text-slate-400">誘因備註：{ev.triggerNote}</p>
+                          )}
+                        </div>
+                        <button
+                          onClick={() => deleteTrackerEntry(ev.id)}
+                          className="p-1 text-slate-400 hover:text-rose-600 shrink-0"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* MODULE 4: APPEARANCE PHOTO TIMELINE (IndexedDB backed) */}
+          {activeTracker.modules.photos && (
+            <section className="rounded-2xl bg-white border border-slate-200/80 p-5 shadow-hairline space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-sm font-semibold text-slate-950 flex items-center gap-1.5">
+                    <Camera className="h-4 w-4 text-brand-700" strokeWidth={1.75} />
+                    外觀照片比對時間軸（團塊／眼部／傷口）
+                  </h4>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    圖片安全存於本機 IndexedDB（不佔 5MB 快取），點擊任一張可放大比對前後變化。
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2 text-xs">
+                <input
+                  value={photoNote}
+                  onChange={(e) => setPhotoNote(e.target.value)}
+                  placeholder="先輸入照片備註（選填，如：左頸淋巴結 2.1×1.5 cm、附尺規）"
+                  className="flex-1 min-w-[200px] rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
+                />
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 font-semibold text-white hover:bg-slate-800 transition">
+                  <Camera className="h-3.5 w-3.5" />
+                  <span>上傳外觀追蹤照</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleUploadTrackerPhoto}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+
+              {photoEntries.length > 0 ? (
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                  {photoEntries.map((pe) => (
+                    <div
+                      key={pe.id}
+                      className="rounded-xl border border-slate-200/80 bg-slate-50/50 overflow-hidden"
+                    >
+                      <StoredImage
+                        photoRef={pe.photoRef}
+                        alt={pe.note || "外觀追蹤照"}
+                        onClick={(url) => setZoomPhotoUrl(url)}
+                        className="h-32 w-full object-cover cursor-zoom-in"
+                      />
+                      <div className="p-2.5 text-[11px] flex items-start justify-between gap-1">
+                        <div className="min-w-0">
+                          <p className="font-semibold text-slate-900 tabular-nums">{pe.date}</p>
+                          <p className="text-slate-500 truncate">{pe.note}</p>
+                        </div>
+                        <button
+                          onClick={() => deleteTrackerEntry(pe.id)}
+                          className="text-slate-400 hover:text-rose-600 shrink-0"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-slate-400 text-center py-4">
+                  尚無外觀照片，建議拍攝時於旁放置小尺規以利後續大小比對。
+                </p>
+              )}
+            </section>
+          )}
+        </div>
+      )}
+
+      {/* CREATE NEW CUSTOM TRACKER BUILDER MODAL */}
+      {showBuilder && (
+        <div className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="max-w-xl w-full rounded-2xl bg-white p-6 shadow-2xl border border-slate-200 space-y-5 max-h-[90vh] overflow-y-auto animate-fade">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-brand-700">
+                  {builderStep === "templates" ? "Step 1 / 選擇範本或從零建立" : "Step 2 / 自訂您的追蹤指標與模組"}
+                </p>
+                <h3 className="text-base font-semibold text-slate-950">建立專屬照護追蹤計畫</h3>
+              </div>
+              <button onClick={() => setShowBuilder(false)}>
+                <X className="h-4 w-4 text-slate-400" />
+              </button>
+            </div>
+
+            {builderStep === "templates" ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {TRACKER_TEMPLATES.map((tpl) => (
+                  <button
+                    key={tpl.templateId}
+                    onClick={() => loadTemplateIntoBuilder(tpl)}
+                    className={`rounded-xl border p-3.5 text-left transition space-y-1 ${
+                      tpl.templateId === "tpl-blank"
+                        ? "border-dashed border-brand-600 bg-brand-50/40 hover:bg-brand-50"
+                        : "border-slate-200 bg-white hover:border-slate-400 hover:bg-slate-50/60"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-950">{tpl.title}</span>
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500 shrink-0">
+                        {tpl.categoryTag}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 leading-relaxed">{tpl.description}</p>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <form onSubmit={handleCreateTracker} className="space-y-4 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div className="sm:col-span-2">
+                    <label className="block font-medium text-slate-700 mb-1">計畫名稱 *</label>
+                    <input
+                      required
+                      value={draftTitle}
+                      onChange={(e) => setDraftTitle(e.target.value)}
+                      placeholder="例：左頸部團塊追蹤、CKD 照護、心臟 SRR..."
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 focus:bg-white focus:border-brand-700 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">科別／分類標籤</label>
+                    <input
+                      value={draftTag}
+                      onChange={(e) => setDraftTag(e.target.value)}
+                      placeholder="例：腫瘤、內科"
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1.5">要啟用哪些追蹤功能模組？</label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {[
+                      { k: "metrics" as const, label: "數值曲線（自訂單位與目標線）" },
+                      { k: "treatment" as const, label: "處置執行（口服／注射／輸液防重複）" },
+                      { k: "events" as const, label: "事件與計時器（發作／咳嗽／嘔吐）" },
+                      { k: "photos" as const, label: "外觀照片時間軸（傷口／團塊比對）" },
+                    ].map((mod) => (
+                      <label
+                        key={mod.k}
+                        className={`flex items-center gap-2 rounded-lg border p-2.5 cursor-pointer ${
+                          draftModules[mod.k]
+                            ? "border-slate-900 bg-slate-50 font-semibold text-slate-900"
+                            : "border-slate-200 text-slate-600"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={draftModules[mod.k]}
+                          onChange={(e) =>
+                            setDraftModules((prev) => ({ ...prev, [mod.k]: e.target.checked }))
+                          }
+                        />
+                        {mod.label}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
+                {draftModules.metrics && (
+                  <div className="space-y-2 rounded-xl bg-slate-50 border border-slate-200/80 p-3.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-slate-900">自訂數值指標與單位</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDraftMetrics((prev) => [
+                            ...prev,
+                            { key: `m-${Date.now()}`, label: "", unit: "cm" },
+                          ])
+                        }
+                        className="text-brand-700 font-semibold hover:underline"
+                      >
+                        + 新增一項指標
+                      </button>
+                    </div>
+                    {draftMetrics.map((m, idx) => (
+                      <div key={m.key} className="grid grid-cols-12 gap-1.5 items-center">
+                        <input
+                          value={m.label}
+                          onChange={(e) =>
+                            setDraftMetrics((prev) =>
+                              prev.map((x, i) => (i === idx ? { ...x, label: e.target.value } : x))
+                            )
+                          }
+                          placeholder="指標名（如團塊長、體重）"
+                          className="col-span-5 rounded border border-slate-200 bg-white px-2 py-1.5"
+                        />
+                        <input
+                          value={m.unit}
+                          onChange={(e) =>
+                            setDraftMetrics((prev) =>
+                              prev.map((x, i) => (i === idx ? { ...x, unit: e.target.value } : x))
+                            )
+                          }
+                          placeholder="單位（cm/kg）"
+                          className="col-span-3 rounded border border-slate-200 bg-white px-2 py-1.5"
+                        />
+                        <input
+                          type="number"
+                          step="0.1"
+                          value={m.targetHigh ?? ""}
+                          onChange={(e) =>
+                            setDraftMetrics((prev) =>
+                              prev.map((x, i) =>
+                                i === idx
+                                  ? {
+                                      ...x,
+                                      targetHigh:
+                                        e.target.value !== "" ? Number(e.target.value) : undefined,
+                                    }
+                                  : x
+                              )
+                            )
+                          }
+                          placeholder="上限(選填)"
+                          className="col-span-3 rounded border border-slate-200 bg-white px-2 py-1.5 tabular-nums"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraftMetrics((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          className="col-span-1 flex justify-center text-slate-400 hover:text-rose-600"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {draftModules.treatment && (
+                  <div className="space-y-2 rounded-xl bg-slate-50 border border-slate-200/80 p-3.5">
+                    <span className="font-semibold text-slate-900 block">處置／治療設定</span>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        value={draftTreatLabel}
+                        onChange={(e) => setDraftTreatLabel(e.target.value)}
+                        placeholder="處置名稱（如口服藥、皮下輸液）"
+                        className="rounded border border-slate-200 bg-white px-2.5 py-1.5"
+                      />
+                      <select
+                        value={draftSyringeSpec}
+                        onChange={(e) =>
+                          setDraftSyringeSpec(e.target.value as typeof draftSyringeSpec)
+                        }
+                        className="rounded border border-slate-200 bg-white px-2.5 py-1.5"
+                      >
+                        <option value="不適用（口服／外用）">不適用（口服／外用）</option>
+                        <option value="U-40 專用針筒">U-40 專用針筒</option>
+                        <option value="U-100 專用針筒">U-100 專用針筒</option>
+                        <option value="皮下輸液套">皮下輸液套</option>
+                      </select>
+                      <input
+                        value={draftTreatSlots}
+                        onChange={(e) => setDraftTreatSlots(e.target.value)}
+                        placeholder="時段（逗號分隔）"
+                        className="rounded border border-slate-200 bg-white px-2.5 py-1.5"
+                      />
+                      <input
+                        value={draftTreatSites}
+                        onChange={(e) => setDraftTreatSites(e.target.value)}
+                        placeholder="部位輪替（逗號分隔，口服可留空）"
+                        className="rounded border border-slate-200 bg-white px-2.5 py-1.5"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">
+                    自訂紅燈警戒清單（每行一項，勾選時將提醒改走急診，選填）
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={draftRedFlags}
+                    onChange={(e) => setDraftRedFlags(e.target.value)}
+                    placeholder="每行輸入一項獸醫師交代須立即就醫之警訊..."
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setBuilderStep("templates")}
+                    className="rounded-lg px-3 py-2 text-slate-600 hover:bg-slate-100"
+                  >
+                    返回選擇範本
+                  </button>
+                  <button
+                    type="submit"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-5 py-2.5 font-semibold text-white hover:bg-slate-800"
+                  >
+                    <Check className="h-4 w-4" />
+                    建立追蹤計畫
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Duplicate Treatment Prevention Modal */}
+      {dupAlert && (
+        <div className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="max-w-md w-full rounded-2xl bg-white p-6 shadow-2xl border border-rose-200 space-y-4 animate-fade">
+            <div className="flex items-center gap-3 text-rose-700">
+              <AlertOctagon className="h-6 w-6 shrink-0" strokeWidth={1.75} />
+              <div>
+                <h3 className="text-base font-semibold text-slate-950">請勿重複執行處置</h3>
+                <p className="text-xs text-rose-700">高風險防呆：本時段已有完成紀錄</p>
+              </div>
+            </div>
+            <p className="rounded-xl bg-rose-50/80 border border-rose-200/80 p-3.5 text-xs text-rose-950 leading-relaxed">
+              今日 <strong>{dupAlert.slot}</strong> 已由 <strong>{dupAlert.by}</strong> 於{" "}
+              <strong className="tabular-nums">{dupAlert.at}</strong> 完成執行。請先與家人核對實際狀況並聯絡獸醫師，切勿重複施打或給藥。
+            </p>
+            <button
+              onClick={() => setDupAlert(null)}
+              className="w-full rounded-xl bg-rose-600 py-2.5 text-xs font-semibold text-white hover:bg-rose-700"
+            >
+              我已了解，停止操作
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Photo Zoom Lightbox */}
+      {zoomPhotoUrl && (
+        <div
+          onClick={() => setZoomPhotoUrl(null)}
+          className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4 cursor-zoom-out"
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={zoomPhotoUrl}
+            alt="放大檢視"
+            className="max-h-[85vh] max-w-full rounded-2xl shadow-2xl border border-white/10"
+          />
+        </div>
+      )}
+    </div>
+  );
+}

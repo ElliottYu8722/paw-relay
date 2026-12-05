@@ -29,8 +29,11 @@ export interface TriageInput {
   activeMeds: Medication[];
   symptomText: string;
   category: TriageCategory;
+  extraCategories?: TriageCategory[];
   answers: Record<string, string>;
   vitals: VitalSignsSelection;
+  temperatureC?: number;
+  restingRR?: number;
   hasMedia: boolean;
   mediaNote?: string;
   recentChronicSnapshot?: string;
@@ -179,60 +182,70 @@ export const CATEGORY_LABELS: Record<TriageCategory, string> = {
 };
 
 /**
- * Clinical multi-system classifier (priority-ordered, never conflating bleeding with foreign body)
+ * Detects ALL matching clinical systems for compound multi-system emergencies
+ * (e.g., "後腳癱瘓又一直張口喘氣" -> ["paralysis_gait", "respiratory"]).
  */
-export function detectCategory(text: string): TriageCategory {
+export function detectCategories(text: string): TriageCategory[] {
   const lower = text.toLowerCase();
-
-  // 1. Paralysis / Acute Gait / Spinal / FATE signs
+  const matched: TriageCategory[] = [];
   if (/癱瘓|癱|後腳|後肢|前腳|前肢|拖腳|無法站|站不起|站不穩|跛|瘸|不能走|走不動|軟腳|腿軟|脊椎|背痛/.test(lower)) {
-    return "paralysis_gait";
+    matched.push("paralysis_gait");
   }
-  // 2. Seizure / Syncope / Vestibular / Altered Mentation
   if (/抽搐|抽動|癲癇|發作|昏倒|昏厥|昏迷|叫不醒|歪頭|斜頸|眼球震顫|眼震|轉圈|呆滯|抽筋|無力搖晃|搖晃/.test(lower)) {
-    return "seizure_neuro";
+    matched.push("seizure_neuro");
   }
-  // 3. Respiratory Distress
   if (/喘|呼吸|張口|舌頭發紫|發紺|發紫|胸腹|窒息|嗆到|咳不停|呼吸音|哮鳴/.test(lower)) {
-    return "respiratory";
+    matched.push("respiratory");
   }
-  // 4. Trauma
   if (/車禍|墜樓|高處摔|撞到車|咬傷|骨折|大傷口|燙傷|燒傷|壓傷/.test(lower)) {
-    return "trauma";
+    matched.push("trauma");
   }
-  // 5. Bleeding / Hematemesis (SEPARATE from foreign body!)
   if (/吐血|咳血|咖啡渣|血便|黑便|大出血|流血|出血|流鼻血|血塊|瘀斑|瘀血/.test(lower)) {
-    return "hematemesis_bleeding";
+    matched.push("hematemesis_bleeding");
   }
-  // 6. Foreign body ingestion (ONLY when actual object/ingestion is mentioned)
   if (/異物|吞了|吞入|吞下|吃進|線|橡皮筋|玩具|布塊|襪子|塑膠|骨頭|針|玻璃|卡喉|噎到/.test(lower)) {
-    return "foreign_body";
+    matched.push("foreign_body");
   }
-  // 7. Toxicology / Poisoning
   if (/百合|巧克力|葡萄|藥|殺蟲|誤食|清潔劑|中毒|洋蔥|大蒜|木糖醇|防凍液|老鼠藥|農藥|精油|咖啡|葡萄乾/.test(lower)) {
-    return "toxin";
+    matched.push("toxin");
   }
-  // 8. Urinary
   if (/尿|砂盆|蹲|血尿|滴尿|膀胱|憋尿/.test(lower)) {
-    return "urinary";
+    matched.push("urinary");
   }
-  // 9. Ophthalmology
   if (/眼|瞳孔|失明|看不見|撞到東西|角膜|眼白|睜不開|流淚|瞇眼|白濁|眼球/.test(lower)) {
-    return "eye";
+    matched.push("eye");
   }
-  // 10. Reproductive
   if (/生產|難產|分娩|懷孕|陰部|流膿|子宮|乳腺/.test(lower)) {
-    return "reproductive";
+    matched.push("reproductive");
   }
-  // 11. Acute Allergy / Derm
   if (/臉腫|眼皮腫|過敏|蕁麻疹|腫起來|紅疹|腫塊|化膿|蜂螫|蚊蟲咬/.test(lower)) {
-    return "derm_allergy";
+    matched.push("derm_allergy");
   }
-  // 12. GI Distress
   if (/吐|嘔|乾嘔|拉肚子|軟便|腹瀉|水瀉|脹氣|肚子大|肚子脹|腹脹/.test(lower)) {
-    return "gi_distress";
+    matched.push("gi_distress");
   }
-  return "general";
+  return matched.length ? matched : ["general"];
+}
+
+export function detectCategory(text: string): TriageCategory {
+  return detectCategories(text)[0];
+}
+
+export function getMultiCategoryQuestions(
+  categories: TriageCategory[],
+  pet: PetProfile
+): TriageQuestion[] {
+  const seen = new Set<string>();
+  const combined: TriageQuestion[] = [];
+  for (const cat of categories) {
+    for (const q of getDynamicQuestions(cat, pet)) {
+      if (!seen.has(q.id)) {
+        seen.add(q.id);
+        combined.push(q);
+      }
+    }
+  }
+  return combined;
 }
 
 /**
@@ -580,21 +593,26 @@ export function evaluateTriageRuleEngine(input: TriageInput): SoapHandover {
     activeMeds,
     symptomText,
     category,
+    extraCategories = [],
     answers,
     vitals,
+    temperatureC,
+    restingRR,
     hasMedia,
     mediaNote,
     recentChronicSnapshot,
     includeDemoClinics = false,
   } = input;
 
+  const allCategories = Array.from(new Set<TriageCategory>([category, ...extraCategories]));
+
   let score = 0;
   let hardRedFlag = false;
   const triggerReasons: string[] = [];
   const firstAidWarnings: string[] = [];
 
-  // 1. Score category-specific atomic answers
-  const questions = getDynamicQuestions(category, pet);
+  // 1. Score all matched category-specific atomic answers
+  const questions = getMultiCategoryQuestions(allCategories, pet);
   for (const q of questions) {
     const pickedVal = answers[q.id];
     const opt = q.options.find((o) => o.value === pickedVal);
@@ -604,6 +622,28 @@ export function evaluateTriageRuleEngine(input: TriageInput): SoapHandover {
         hardRedFlag = true;
         triggerReasons.push(`高危紅燈條件：${opt.value}`);
       }
+    }
+  }
+
+  // 1b. Objective numeric vital measurements (optional user inputs)
+  if (typeof temperatureC === "number" && !Number.isNaN(temperatureC)) {
+    if (temperatureC >= 40.0 || temperatureC <= 37.0) {
+      hardRedFlag = true;
+      score += 8;
+      triggerReasons.push(`客觀體溫異常紅燈：${temperatureC} ℃（犬貓正常約 38.0–39.2 ℃）`);
+    } else if (temperatureC >= 39.5 || temperatureC < 37.5) {
+      score += 4;
+      triggerReasons.push(`客觀體溫偏離正常：${temperatureC} ℃`);
+    }
+  }
+  if (typeof restingRR === "number" && !Number.isNaN(restingRR)) {
+    if (restingRR >= 45) {
+      hardRedFlag = true;
+      score += 8;
+      triggerReasons.push(`休息呼吸次數過快紅燈：${restingRR} 次／分（正常熟睡通常 <30 次／分）`);
+    } else if (restingRR > 32) {
+      score += 4;
+      triggerReasons.push(`休息呼吸次數偏高：${restingRR} 次／分`);
     }
   }
 
@@ -690,8 +730,14 @@ export function evaluateTriageRuleEngine(input: TriageInput): SoapHandover {
     triggerReasons.push(`高風險族群修飾：${pet.ageYears >= 10 ? "高齡" : "幼齡"}（縮短居家觀察容忍時限）`);
   }
 
-  // 5. Conservative escalation on missing critical answers
-  if (/不確定|不明/.test(combinedText)) {
+  // 5. Conservative escalation on multiple uncertain answers (guaranteed at least Amber)
+  const uncertainCount =
+    Object.values(answers).filter((v) => /不確定|不明|未檢查/.test(v)).length +
+    Object.values(vitals).filter((v) => /未查看|不確定/.test(v)).length;
+  if (uncertainCount >= 2) {
+    score = Math.max(score + 4, 4);
+    triggerReasons.push(`安全護欄：共有 ${uncertainCount} 項關鍵資訊不確定，系統自動保守升級建議先電聯或就醫確認`);
+  } else if (uncertainCount === 1) {
     score += 2;
     triggerReasons.push("安全護欄：部分關鍵資訊不確定，系統採保守評估原則");
   }
@@ -765,7 +811,13 @@ export function evaluateTriageRuleEngine(input: TriageInput): SoapHandover {
       answers.duration ? `（持續時間：${answers.duration}）` : ""
     }`,
     keyObservations: [
-      `臨床系統分類：${CATEGORY_LABELS[category]}`,
+      `臨床系統分類：${allCategories.map((c) => CATEGORY_LABELS[c]).join(" ＋ ")}`,
+      ...(typeof temperatureC === "number" && !Number.isNaN(temperatureC)
+        ? [`客觀量測體溫：${temperatureC} ℃`]
+        : []),
+      ...(typeof restingRR === "number" && !Number.isNaN(restingRR)
+        ? [`休息呼吸次數：${restingRR} 次／分`]
+        : []),
       ...specificObservations,
       ...vitalObservations,
       ...triggerReasons,

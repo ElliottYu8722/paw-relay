@@ -1,3 +1,4 @@
+import { translateVetQueryToEnglish } from "@/lib/vetTerms";
 import { JournalArticle } from "@/types/pet";
 
 export type JournalFilterKey = "all" | "JAVMA" | "JVIM" | "JVECC" | "VOP";
@@ -15,6 +16,9 @@ export interface JournalSearchOptions {
 export interface JournalSearchResponse {
   hitCount: number;
   articles: JournalArticle[];
+  translatedQuery?: string;
+  wasTranslated: boolean;
+  fromCache?: boolean;
 }
 
 const JOURNAL_PUBMED_FILTERS: Record<JournalFilterKey, string> = {
@@ -25,14 +29,35 @@ const JOURNAL_PUBMED_FILTERS: Record<JournalFilterKey, string> = {
   VOP: '"Vet Ophthalmol"[Journal]',
 };
 
+// Simple in-memory LRU cache (prevents NCBI 429 rate-limit when toggling filters rapidly)
+const QUERY_CACHE = new Map<string, { ts: number; data: JournalSearchResponse }>();
+const CACHE_TTL_MS = 5 * 60 * 1000;
+
 function getText(parent: Element, selector: string): string {
   return parent.querySelector(selector)?.textContent?.replace(/\s+/g, " ").trim() || "";
+}
+
+async function fetchWithRetry(url: string, retries = 1): Promise<Response> {
+  const res = await fetch(url);
+  if (res.status === 429 && retries > 0) {
+    await new Promise((r) => setTimeout(r, 900));
+    return fetchWithRetry(url, retries - 1);
+  }
+  return res;
 }
 
 export async function searchVeterinaryJournals(
   opts: JournalSearchOptions
 ): Promise<JournalSearchResponse> {
-  const parts: string[] = [`(${opts.query.trim()})`, JOURNAL_PUBMED_FILTERS[opts.journal]];
+  const { translated, wasTranslated } = translateVetQueryToEnglish(opts.query);
+  const cacheKey = JSON.stringify({ ...opts, query: translated });
+
+  const cached = QUERY_CACHE.get(cacheKey);
+  if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
+    return { ...cached.data, fromCache: true };
+  }
+
+  const parts: string[] = [`(${translated})`, JOURNAL_PUBMED_FILTERS[opts.journal]];
 
   if (opts.trialsOnly) {
     parts.push(
@@ -59,9 +84,13 @@ export async function searchVeterinaryJournals(
   esearchUrl.searchParams.set("retmax", "12");
   esearchUrl.searchParams.set("sort", opts.sort === "date" ? "pub+date" : "relevance");
 
-  const searchRes = await fetch(esearchUrl.toString());
+  const searchRes = await fetchWithRetry(esearchUrl.toString());
   if (!searchRes.ok) {
-    throw new Error(`PubMed 檢索連線失敗 (HTTP ${searchRes.status})`);
+    throw new Error(
+      searchRes.status === 429
+        ? "PubMed 短時間請求過於頻繁（429），請稍候 2 秒再試。"
+        : `PubMed 檢索連線失敗 (HTTP ${searchRes.status})`
+    );
   }
 
   const searchJson = await searchRes.json();
@@ -69,7 +98,14 @@ export async function searchVeterinaryJournals(
   const hitCount = Number(searchJson?.esearchresult?.count || 0);
 
   if (idList.length === 0) {
-    return { hitCount: 0, articles: [] };
+    const emptyRes: JournalSearchResponse = {
+      hitCount: 0,
+      articles: [],
+      translatedQuery: translated,
+      wasTranslated,
+    };
+    QUERY_CACHE.set(cacheKey, { ts: Date.now(), data: emptyRes });
+    return emptyRes;
   }
 
   const efetchUrl = new URL("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi");
@@ -77,7 +113,7 @@ export async function searchVeterinaryJournals(
   efetchUrl.searchParams.set("id", idList.join(","));
   efetchUrl.searchParams.set("retmode", "xml");
 
-  const fetchRes = await fetch(efetchUrl.toString());
+  const fetchRes = await fetchWithRetry(efetchUrl.toString());
   if (!fetchRes.ok) {
     throw new Error(`PubMed 摘要讀取失敗 (HTTP ${fetchRes.status})`);
   }
@@ -156,5 +192,12 @@ export async function searchVeterinaryJournals(
     };
   });
 
-  return { hitCount, articles };
+  const payload: JournalSearchResponse = {
+    hitCount,
+    articles,
+    translatedQuery: translated,
+    wasTranslated,
+  };
+  QUERY_CACHE.set(cacheKey, { ts: Date.now(), data: payload });
+  return payload;
 }

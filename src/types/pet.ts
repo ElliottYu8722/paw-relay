@@ -12,6 +12,11 @@ export interface FamilyMember {
   avatarColor: string;
 }
 
+export interface WeightPoint {
+  date: string;
+  weightKg: number;
+}
+
 export interface PetProfile {
   id: string;
   name: string;
@@ -19,6 +24,7 @@ export interface PetProfile {
   breed: string;
   ageYears: number;
   weightKg: number;
+  weightHistory?: WeightPoint[];
   neutered: boolean;
   sex: "male" | "female";
   avatarEmoji: string;
@@ -26,8 +32,6 @@ export interface PetProfile {
   allergies: string[];
   highRiskFactors: string[];
   primaryClinic: string;
-  vetGlucoseTarget?: { low: number; high: number };
-  vetBpTargetMax?: number;
 }
 
 export interface TriageQuestion {
@@ -84,15 +88,15 @@ export interface DiaryEntry {
   id: string;
   petId: string;
   date: string; // YYYY-MM-DD (local)
+  time?: string; // HH:mm
   mood: "良好" | "偏低" | "焦躁" | "虛弱";
   appetite: "正常" | "減少" | "拒食";
   waterIntake: "正常" | "增加" | "減少";
   elimination: string;
   summary: string;
   tags: string[];
-  photoDataUrl?: string;
+  photoRef?: string; // idb://... or data:image/...
   photoCaption?: string;
-  photoTone?: string;
   linkedHandoverId?: string;
   messages: DiaryMessage[];
 }
@@ -114,7 +118,7 @@ export interface BloodTestReport {
   labName: string;
   sourceType: "PDF" | "拍照OCR" | "院所匯入" | "手動建檔";
   verifiedBy: string;
-  photoDataUrl?: string;
+  photoRef?: string; // idb://... or data:image/...
   metrics: BloodMetricValue[];
 }
 
@@ -132,13 +136,16 @@ export interface ClinicVisit {
   authorizedForEmergency: boolean;
 }
 
+export type DoseStatus = "given" | "missed" | "vomited";
+
 export interface DoseLog {
   id: string;
   slotLabel: string;
   date: string;
   takenAt: string;
   takenBy: string;
-  status: "given" | "missed";
+  status: DoseStatus;
+  note?: string;
 }
 
 export interface Medication {
@@ -168,55 +175,71 @@ export interface AuditLogEntry {
   detail: string;
 }
 
-export interface GlucoseReading {
+// === UNIVERSAL EXTENSIBLE CARE TRACKERS (Phase 1) ===
+
+export interface TrackerMetricDef {
+  key: string;
+  label: string;
+  unit: string;
+  targetLow?: number;
+  targetHigh?: number;
+}
+
+export interface TrackerTreatmentDef {
+  label: string;
+  defaultSubstance: string;
+  defaultDose: string;
+  syringeSpec?: "U-40 專用針筒" | "U-100 專用針筒" | "不適用（口服／外用）" | "皮下輸液套";
+  slots: string[];
+  sites?: string[];
+  askFedBefore?: boolean;
+  preventDuplicate: boolean;
+}
+
+export interface CareTracker {
   id: string;
   petId: string;
+  title: string;
+  categoryTag: string;
+  description?: string;
+  createdAt: string;
+  modules: {
+    metrics: boolean;
+    events: boolean;
+    treatment: boolean;
+    photos: boolean;
+  };
+  metricDefs: TrackerMetricDef[];
+  treatmentDef?: TrackerTreatmentDef;
+  redFlagChecklist: string[];
+}
+
+export interface CareTrackerEntry {
+  id: string;
+  trackerId: string;
+  petId: string;
+  date: string; // YYYY-MM-DD
+  time: string; // HH:mm
   timestamp: string;
-  timeLabel: string;
-  valueMgDl: number;
-  relativeToMeal: "餐前" | "注射後 2h" | "注射後 4h" | "注射後 6h" | "注射後 8h" | "睡前";
-  source: "手持血糖機" | "連續血糖監測 (CGM)" | "院所血檢";
-  loggedBy: string;
-}
-
-export interface InsulinRecord {
-  id: string;
-  petId: string;
-  date: string;
-  slotLabel: string;
-  insulinName: string;
-  concentration: string;
-  syringeType: string;
-  doseUnits: string;
-  site: "左肩胛" | "右肩胛" | "左側腹" | "右側腹";
-  fedBefore: boolean;
-  givenBy: string;
-  givenAt: string;
-}
-
-export interface BloodPressureRecord {
-  id: string;
-  petId: string;
-  date: string;
-  systolicMmHg: number;
-  method: "都卜勒 (Doppler)" | "示波法 (Oscillometric)";
-  cuffSize: string;
-  limb: string;
-  stressLevel: "放鬆" | "輕微緊張" | "高度緊張";
-  location: "居家" | "院所";
-  fundusNote?: string;
-}
-
-export interface SeizureRecord {
-  id: string;
-  petId: string;
-  timestamp: string;
-  date: string;
-  durationSec: number;
-  observation: string;
-  cluster24h: boolean;
-  postIctalRecoveryMin: number;
-  possibleTrigger: string;
+  entryType: "metric" | "event" | "treatment" | "photo";
+  // Numeric measurements
+  values?: Record<string, number>;
+  contextNote?: string; // e.g., Doppler / #2 cuff / relaxed / 餐前 / 注射後4h
+  // Event & timer
+  durationSec?: number;
+  recoveryMin?: number; // Only stored when actually provided!
+  cluster24h?: boolean;
+  triggerNote?: string;
+  // Treatment execution
+  treatmentSlot?: string;
+  substance?: string;
+  dose?: string;
+  syringeSpec?: string;
+  site?: string;
+  fedBefore?: boolean;
+  // Photo & general note
+  photoRef?: string;
+  note?: string;
   recordedBy: string;
 }
 

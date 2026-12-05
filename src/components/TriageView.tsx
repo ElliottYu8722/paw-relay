@@ -17,6 +17,7 @@ import {
   Paperclip,
   Phone,
   RotateCcw,
+  Send,
   ShieldCheck,
 } from "lucide-react";
 import { DisclaimerBanner } from "@/components/DisclaimerBanner";
@@ -25,10 +26,10 @@ import { useAppStore } from "@/lib/store";
 import {
   ATOMIC_VITAL_QUESTIONS,
   CATEGORY_LABELS,
-  detectCategory,
+  detectCategories,
   EMPTY_VITALS,
   evaluateTriageRuleEngine,
-  getDynamicQuestions,
+  getMultiCategoryQuestions,
   TRIAGE_PRESET_SCENARIOS,
   TriageCategory,
   VitalSignsSelection,
@@ -78,9 +79,8 @@ export function TriageView() {
     isDemoActive,
     activePet,
     meds,
-    glucose,
-    insulin,
-    seizures,
+    careTrackers,
+    trackerEntries,
     handovers,
     saveHandover,
     jumpToVetJournal,
@@ -91,20 +91,22 @@ export function TriageView() {
 
   const [step, setStep] = useState<"input" | "questions" | "result">("input");
   const [symptomText, setSymptomText] = useState("");
-  const [manualCategory, setManualCategory] = useState<TriageCategory | null>(null);
+  const [selectedCategories, setSelectedCategories] = useState<TriageCategory[]>([]);
   const [mediaPreview, setMediaPreview] = useState<string | null>(null);
   const [mediaNote, setMediaNote] = useState<string>("");
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [vitals, setVitals] = useState<VitalSignsSelection>(EMPTY_VITALS);
+  const [tempInput, setTempInput] = useState("");
+  const [rrInput, setRrInput] = useState("");
   const [currentResult, setCurrentResult] = useState<SoapHandover | null>(null);
   const [copiedSoap, setCopiedSoap] = useState(false);
 
-  const detectedCategory = useMemo(() => detectCategory(symptomText), [symptomText]);
-  const category = manualCategory || detectedCategory;
+  const autoCategories = useMemo(() => detectCategories(symptomText), [symptomText]);
+  const activeCategories = selectedCategories.length > 0 ? selectedCategories : autoCategories;
 
   const questions = useMemo(
-    () => (activePet ? getDynamicQuestions(category, activePet) : []),
-    [category, activePet]
+    () => (activePet ? getMultiCategoryQuestions(activeCategories, activePet) : []),
+    [activeCategories, activePet]
   );
 
   const activeMeds = useMemo(
@@ -117,26 +119,33 @@ export function TriageView() {
 
   const recentChronicSnapshot = useMemo(() => {
     if (!activePet) return undefined;
-    const parts: string[] = [];
-    const petGlucose = glucose.filter((g) => g.petId === activePet.id);
-    const petInsulin = insulin.filter((i) => i.petId === activePet.id);
-    const petSeizures = seizures.filter((s) => s.petId === activePet.id);
-    if (petInsulin[0]) {
-      parts.push(
-        `最近胰島素 ${petInsulin[0].givenAt}（${petInsulin[0].doseUnits}，注射前${
-          petInsulin[0].fedBefore ? "已進食" : "未進食"
-        }）`
-      );
-    }
-    if (petGlucose.length > 0) {
-      const latest = petGlucose[petGlucose.length - 1];
-      parts.push(`最近居家血糖 ${latest.valueMgDl} mg/dL（${latest.timeLabel}）`);
-    }
-    if (petSeizures[0]) {
-      parts.push(`最近發作 ${petSeizures[0].timestamp}（持續 ${petSeizures[0].durationSec} 秒）`);
-    }
-    return parts.length ? parts.join("；") : undefined;
-  }, [activePet, glucose, insulin, seizures]);
+    const petEntries = trackerEntries.filter((e) => e.petId === activePet.id).slice(0, 3);
+    if (petEntries.length === 0) return undefined;
+    return petEntries
+      .map((e) => {
+        const tracker = careTrackers.find((t) => t.id === e.trackerId);
+        if (e.entryType === "treatment") {
+          return `${tracker?.title || "處置"}：${e.treatmentSlot || ""} ${e.substance || ""}（${e.time}）`;
+        }
+        if (e.entryType === "metric" && e.values) {
+          const pairs = Object.entries(e.values)
+            .map(([k, v]) => {
+              const def = tracker?.metricDefs.find((m) => m.key === k);
+              return `${def?.label || k} ${v}${def?.unit || ""}`;
+            })
+            .join("、");
+          return `${tracker?.title || "追蹤"}（${e.date}）：${pairs}`;
+        }
+        if (e.entryType === "event") {
+          return `${tracker?.title || "事件"}（${e.timestamp}）：${
+            e.durationSec ? `持續 ${e.durationSec} 秒` : e.note || ""
+          }`;
+        }
+        return null;
+      })
+      .filter(Boolean)
+      .join("；");
+  }, [activePet, careTrackers, trackerEntries]);
 
   const petHandovers = useMemo(
     () => (activePet ? handovers.filter((h) => h.petId === activePet.id) : []),
@@ -148,11 +157,13 @@ export function TriageView() {
     const preset = TRIAGE_PRESET_SCENARIOS.find((s) => s.id === pendingDemoScenarioId);
     if (preset) {
       setSymptomText(preset.symptomText);
-      setManualCategory(null);
+      setSelectedCategories([]);
       setMediaNote(preset.mediaNote);
       setMediaPreview("preset");
       setAnswers({});
       setVitals(EMPTY_VITALS);
+      setTempInput("");
+      setRrInput("");
       setCurrentResult(null);
       setStep("questions");
     }
@@ -162,6 +173,16 @@ export function TriageView() {
   if (!activePet) {
     return <NoPetOnboarding contextTitle="急診事前分級與 30 秒交接單" />;
   }
+
+  const toggleCategory = (cat: TriageCategory) => {
+    const base = selectedCategories.length > 0 ? selectedCategories : autoCategories;
+    if (base.includes(cat)) {
+      if (base.length <= 1) return;
+      setSelectedCategories(base.filter((c) => c !== cat));
+    } else {
+      setSelectedCategories([...base, cat]);
+    }
+  };
 
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -175,13 +196,18 @@ export function TriageView() {
   };
 
   const handleEvaluate = () => {
+    const tempVal = tempInput.trim() !== "" ? Number(tempInput) : undefined;
+    const rrVal = rrInput.trim() !== "" ? Number(rrInput) : undefined;
     const result = evaluateTriageRuleEngine({
       pet: activePet,
       activeMeds,
       symptomText,
-      category,
+      category: activeCategories[0],
+      extraCategories: activeCategories.slice(1),
       answers,
       vitals,
+      temperatureC: tempVal,
+      restingRR: rrVal,
       hasMedia: Boolean(mediaPreview),
       mediaNote: mediaNote || undefined,
       recentChronicSnapshot,
@@ -197,20 +223,22 @@ export function TriageView() {
     setCurrentResult({ ...currentResult, syncedToDiary: true });
   };
 
-  const handleCopySoapText = async () => {
-    if (!currentResult) return;
-    const text = [
+  const buildSoapPlainText = (ho: SoapHandover) =>
+    [
       `【PawRelay 30 秒急診預先交接單（供獸醫師參考，非醫療診斷）】`,
       `毛孩：${activePet.name}（${activePet.species === "cat" ? "貓" : "犬"}／${activePet.breed}／${activePet.ageYears}歲／${activePet.weightKg}kg）`,
-      `行動分級：${currentResult.actionTitle}`,
-      `主訴時間軸：${currentResult.chiefComplaintTimeline}`,
-      `臨床觀察與獨立生命徵象：\n- ${currentResult.keyObservations.join("\n- ")}`,
-      `既有病史：${currentResult.authorizedHistory.chronicConditions.join("、")}`,
-      `目前用藥：${currentResult.authorizedHistory.activeMedsSummary.join("；")}`,
-      `過敏史：${currentResult.authorizedHistory.allergies.join("、")}`,
+      `行動分級：${ho.actionTitle}`,
+      `主訴時間軸：${ho.chiefComplaintTimeline}`,
+      `臨床觀察與獨立生命徵象：\n- ${ho.keyObservations.join("\n- ")}`,
+      `既有病史：${ho.authorizedHistory.chronicConditions.join("、")}`,
+      `目前用藥：${ho.authorizedHistory.activeMedsSummary.join("；")}`,
+      `過敏史：${ho.authorizedHistory.allergies.join("、")}`,
     ].join("\n");
+
+  const handleCopySoapText = async () => {
+    if (!currentResult) return;
     try {
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(buildSoapPlainText(currentResult));
       setCopiedSoap(true);
       showToast("已複製 30 秒交接單純文字", "可直接貼到 LINE 傳送給急診院所或家人。");
       setTimeout(() => setCopiedSoap(false), 2000);
@@ -222,9 +250,11 @@ export function TriageView() {
   const resetFlow = () => {
     setStep("input");
     setSymptomText("");
-    setManualCategory(null);
+    setSelectedCategories([]);
     setAnswers({});
     setVitals(EMPTY_VITALS);
+    setTempInput("");
+    setRrInput("");
     setMediaPreview(null);
     setMediaNote("");
     setCurrentResult(null);
@@ -243,7 +273,7 @@ export function TriageView() {
               急診事前分級與 30 秒交接摘要
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 leading-relaxed">
-              依臨床系統自動切換對應追問，並將精神、呼吸、牙齦顏色、疼痛與食慾分開獨立評估，結合{" "}
+              支援多系統複合症狀同時檢核，並將精神、呼吸、牙齦顏色、疼痛、食慾與體溫／呼吸次數獨立評估，結合{" "}
               <span className="font-medium text-slate-900">{activePet.name}</span>{" "}
               病史產出交接單，不執行醫療診斷。
             </p>
@@ -287,22 +317,18 @@ export function TriageView() {
           <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="text-sm font-semibold text-slate-900">
-                描述目前觀察到的異常變化
+                描述目前觀察到的異常變化（支援輸入複合症狀）
               </label>
               {symptomText.trim() && (
-                <div className="flex items-center gap-1.5 text-xs">
-                  <span className="text-slate-400 text-[11px]">評估系統：</span>
-                  <select
-                    value={category}
-                    onChange={(e) => setManualCategory(e.target.value as TriageCategory)}
-                    className="rounded-md bg-brand-50 border border-brand-200 px-2 py-0.5 text-[11px] font-semibold text-brand-800"
-                  >
-                    {(Object.keys(CATEGORY_LABELS) as TriageCategory[]).map((key) => (
-                      <option key={key} value={key}>
-                        {CATEGORY_LABELS[key]}
-                      </option>
-                    ))}
-                  </select>
+                <div className="flex flex-wrap items-center gap-1">
+                  {activeCategories.map((c) => (
+                    <span
+                      key={c}
+                      className="rounded-md bg-brand-50 border border-brand-200 px-2 py-0.5 text-[11px] font-semibold text-brand-800"
+                    >
+                      {CATEGORY_LABELS[c]}
+                    </span>
+                  ))}
                 </div>
               )}
             </div>
@@ -311,10 +337,10 @@ export function TriageView() {
               value={symptomText}
               onChange={(e) => {
                 setSymptomText(e.target.value);
-                setManualCategory(null);
+                setSelectedCategories([]);
               }}
               rows={3}
-              placeholder={`例如：${activePet.name} 頻繁進出貓砂盆卻排不出尿、突然後腳無力站不起來、或是剛嘔吐兩次...`}
+              placeholder={`例如：${activePet.name} 頻繁進出貓砂盆卻排不出尿、突然後腳無力又很喘、或是剛嘔吐兩次...`}
               className="w-full rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-brand-700 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-700/10 transition"
             />
 
@@ -329,7 +355,7 @@ export function TriageView() {
                       setSymptomText((prev) =>
                         prev.trim() ? `${prev.trim()} ${chip.template}` : chip.template
                       );
-                      setManualCategory(null);
+                      setSelectedCategories([]);
                     }}
                     className="rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:border-slate-300 hover:bg-white hover:text-slate-900 transition"
                   >
@@ -416,40 +442,43 @@ export function TriageView() {
         </div>
       )}
 
-      {/* STEP 2: ATOMIC TWO-PART CLINICAL ASSESSMENT */}
+      {/* STEP 2: MULTI-SYSTEM + ATOMIC VITAL SIGNS */}
       {step === "questions" && (
         <div className="space-y-5 animate-fade">
-          {/* Chief Complaint Summary + Manual System Override */}
-          <section className="rounded-2xl bg-white border border-slate-200/80 p-5 shadow-hairline space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          <section className="rounded-2xl bg-white border border-slate-200/80 p-5 shadow-hairline space-y-3">
+            <div>
               <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                 主訴紀錄
               </p>
-              <div className="flex items-center gap-1.5">
-                <span className="text-[11px] text-slate-400">臨床系統：</span>
-                <select
-                  value={category}
-                  onChange={(e) => {
-                    setManualCategory(e.target.value as TriageCategory);
-                    setAnswers({});
-                  }}
-                  className="rounded-md bg-brand-50 border border-brand-200 px-2 py-0.5 text-[11px] font-semibold text-brand-800"
-                >
-                  {(Object.keys(CATEGORY_LABELS) as TriageCategory[]).map((key) => (
-                    <option key={key} value={key}>
-                      {CATEGORY_LABELS[key]}
-                    </option>
-                  ))}
-                </select>
+              <p className="text-sm font-medium text-slate-900 leading-relaxed mt-0.5">{symptomText}</p>
+            </div>
+            <div className="space-y-1.5 pt-2 border-t border-slate-100">
+              <p className="text-[11px] text-slate-500">
+                已納入檢核之臨床系統（若同時有其他複合症狀，可直接多選追加）：
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {(Object.keys(CATEGORY_LABELS) as TriageCategory[])
+                  .filter((k) => k !== "general")
+                  .map((cat) => {
+                    const selected = activeCategories.includes(cat);
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => toggleCategory(cat)}
+                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                          selected
+                            ? "bg-slate-900 text-white border-slate-900"
+                            : "bg-slate-50 text-slate-600 border-slate-200 hover:border-slate-300"
+                        }`}
+                      >
+                        {selected ? "✓ " : "+ "}
+                        {CATEGORY_LABELS[cat].split("（")[0]}
+                      </button>
+                    );
+                  })}
               </div>
             </div>
-            <p className="text-sm font-medium text-slate-900 leading-relaxed">{symptomText}</p>
-            {mediaNote && (
-              <p className="text-xs text-brand-700 font-medium flex items-center gap-1.5">
-                <Paperclip className="h-3.5 w-3.5" />
-                {mediaNote}
-              </p>
-            )}
           </section>
 
           {/* Part A: Syndrome-Specific Single-Axis Questions */}
@@ -459,7 +488,7 @@ export function TriageView() {
                 Part A / 主訴專屬檢核
               </p>
               <h3 className="text-sm font-semibold text-slate-950 mt-0.5">
-                {CATEGORY_LABELS[category]}（每題僅針對單一觀察維度）
+                {activeCategories.map((c) => CATEGORY_LABELS[c]).join(" ＋ ")}（每題僅問單一維度）
               </h3>
             </div>
 
@@ -467,7 +496,9 @@ export function TriageView() {
               {questions.map((q, idx) => (
                 <div key={q.id} className="space-y-2">
                   <p className="text-xs sm:text-sm font-semibold text-slate-900">
-                    <span className="text-slate-400 mr-1.5 tabular-nums">0{idx + 1}</span>
+                    <span className="text-slate-400 mr-1.5 tabular-nums">
+                      {String(idx + 1).padStart(2, "0")}
+                    </span>
                     {q.question}
                   </p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -496,20 +527,20 @@ export function TriageView() {
             </div>
           </section>
 
-          {/* Part B: Independent Atomic Vital Signs Matrix */}
+          {/* Part B: Independent Atomic Vital Signs Matrix + Objective Measurements */}
           <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-5">
             <div>
               <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-700">
                 Part B / 基礎生命徵象獨立檢核（ABCDE）
               </p>
               <h3 className="text-sm font-semibold text-slate-950 mt-0.5">
-                各項指標彼此獨立分開勾選（例如呼吸平穩但牙齦蒼白可分別標記）
+                各項指標彼此獨立分開勾選，並可選填客觀體溫與呼吸次數
               </h3>
             </div>
 
             <div className="divide-y divide-slate-100">
               {ATOMIC_VITAL_QUESTIONS.map((vq) => (
-                <div key={vq.key} className="py-3.5 first:pt-0 last:pb-0 space-y-2">
+                <div key={vq.key} className="py-3.5 first:pt-0 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-xs font-semibold text-slate-900">{vq.label}</p>
                     {vq.key === "breathing" && activePet.species === "cat" && (
@@ -544,6 +575,35 @@ export function TriageView() {
                   </div>
                 </div>
               ))}
+
+              {/* Optional Objective Measurements */}
+              <div className="pt-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div>
+                  <label className="block font-semibold text-slate-800 mb-1">
+                    客觀體溫（℃，選填）
+                  </label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    value={tempInput}
+                    onChange={(e) => setTempInput(e.target.value)}
+                    placeholder="若有量測請填（犬貓正常約 38.0–39.2）"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-800 mb-1">
+                    休息呼吸次數（次／分，選填）
+                  </label>
+                  <input
+                    type="number"
+                    value={rrInput}
+                    onChange={(e) => setRrInput(e.target.value)}
+                    placeholder="若有計數請填（熟睡正常多 <30 次／分）"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 tabular-nums"
+                  />
+                </div>
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-100">
@@ -638,13 +698,26 @@ export function TriageView() {
                   {activePet.sex === "male" ? "公" : "母"} / {activePet.weightKg} kg
                 </h4>
               </div>
-              <button
-                onClick={handleCopySoapText}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 px-3 py-1.5 text-xs font-medium text-white transition"
-              >
-                {copiedSoap ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                {copiedSoap ? "已複製文字" : "複製傳至 LINE"}
-              </button>
+              <div className="flex items-center gap-2">
+                <a
+                  href={`https://line.me/R/msg/text/?${encodeURIComponent(
+                    buildSoapPlainText(currentResult)
+                  )}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-white transition"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  直接用 LINE 傳送
+                </a>
+                <button
+                  onClick={handleCopySoapText}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 px-3 py-1.5 text-xs font-medium text-white transition"
+                >
+                  {copiedSoap ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copiedSoap ? "已複製" : "複製文字"}
+                </button>
+              </div>
             </div>
 
             <div className="p-5 sm:p-6 space-y-4 text-xs">
@@ -702,7 +775,7 @@ export function TriageView() {
                 </div>
                 {currentResult.authorizedHistory.recentChronicSnapshot && (
                   <div className="mt-2 rounded-lg bg-rose-50 border border-rose-200/80 px-3 py-2 text-rose-900 font-medium">
-                    慢性病最新快照：{currentResult.authorizedHistory.recentChronicSnapshot}
+                    近期照護追蹤快照：{currentResult.authorizedHistory.recentChronicSnapshot}
                   </div>
                 )}
               </div>

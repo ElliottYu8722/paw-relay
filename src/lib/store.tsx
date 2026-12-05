@@ -72,6 +72,9 @@ interface AppContextValue extends PersistedState {
   setActiveMemberId: (id: string) => void;
   vetJournalSeedQuery: string;
   jumpToVetJournal: (query: string) => void;
+  pendingDemoScenarioId: string | null;
+  triggerDemoScenario: (scenarioId: string, petId: string) => void;
+  clearPendingDemoScenario: () => void;
   toast: ToastNotification | null;
   showToast: (title: string, body: string, tone?: ToastNotification["tone"]) => void;
   dismissToast: () => void;
@@ -131,6 +134,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [vetJournalSeedQuery, setVetJournalSeedQuery] = useState<string>(
     "feline diabetes mellitus insulin consensus"
   );
+  const [pendingDemoScenarioId, setPendingDemoScenarioId] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastNotification | null>(null);
 
   useEffect(() => {
@@ -517,6 +521,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setMode("vet");
   };
 
+  const triggerDemoScenario = (scenarioId: string, petId: string) => {
+    setMode("owner");
+    setOwnerTab("triage");
+    setActivePetId(petId);
+    setPendingDemoScenarioId(scenarioId);
+  };
+
+  const clearPendingDemoScenario = () => {
+    setPendingDemoScenarioId(null);
+  };
+
   const resetDemoData = () => {
     localStorage.removeItem(STORAGE_KEY);
     setState(DEFAULT_STATE);
@@ -540,6 +555,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setActiveMemberId,
         vetJournalSeedQuery,
         jumpToVetJournal,
+        pendingDemoScenarioId,
+        triggerDemoScenario,
+        clearPendingDemoScenario,
         toast,
         showToast,
         dismissToast: () => setToast(null),

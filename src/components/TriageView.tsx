@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
   ArrowRight,
@@ -53,10 +53,18 @@ const LEVEL_META: Record<
   },
 };
 
+const QUICK_SYMPTOM_CHIPS = [
+  { label: "排尿異常／無尿", template: "頻繁進出廁所或貓砂盆、排尿困難或無尿液排出。" },
+  { label: "呼吸急促／張口喘", template: "呼吸明顯費力、起伏劇烈或出現張口呼吸。" },
+  { label: "誤食毒物／異物", template: "疑似誤食巧克力、植物、人類藥物或不明異物。" },
+  { label: "眼部突發紅腫", template: "眼睛突然緊閉睜不開、明顯紅腫、流淚或混濁。" },
+  { label: "抽搐／突然無力", template: "出現肢體抽動、抽搐、走路搖晃或突然虛弱無力。" },
+  { label: "反覆嘔吐／腹瀉", template: "短時間內出現多次嘔吐或軟便腹瀉。" },
+];
+
 export function TriageView() {
   const {
     activePet,
-    setActivePetId,
     meds,
     glucose,
     insulin,
@@ -64,6 +72,8 @@ export function TriageView() {
     handovers,
     saveHandover,
     jumpToVetJournal,
+    pendingDemoScenarioId,
+    clearPendingDemoScenario,
     showToast,
   } = useAppStore();
 
@@ -112,14 +122,19 @@ export function TriageView() {
     [handovers, activePet.id]
   );
 
-  const handlePresetClick = (preset: (typeof TRIAGE_PRESET_SCENARIOS)[number]) => {
-    setActivePetId(preset.petId);
-    setSymptomText(preset.symptomText);
-    setMediaNote(preset.mediaNote);
-    setMediaPreview("preset");
-    setAnswers({});
-    setStep("questions");
-  };
+  useEffect(() => {
+    if (!pendingDemoScenarioId) return;
+    const preset = TRIAGE_PRESET_SCENARIOS.find((s) => s.id === pendingDemoScenarioId);
+    if (preset) {
+      setSymptomText(preset.symptomText);
+      setMediaNote(preset.mediaNote);
+      setMediaPreview("preset");
+      setAnswers({});
+      setCurrentResult(null);
+      setStep("questions");
+    }
+    clearPendingDemoScenario();
+  }, [pendingDemoScenarioId, clearPendingDemoScenario]);
 
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -230,7 +245,27 @@ export function TriageView() {
               className="w-full rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-brand-700 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-700/10 transition"
             />
 
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-medium text-slate-400">常見狀況快速帶入</p>
+              <div className="flex flex-wrap gap-1.5">
+                {QUICK_SYMPTOM_CHIPS.map((chip) => (
+                  <button
+                    key={chip.label}
+                    type="button"
+                    onClick={() =>
+                      setSymptomText((prev) =>
+                        prev.trim() ? `${prev.trim()} ${chip.template}` : chip.template
+                      )
+                    }
+                    className="rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:border-slate-300 hover:bg-white hover:text-slate-900 transition"
+                  >
+                    + {chip.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition">
                 <Camera className="h-4 w-4 text-slate-500" strokeWidth={1.75} />
                 <span>附加現場照片或短片</span>
@@ -261,39 +296,6 @@ export function TriageView() {
                 <span className="truncate">{mediaNote}</span>
               </div>
             )}
-          </section>
-
-          {/* Demo Scenarios */}
-          <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                快速載入示範情境（模擬案例）
-              </h3>
-            </div>
-            <div className="divide-y divide-slate-100 rounded-xl border border-slate-200/80 overflow-hidden">
-              {TRIAGE_PRESET_SCENARIOS.map((sc) => (
-                <button
-                  key={sc.id}
-                  onClick={() => handlePresetClick(sc)}
-                  className="w-full bg-white px-4 py-3 text-left hover:bg-slate-50/90 transition flex items-center justify-between gap-3"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span
-                      className={`h-2 w-2 rounded-full shrink-0 ${
-                        sc.tone === "red" ? "bg-rose-600" : "bg-emerald-600"
-                      }`}
-                    />
-                    <span className="text-xs sm:text-sm font-medium text-slate-800 truncate">
-                      {sc.label}
-                    </span>
-                    <span className="hidden sm:inline-block rounded bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-500">
-                      {sc.tag}
-                    </span>
-                  </div>
-                  <ChevronRight className="h-4 w-4 text-slate-400 shrink-0" strokeWidth={1.75} />
-                </button>
-              ))}
-            </div>
           </section>
 
           {/* Saved Handovers */}

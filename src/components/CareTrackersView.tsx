@@ -31,6 +31,7 @@ import {
   YAxis,
 } from "recharts";
 import { DisclaimerBanner } from "@/components/DisclaimerBanner";
+import { Modal, PhotoLightbox } from "@/components/Modal";
 import { NoPetOnboarding } from "@/components/NoPetOnboarding";
 import { StoredImage } from "@/components/StoredImage";
 import { TRACKER_TEMPLATES, TrackerTemplate } from "@/data/trackerTemplates";
@@ -1166,57 +1167,83 @@ export function CareTrackersView() {
       )}
 
       {/* CREATE / EDIT CUSTOM TRACKER BUILDER MODAL */}
-      {showBuilder && (
-        <div className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="max-w-xl w-full rounded-2xl bg-white p-6 shadow-2xl border border-slate-200 space-y-5 max-h-[90vh] overflow-y-auto animate-fade">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-brand-700">
-                  {editingTrackerId
-                    ? "Edit Care Tracker / 修改追蹤計畫設定"
-                    : builderStep === "templates"
-                    ? "Step 1 / 選擇範本或從零建立"
-                    : "Step 2 / 自訂您的追蹤指標與模組"}
-                </p>
-                <h3 className="text-base font-semibold text-slate-950">
-                  {editingTrackerId ? "編輯照護追蹤計畫" : "建立專屬照護追蹤計畫"}
-                </h3>
-              </div>
+      <Modal
+        open={showBuilder}
+        onClose={() => {
+          setShowBuilder(false);
+          setEditingTrackerId(null);
+        }}
+        maxWidthClass="max-w-xl"
+        resetScrollKey={editingTrackerId ? `edit-${editingTrackerId}` : builderStep}
+        eyebrow={
+          editingTrackerId
+            ? "Edit Care Tracker / 修改追蹤計畫設定"
+            : builderStep === "templates"
+            ? "Step 1 / 選擇範本或從零建立"
+            : "Step 2 / 自訂您的追蹤指標與模組"
+        }
+        title={editingTrackerId ? "編輯照護追蹤計畫" : "建立專屬照護追蹤計畫"}
+        asForm={Boolean(editingTrackerId || builderStep === "customize")}
+        onSubmit={handleSaveTracker}
+        footer={
+          editingTrackerId || builderStep === "customize" ? (
+            <div className="flex items-center justify-between gap-2 text-xs">
+              {editingTrackerId ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowBuilder(false);
+                    setEditingTrackerId(null);
+                  }}
+                  className="rounded-lg px-3 py-2 font-medium text-slate-600 hover:bg-slate-100 transition"
+                >
+                  取消
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setBuilderStep("templates")}
+                  className="rounded-lg px-3 py-2 font-medium text-slate-600 hover:bg-slate-100 transition"
+                >
+                  返回選擇範本
+                </button>
+              )}
               <button
-                type="button"
-                onClick={() => {
-                  setShowBuilder(false);
-                  setEditingTrackerId(null);
-                }}
+                type="submit"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-5 py-2.5 font-semibold text-white hover:bg-slate-800 transition"
               >
-                <X className="h-4 w-4 text-slate-400 hover:text-slate-700" />
+                <Check className="h-4 w-4" />
+                {editingTrackerId ? "儲存計畫變更" : "建立追蹤計畫"}
               </button>
             </div>
-
-            {!editingTrackerId && builderStep === "templates" ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {TRACKER_TEMPLATES.map((tpl) => (
-                  <button
-                    key={tpl.templateId}
-                    onClick={() => loadTemplateIntoBuilder(tpl)}
-                    className={`rounded-xl border p-3.5 text-left transition space-y-1 ${
-                      tpl.templateId === "tpl-blank"
-                        ? "border-dashed border-brand-600 bg-brand-50/40 hover:bg-brand-50"
-                        : "border-slate-200 bg-white hover:border-slate-400 hover:bg-slate-50/60"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-slate-950">{tpl.title}</span>
-                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500 shrink-0">
-                        {tpl.categoryTag}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-500 leading-relaxed">{tpl.description}</p>
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <form onSubmit={handleSaveTracker} className="space-y-4 text-xs">
+          ) : undefined
+        }
+      >
+        {!editingTrackerId && builderStep === "templates" ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {TRACKER_TEMPLATES.map((tpl) => (
+              <button
+                key={tpl.templateId}
+                type="button"
+                onClick={() => loadTemplateIntoBuilder(tpl)}
+                className={`rounded-xl border p-3.5 text-left transition space-y-1 ${
+                  tpl.templateId === "tpl-blank"
+                    ? "border-dashed border-brand-600 bg-brand-50/40 hover:bg-brand-50"
+                    : "border-slate-200 bg-white hover:border-slate-400 hover:bg-slate-50/60"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-950">{tpl.title}</span>
+                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500 shrink-0">
+                    {tpl.categoryTag}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 leading-relaxed">{tpl.description}</p>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="space-y-4 text-xs">
                 {editingTrackerId && (
                   <p className="rounded-lg bg-slate-50 border border-slate-200/80 px-3 py-2 text-[11px] text-slate-600">
                     修改計畫設定會完整保留此計畫下所有已登錄的歷史數值、處置、事件與外觀照片。
@@ -1313,12 +1340,12 @@ export function CareTrackersView() {
                       </button>
                     </div>
                     {draftMetrics.length > 0 && (
-                      <div className="hidden sm:grid sm:grid-cols-12 gap-1.5 px-0.5 text-[10px] font-medium text-slate-400">
-                        <span className="col-span-4">指標名稱</span>
-                        <span className="col-span-2">單位</span>
-                        <span className="col-span-2">目標下限</span>
-                        <span className="col-span-3">目標上限</span>
-                        <span className="col-span-1 text-center">刪</span>
+                      <div className="hidden sm:grid sm:grid-cols-[1fr_72px_86px_86px_28px] gap-1.5 px-0.5 text-[10px] font-medium text-slate-400">
+                        <span>指標名稱</span>
+                        <span>單位</span>
+                        <span>目標下限</span>
+                        <span>目標上限</span>
+                        <span className="text-center">刪</span>
                       </div>
                     )}
                     {draftMetrics.length === 0 ? (
@@ -1327,7 +1354,10 @@ export function CareTrackersView() {
                       </p>
                     ) : (
                       draftMetrics.map((m, idx) => (
-                        <div key={m.key} className="grid grid-cols-12 gap-1.5 items-center">
+                        <div
+                          key={m.key}
+                          className="grid grid-cols-12 sm:grid-cols-[1fr_72px_86px_86px_28px] gap-1.5 items-center rounded-lg bg-white border border-slate-200/80 p-2 sm:p-0 sm:bg-transparent sm:border-0"
+                        >
                           <input
                             value={m.label}
                             onChange={(e) =>
@@ -1336,7 +1366,7 @@ export function CareTrackersView() {
                               )
                             }
                             placeholder="指標名（如血糖、團塊長）"
-                            className="col-span-6 sm:col-span-4 rounded border border-slate-200 bg-white px-2 py-1.5"
+                            className="col-span-6 sm:col-span-1 rounded border border-slate-200 bg-white px-2 py-1.5 min-w-0"
                           />
                           <input
                             value={m.unit}
@@ -1346,7 +1376,7 @@ export function CareTrackersView() {
                               )
                             }
                             placeholder="單位"
-                            className="col-span-5 sm:col-span-2 rounded border border-slate-200 bg-white px-2 py-1.5"
+                            className="col-span-5 sm:col-span-1 rounded border border-slate-200 bg-white px-2 py-1.5 min-w-0"
                           />
                           <button
                             type="button"
@@ -1376,7 +1406,7 @@ export function CareTrackersView() {
                               )
                             }
                             placeholder="下限(選填)"
-                            className="col-span-6 sm:col-span-2 rounded border border-slate-200 bg-white px-2 py-1.5 tabular-nums"
+                            className="col-span-6 sm:col-span-1 rounded border border-slate-200 bg-white px-2 py-1.5 tabular-nums min-w-0"
                           />
                           <input
                             type="number"
@@ -1396,7 +1426,7 @@ export function CareTrackersView() {
                               )
                             }
                             placeholder="上限(選填)"
-                            className="col-span-6 sm:col-span-3 rounded border border-slate-200 bg-white px-2 py-1.5 tabular-nums"
+                            className="col-span-6 sm:col-span-1 rounded border border-slate-200 bg-white px-2 py-1.5 tabular-nums min-w-0"
                           />
                           <button
                             type="button"
@@ -1404,7 +1434,7 @@ export function CareTrackersView() {
                               setDraftMetrics((prev) => prev.filter((_, i) => i !== idx))
                             }
                             title="刪除此指標"
-                            className="hidden sm:flex col-span-1 justify-center text-slate-400 hover:text-rose-600"
+                            className="hidden sm:flex justify-center text-slate-400 hover:text-rose-600"
                           >
                             <X className="h-3.5 w-3.5" />
                           </button>
@@ -1503,81 +1533,38 @@ export function CareTrackersView() {
                     className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 focus:bg-white focus:border-brand-700 focus:outline-none"
                   />
                 </div>
-
-                <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-                  {editingTrackerId ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowBuilder(false);
-                        setEditingTrackerId(null);
-                      }}
-                      className="rounded-lg px-3 py-2 text-slate-600 hover:bg-slate-100"
-                    >
-                      取消
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setBuilderStep("templates")}
-                      className="rounded-lg px-3 py-2 text-slate-600 hover:bg-slate-100"
-                    >
-                      返回選擇範本
-                    </button>
-                  )}
-                  <button
-                    type="submit"
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-5 py-2.5 font-semibold text-white hover:bg-slate-800"
-                  >
-                    <Check className="h-4 w-4" />
-                    {editingTrackerId ? "儲存計畫變更" : "建立追蹤計畫"}
-                  </button>
-                </div>
-              </form>
-            )}
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
 
       {/* Duplicate Treatment Prevention Modal */}
-      {dupAlert && (
-        <div className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="max-w-md w-full rounded-2xl bg-white p-6 shadow-2xl border border-rose-200 space-y-4 animate-fade">
-            <div className="flex items-center gap-3 text-rose-700">
-              <AlertOctagon className="h-6 w-6 shrink-0" strokeWidth={1.75} />
-              <div>
-                <h3 className="text-base font-semibold text-slate-950">請勿重複執行處置</h3>
-                <p className="text-xs text-rose-700">高風險防呆：本時段已有完成紀錄</p>
-              </div>
-            </div>
-            <p className="rounded-xl bg-rose-50/80 border border-rose-200/80 p-3.5 text-xs text-rose-950 leading-relaxed">
-              今日 <strong>{dupAlert.slot}</strong> 已由 <strong>{dupAlert.by}</strong> 於{" "}
-              <strong className="tabular-nums">{dupAlert.at}</strong> 完成執行。請先與家人核對實際狀況並聯絡獸醫師，切勿重複施打或給藥。
-            </p>
-            <button
-              onClick={() => setDupAlert(null)}
-              className="w-full rounded-xl bg-rose-600 py-2.5 text-xs font-semibold text-white hover:bg-rose-700"
-            >
-              我已了解，停止操作
-            </button>
-          </div>
-        </div>
-      )}
+      <Modal
+        open={Boolean(dupAlert)}
+        onClose={() => setDupAlert(null)}
+        borderClass="border-rose-200"
+        headerIcon={<AlertOctagon className="h-5 w-5 text-rose-600" strokeWidth={1.75} />}
+        eyebrow="高風險防呆：本時段已有完成紀錄"
+        title="請勿重複執行處置"
+        footer={
+          <button
+            type="button"
+            onClick={() => setDupAlert(null)}
+            className="w-full rounded-xl bg-rose-600 py-2.5 text-xs font-semibold text-white hover:bg-rose-700 transition"
+          >
+            我已了解，停止操作
+          </button>
+        }
+      >
+        {dupAlert && (
+          <p className="rounded-xl bg-rose-50/80 border border-rose-200/80 p-3.5 text-xs text-rose-950 leading-relaxed">
+            今日 <strong>{dupAlert.slot}</strong> 已由 <strong>{dupAlert.by}</strong> 於{" "}
+            <strong className="tabular-nums">{dupAlert.at}</strong> 完成執行。請先與家人核對實際狀況並聯絡獸醫師，切勿重複施打或給藥。
+          </p>
+        )}
+      </Modal>
 
       {/* Photo Zoom Lightbox */}
-      {zoomPhotoUrl && (
-        <div
-          onClick={() => setZoomPhotoUrl(null)}
-          className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4 cursor-zoom-out"
-        >
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={zoomPhotoUrl}
-            alt="放大檢視"
-            className="max-h-[85vh] max-w-full rounded-2xl shadow-2xl border border-white/10"
-          />
-        </div>
-      )}
+      <PhotoLightbox url={zoomPhotoUrl} onClose={() => setZoomPhotoUrl(null)} />
     </div>
   );
 }

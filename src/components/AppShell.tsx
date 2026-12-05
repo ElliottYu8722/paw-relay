@@ -31,6 +31,7 @@ import {
 import { CareTrackersView } from "@/components/CareTrackersView";
 import { DiaryAndLabsView } from "@/components/DiaryAndLabsView";
 import { MedsAndFamilyView } from "@/components/MedsAndFamilyView";
+import { Modal } from "@/components/Modal";
 import { PointsAndEduView } from "@/components/PointsAndEduView";
 import { TriageView } from "@/components/TriageView";
 import { VetWorkspaceView } from "@/components/VetWorkspaceView";
@@ -237,9 +238,11 @@ export function AppShell() {
       {isDemoActive && (
         <div className="bg-zinc-950 text-white border-b border-zinc-800 px-4 py-2 print:hidden">
           <div className="mx-auto max-w-5xl flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="inline-flex items-center gap-2 text-zinc-200">
-              <span className="h-2 w-2 rounded-full bg-amber-400" />
-              目前位於 <strong className="text-white">Demo 展示沙盒</strong>（模擬資料不影響您的真實檔案）
+            <span className="inline-flex items-center gap-2 text-zinc-200 leading-snug">
+              <span className="h-2 w-2 rounded-full bg-amber-400 shrink-0" />
+              <span>
+                目前位於 <strong className="text-white">Demo 展示沙盒</strong>（模擬資料不影響您的真實檔案）
+              </span>
             </span>
             <button
               onClick={exitDemoMode}
@@ -410,7 +413,7 @@ export function AppShell() {
 
       {/* Toast Notification */}
       {toast && (
-        <div className="fixed top-20 right-4 left-4 sm:left-auto sm:w-96 z-50 animate-fade print:hidden">
+        <div className="fixed top-20 right-4 left-4 sm:left-auto sm:w-96 z-[90] animate-fade print:hidden">
           <div
             className={`rounded-xl p-4 shadow-xl border flex items-start justify-between gap-3 ${
               toast.tone === "red"
@@ -471,87 +474,75 @@ export function AppShell() {
       )}
 
       {/* Data Backup / Restore / Print / Privacy Modal */}
-      {showDataModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="max-w-md w-full rounded-2xl bg-white p-6 shadow-2xl border border-slate-200 space-y-4 animate-fade">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Database className="h-4 w-4 text-brand-700" />
-                <h3 className="text-base font-semibold text-slate-950">資料備份、列印與隱私管理</h3>
-              </div>
-              <button onClick={() => setShowDataModal(false)}>
-                <X className="h-4 w-4 text-slate-400" />
-              </button>
-            </div>
+      <Modal
+        open={showDataModal}
+        onClose={() => setShowDataModal(false)}
+        headerIcon={<Database className="h-4 w-4 text-brand-700" />}
+        title="資料備份、列印與隱私管理"
+      >
+        <div className="space-y-4">
+          <p className="text-xs text-slate-500 leading-relaxed">
+            您的真實資料儲存於本機裝置（文字存於 LocalStorage、照片存於 IndexedDB），不上傳至第三方伺服器。換手機前建議匯出 JSON 備份。
+          </p>
 
-            <p className="text-xs text-slate-500 leading-relaxed">
-              您的真實資料儲存於本機裝置（文字存於 LocalStorage、照片存於 IndexedDB），不上傳至第三方伺服器。換手機前建議匯出 JSON 備份。
-            </p>
+          <div className="space-y-2.5 text-xs">
+            <button
+              onClick={handleDownloadBackup}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 py-2.5 font-semibold text-white hover:bg-slate-800 transition"
+            >
+              <Download className="h-4 w-4" />
+              匯出完整病歷備份檔 (.json)
+            </button>
 
-            <div className="space-y-2.5 text-xs">
-              <button
-                onClick={handleDownloadBackup}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 py-2.5 font-semibold text-white hover:bg-slate-800 transition"
-              >
-                <Download className="h-4 w-4" />
-                匯出完整病歷備份檔 (.json)
-              </button>
+            <label className="w-full cursor-pointer inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white py-2.5 font-semibold text-slate-800 hover:bg-slate-50 transition">
+              <Upload className="h-4 w-4 text-brand-700" />
+              <span>從備份檔還原資料 (.json)</span>
+              <input
+                type="file"
+                accept="application/json"
+                onChange={handleImportBackup}
+                className="hidden"
+              />
+            </label>
 
-              <label className="w-full cursor-pointer inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white py-2.5 font-semibold text-slate-800 hover:bg-slate-50 transition">
-                <Upload className="h-4 w-4 text-brand-700" />
-                <span>從備份檔還原資料 (.json)</span>
-                <input
-                  type="file"
-                  accept="application/json"
-                  onChange={handleImportBackup}
-                  className="hidden"
-                />
-              </label>
+            <button
+              onClick={() => {
+                setShowDataModal(false);
+                setTimeout(() => window.print(), 150);
+              }}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 py-2.5 font-semibold text-slate-800 hover:bg-slate-100 transition"
+            >
+              <Printer className="h-4 w-4 text-slate-600" />
+              列印目前畫面／另存 PDF 提供獸醫師
+            </button>
+          </div>
 
-              <button
-                onClick={() => {
+          <div className="pt-3 border-t border-slate-100">
+            <button
+              onClick={() => {
+                if (window.confirm("確定要永久清除本機所有寵物檔案、文字紀錄與照片？此操作無法復原。")) {
+                  clearAllLocalData();
                   setShowDataModal(false);
-                  setTimeout(() => window.print(), 150);
-                }}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 py-2.5 font-semibold text-slate-800 hover:bg-slate-100 transition"
-              >
-                <Printer className="h-4 w-4 text-slate-600" />
-                列印目前畫面／另存 PDF 提供獸醫師
-              </button>
-            </div>
-
-            <div className="pt-3 border-t border-slate-100">
-              <button
-                onClick={() => {
-                  if (window.confirm("確定要永久清除本機所有寵物檔案、文字紀錄與照片？此操作無法復原。")) {
-                    clearAllLocalData();
-                    setShowDataModal(false);
-                  }
-                }}
-                className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 py-2.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                永久清除本機所有個資與照片
-              </button>
-            </div>
+                }
+              }}
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 py-2.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              永久清除本機所有個資與照片
+            </button>
           </div>
         </div>
-      )}
+      </Modal>
 
       {/* Isolated Demo Tools Modal */}
-      {DEMO_MODE_ENABLED && showDemoMenu && (
-        <div className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="max-w-md w-full rounded-2xl bg-white p-6 shadow-2xl border border-slate-200 space-y-5 animate-fade max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <FlaskConical className="h-4 w-4 text-brand-700" strokeWidth={1.75} />
-                <h3 className="text-base font-semibold text-slate-950">Demo 展示沙盒選單</h3>
-              </div>
-              <button onClick={() => setShowDemoMenu(false)}>
-                <X className="h-4 w-4 text-slate-400 hover:text-slate-700" />
-              </button>
-            </div>
-
+      {DEMO_MODE_ENABLED && (
+        <Modal
+          open={showDemoMenu}
+          onClose={() => setShowDemoMenu(false)}
+          headerIcon={<FlaskConical className="h-4 w-4 text-brand-700" strokeWidth={1.75} />}
+          title="Demo 展示沙盒選單"
+        >
+          <div className="space-y-5">
             <div className="space-y-2">
               {!isDemoActive ? (
                 <button
@@ -628,80 +619,94 @@ export function AppShell() {
               正式產品發布時，將環境變數 <code className="font-mono text-slate-600">NEXT_PUBLIC_DEMO_MODE</code> 設為 <code className="font-mono text-slate-600">false</code> 即可完全移除此按鈕。
             </p>
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* Install & Share Public App Modal */}
-      {showInstallModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="max-w-md w-full rounded-2xl bg-white p-6 shadow-2xl border border-slate-200 space-y-5 animate-fade">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Smartphone className="h-4 w-4 text-brand-700" strokeWidth={1.75} />
-                <h3 className="text-base font-semibold text-slate-950">安裝與分享 PawRelay App</h3>
-              </div>
-              <button onClick={() => setShowInstallModal(false)}>
-                <X className="h-4 w-4 text-slate-400 hover:text-slate-700" />
+      <Modal
+        open={showInstallModal}
+        onClose={() => setShowInstallModal(false)}
+        headerIcon={<Smartphone className="h-4 w-4 text-brand-700" strokeWidth={1.75} />}
+        title="安裝與分享 PawRelay App"
+      >
+        <div className="space-y-5">
+          <div className="space-y-2">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              公開使用網址（離線快取已啟用）
+            </p>
+            <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2">
+              <span className="flex-1 truncate text-xs font-mono text-slate-700 px-1.5">
+                {PUBLIC_APP_URL}
+              </span>
+              <button
+                onClick={handleCopyShareLink}
+                className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 transition shrink-0"
+              >
+                {copiedUrl ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedUrl ? "已複製" : "複製"}
               </button>
             </div>
+          </div>
 
-            <div className="space-y-2">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                公開使用網址（離線快取已啟用）
-              </p>
-              <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2">
-                <span className="flex-1 truncate text-xs font-mono text-slate-700 px-1.5">
-                  {PUBLIC_APP_URL}
-                </span>
-                <button
-                  onClick={handleCopyShareLink}
-                  className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 transition"
-                >
-                  {copiedUrl ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                  {copiedUrl ? "已複製" : "複製"}
-                </button>
-              </div>
+          <div className="space-y-3 text-xs text-slate-600">
+            <div className="rounded-xl border border-slate-200/80 p-3.5 space-y-1">
+              <p className="font-semibold text-slate-900">iPhone（iOS Safari 直接安裝）</p>
+              <p>用 Safari 開啟上方網址 → 點擊底部「分享」圖示 → 選擇「加入主畫面」，即可成為獨立全螢幕 iOS App。</p>
             </div>
-
-            <div className="space-y-3 text-xs text-slate-600">
-              <div className="rounded-xl border border-slate-200/80 p-3.5 space-y-1">
-                <p className="font-semibold text-slate-900">iPhone（iOS Safari 直接安裝）</p>
-                <p>用 Safari 開啟上方網址 → 點擊底部「分享」圖示 → 選擇「加入主畫面」，即可成為獨立全螢幕 iOS App。</p>
-              </div>
-              <div className="rounded-xl border border-slate-200/80 p-3.5 space-y-2">
-                <p className="font-semibold text-slate-900">Android（Chrome 安裝或下載獨立 APK）</p>
-                <p>用 Chrome 開啟網址 → 點選右上角「安裝應用程式」，或直接下載獨立編譯的 Android `.apk`：</p>
-                <a
-                  href="https://github.com/ElliottYu8722/paw-relay/releases/latest/download/PawRelay-Android.apk"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-brand-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-800 transition"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  下載 PawRelay-Android.apk
-                </a>
-              </div>
+            <div className="rounded-xl border border-slate-200/80 p-3.5 space-y-2">
+              <p className="font-semibold text-slate-900">Android（Chrome 安裝或下載獨立 APK）</p>
+              <p>用 Chrome 開啟網址 → 點選右上角「安裝應用程式」，或直接下載獨立編譯的 Android `.apk`：</p>
+              <a
+                href="https://github.com/ElliottYu8722/paw-relay/releases/latest/download/PawRelay-Android.apk"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-brand-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-800 transition"
+              >
+                <Download className="h-3.5 w-3.5" />
+                下載 PawRelay-Android.apk
+              </a>
             </div>
           </div>
         </div>
-      )}
+      </Modal>
 
       {/* Add / Edit / Delete Pet Modal */}
-      {showPetModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-xs flex items-center justify-center p-4">
-          <form
-            onSubmit={handleSubmitPet}
-            className="max-w-md w-full rounded-2xl bg-white p-6 shadow-2xl border border-slate-200 space-y-4 animate-fade max-h-[90vh] overflow-y-auto"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-semibold text-slate-950">
-                {editingPetId ? "編輯寵物健康檔" : "新增毛孩健康檔"}
-              </h3>
-              <button type="button" onClick={() => setShowPetModal(false)}>
-                <X className="h-4 w-4 text-slate-400" />
+      <Modal
+        open={showPetModal}
+        onClose={() => {
+          setShowPetModal(false);
+          setEditingPetId(null);
+        }}
+        title={editingPetId ? "編輯寵物健康檔" : "新增毛孩健康檔"}
+        asForm
+        onSubmit={handleSubmitPet}
+        footer={
+          <div className="flex items-center gap-2">
+            <button
+              type="submit"
+              className="flex-1 rounded-xl bg-slate-900 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 transition"
+            >
+              {editingPetId ? "儲存變更" : "建立健康檔"}
+            </button>
+            {editingPetId && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (window.confirm(`確定要刪除「${petForm.name}」及其所有關聯紀錄嗎？`)) {
+                    deletePet(editingPetId);
+                    setShowPetModal(false);
+                    setEditingPetId(null);
+                  }
+                }}
+                className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition"
+              >
+                刪除
               </button>
-            </div>
-            <div className="space-y-3 text-xs">
+            )}
+          </div>
+        }
+      >
+        <div className="space-y-3 text-xs">
               {/* Prominent Species Segmented Toggle */}
               <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -855,33 +860,7 @@ export function AppShell() {
                 />
               </div>
             </div>
-
-            <div className="flex items-center gap-2 pt-1">
-              <button
-                type="submit"
-                className="flex-1 rounded-xl bg-slate-900 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 transition"
-              >
-                {editingPetId ? "儲存變更" : "建立健康檔"}
-              </button>
-              {editingPetId && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (window.confirm(`確定要刪除「${petForm.name}」及其所有關聯紀錄嗎？`)) {
-                      deletePet(editingPetId);
-                      setShowPetModal(false);
-                      setEditingPetId(null);
-                    }
-                  }}
-                  className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition"
-                >
-                  刪除
-                </button>
-              )}
-            </div>
-          </form>
-        </div>
-      )}
+      </Modal>
     </div>
   );
 }

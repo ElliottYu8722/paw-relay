@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { DisclaimerBanner } from "@/components/DisclaimerBanner";
+import { Modal } from "@/components/Modal";
 import { NoPetOnboarding } from "@/components/NoPetOnboarding";
 import { downloadMedicationCalendarIcs } from "@/lib/icsExport";
 import { getLocalToday, useAppStore } from "@/lib/store";
@@ -648,44 +649,48 @@ export function MedsAndFamilyView() {
       )}
 
       {/* Duplicate Dose Prevention Modal */}
-      {dupAlert && (
-        <div className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="max-w-md w-full rounded-2xl bg-white p-6 shadow-2xl border border-rose-200 space-y-4 animate-fade">
-            <div className="flex items-center gap-3 text-rose-700">
-              <div className="h-10 w-10 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-center shrink-0">
-                <AlertOctagon className="h-5 w-5 text-rose-600" strokeWidth={1.75} />
-              </div>
-              <div>
-                <h3 className="text-base font-semibold text-slate-950">重複給藥防呆警示</h3>
-                <p className="text-xs text-rose-700">本劑次已有家庭成員記錄完成給藥</p>
-              </div>
-            </div>
-
-            <div className="rounded-xl bg-rose-50/70 border border-rose-200/80 p-3.5 text-xs text-rose-950 leading-relaxed">
-              <strong>{dupAlert.medName}（{dupAlert.slotLabel}）</strong>已由{" "}
-              <strong>{dupAlert.existingBy}</strong> 於 <strong className="tabular-nums">{dupAlert.existingAt}</strong> 登錄給藥。請先與家人核對實際狀況，切勿重複給藥。
-            </div>
-
+      <Modal
+        open={Boolean(dupAlert)}
+        onClose={() => setDupAlert(null)}
+        borderClass="border-rose-200"
+        headerIcon={
+          <div className="h-9 w-9 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-center shrink-0">
+            <AlertOctagon className="h-5 w-5 text-rose-600" strokeWidth={1.75} />
+          </div>
+        }
+        eyebrow="本劑次已有家庭成員記錄完成給藥"
+        title="重複給藥防呆警示"
+        footer={
+          dupAlert ? (
             <div className="flex gap-2.5">
               <button
+                type="button"
                 onClick={() => setDupAlert(null)}
                 className="flex-1 rounded-xl bg-rose-600 py-2.5 text-xs font-semibold text-white hover:bg-rose-700 transition"
               >
                 停止操作・先與家人確認
               </button>
               <button
+                type="button"
                 onClick={() => {
                   recordMedDose(dupAlert.medId, dupAlert.slotLabel, "given", true);
                   setDupAlert(null);
                 }}
-                className="rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                className="rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs font-medium text-slate-600 hover:bg-slate-50 transition"
               >
                 仍要補記
               </button>
             </div>
+          ) : undefined
+        }
+      >
+        {dupAlert && (
+          <div className="rounded-xl bg-rose-50/70 border border-rose-200/80 p-3.5 text-xs text-rose-950 leading-relaxed">
+            <strong>{dupAlert.medName}（{dupAlert.slotLabel}）</strong>已由{" "}
+            <strong>{dupAlert.existingBy}</strong> 於 <strong className="tabular-nums">{dupAlert.existingAt}</strong> 登錄給藥。請先與家人核對實際狀況，切勿重複給藥。
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
     </div>
   );
 }

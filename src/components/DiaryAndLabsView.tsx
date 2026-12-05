@@ -35,6 +35,7 @@ import {
   YAxis,
 } from "recharts";
 import { DisclaimerBanner } from "@/components/DisclaimerBanner";
+import { Modal, PhotoLightbox } from "@/components/Modal";
 import { NoPetOnboarding } from "@/components/NoPetOnboarding";
 import { StoredImage } from "@/components/StoredImage";
 import { saveImageToDb } from "@/lib/imageDb";
@@ -1236,7 +1237,7 @@ export function DiaryAndLabsView() {
                   <select
                     value={metricToAdd}
                     onChange={(e) => setMetricToAdd(e.target.value)}
-                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5"
+                    className="min-w-0 max-w-full flex-1 sm:flex-none rounded-lg border border-slate-200 bg-white px-2.5 py-1.5"
                   >
                     {SPECIES_LAB_PANEL.map((m) => (
                       <option key={m.code} value={m.code}>
@@ -1264,7 +1265,7 @@ export function DiaryAndLabsView() {
                   {labDraftRows.map((row, idx) => (
                     <div
                       key={row.code + idx}
-                      className="grid grid-cols-12 gap-2 items-center rounded-lg bg-white border border-slate-200/80 p-2 text-xs"
+                      className="grid grid-cols-12 gap-2 items-center rounded-lg bg-white border border-slate-200/80 p-2.5 text-xs"
                     >
                       <input
                         value={row.name}
@@ -1273,8 +1274,17 @@ export function DiaryAndLabsView() {
                             prev.map((r, i) => (i === idx ? { ...r, name: e.target.value } : r))
                           )
                         }
-                        className="col-span-4 rounded border border-slate-200 px-2 py-1.5 font-medium"
+                        placeholder="檢驗項目名稱"
+                        className="col-span-10 sm:col-span-4 rounded border border-slate-200 px-2 py-1.5 font-medium"
                       />
+                      <button
+                        type="button"
+                        onClick={() => setLabDraftRows((prev) => prev.filter((_, i) => i !== idx))}
+                        aria-label="刪除此檢驗項目"
+                        className="col-span-2 sm:hidden flex justify-end pr-1 text-slate-400 hover:text-rose-600"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
                       <input
                         type="number"
                         step="0.01"
@@ -1285,7 +1295,7 @@ export function DiaryAndLabsView() {
                             prev.map((r, i) => (i === idx ? { ...r, value: e.target.value } : r))
                           )
                         }
-                        className="col-span-3 rounded border border-brand-500/60 bg-brand-50/30 px-2 py-1.5 font-semibold tabular-nums"
+                        className="col-span-4 sm:col-span-3 rounded border border-brand-500/60 bg-brand-50/30 px-2 py-1.5 font-semibold tabular-nums"
                       />
                       <input
                         value={row.unit}
@@ -1295,9 +1305,9 @@ export function DiaryAndLabsView() {
                           )
                         }
                         placeholder="單位"
-                        className="col-span-2 rounded border border-slate-200 px-2 py-1.5 text-[11px]"
+                        className="col-span-3 sm:col-span-2 rounded border border-slate-200 px-2 py-1.5 text-[11px]"
                       />
-                      <div className="col-span-2 flex items-center gap-1 text-[10px] text-slate-500 tabular-nums">
+                      <div className="col-span-5 sm:col-span-2 flex items-center gap-1 text-[10px] text-slate-500 tabular-nums">
                         <input
                           value={row.refLow}
                           onChange={(e) =>
@@ -1305,7 +1315,8 @@ export function DiaryAndLabsView() {
                               prev.map((r, i) => (i === idx ? { ...r, refLow: e.target.value } : r))
                             )
                           }
-                          className="w-1/2 rounded border border-slate-200 px-1 py-1 text-center"
+                          className="w-1/2 rounded border border-slate-200 px-1 py-1.5 text-center"
+                          placeholder="下限"
                           title="參考下限"
                         />
                         <span>-</span>
@@ -1316,14 +1327,16 @@ export function DiaryAndLabsView() {
                               prev.map((r, i) => (i === idx ? { ...r, refHigh: e.target.value } : r))
                             )
                           }
-                          className="w-1/2 rounded border border-slate-200 px-1 py-1 text-center"
+                          className="w-1/2 rounded border border-slate-200 px-1 py-1.5 text-center"
+                          placeholder="上限"
                           title="參考上限"
                         />
                       </div>
                       <button
                         type="button"
                         onClick={() => setLabDraftRows((prev) => prev.filter((_, i) => i !== idx))}
-                        className="col-span-1 flex justify-center text-slate-400 hover:text-rose-600"
+                        aria-label="刪除此檢驗項目"
+                        className="hidden sm:flex col-span-1 justify-center text-slate-400 hover:text-rose-600"
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
@@ -1752,15 +1765,14 @@ export function DiaryAndLabsView() {
       )}
 
       {/* Modals */}
-      {viewingHandover && (
-        <div className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="max-w-lg w-full rounded-2xl bg-white p-6 shadow-2xl border border-slate-200 space-y-4 animate-fade">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-semibold text-slate-950">急診交接單回寫明細</h3>
-              <button onClick={() => setViewingHandover(null)}>
-                <X className="h-4 w-4 text-slate-400" />
-              </button>
-            </div>
+      <Modal
+        open={Boolean(viewingHandover)}
+        onClose={() => setViewingHandover(null)}
+        maxWidthClass="max-w-lg"
+        title="急診交接單回寫明細"
+      >
+        {viewingHandover && (
+          <div className="space-y-4">
             <div className="space-y-3 text-xs">
               <div className="rounded-xl bg-rose-50 border border-rose-200 p-3 font-semibold text-rose-900">
                 {viewingHandover.actionTitle}
@@ -1780,18 +1792,29 @@ export function DiaryAndLabsView() {
             </div>
             <DisclaimerBanner compact />
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
 
-      {sharingVisit && (
-        <div className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="max-w-md w-full rounded-2xl bg-white p-6 shadow-2xl border border-slate-200 space-y-4 animate-fade">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-semibold text-slate-950">跨院授權分享摘要</h3>
-              <button onClick={() => setSharingVisit(null)}>
-                <X className="h-4 w-4 text-slate-400" />
-              </button>
-            </div>
+      <Modal
+        open={Boolean(sharingVisit)}
+        onClose={() => setSharingVisit(null)}
+        maxWidthClass="max-w-md"
+        title="跨院授權分享摘要"
+        footer={
+          sharingVisit ? (
+            <button
+              type="button"
+              onClick={() => handleCopyVisitShare(sharingVisit)}
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 transition"
+            >
+              {copiedVisit ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+              {copiedVisit ? "已複製摘要，可直接貼給他院獸醫師" : "一鍵複製純文字摘要"}
+            </button>
+          ) : undefined
+        }
+      >
+        {sharingVisit && (
+          <div className="space-y-4">
             <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 text-xs text-slate-700 space-y-1.5 leading-relaxed">
               <p><strong>毛孩：</strong>{activePet.name}（{activePet.breed}／{activePet.ageYears}歲）</p>
               <p><strong>日期與院所：</strong>{sharingVisit.date}｜{sharingVisit.clinicName}</p>
@@ -1799,31 +1822,12 @@ export function DiaryAndLabsView() {
               <p><strong>備註：</strong>{sharingVisit.clinicalNotes}</p>
               <p><strong>照護指示：</strong>{sharingVisit.careInstructions}</p>
             </div>
-            <button
-              onClick={() => handleCopyVisitShare(sharingVisit)}
-              className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 py-2.5 text-xs font-semibold text-white hover:bg-slate-800"
-            >
-              {copiedVisit ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-              {copiedVisit ? "已複製摘要，可直接貼給他院獸醫師" : "一鍵複製純文字摘要"}
-            </button>
             <DisclaimerBanner compact />
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
 
-      {zoomPhotoUrl && (
-        <div
-          onClick={() => setZoomPhotoUrl(null)}
-          className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4 cursor-zoom-out"
-        >
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={zoomPhotoUrl}
-            alt="放大檢視"
-            className="max-h-[85vh] max-w-full rounded-2xl shadow-2xl border border-white/10"
-          />
-        </div>
-      )}
+      <PhotoLightbox url={zoomPhotoUrl} onClose={() => setZoomPhotoUrl(null)} />
     </div>
   );
 }

@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { INITIAL_MEDS, INITIAL_PETS, OFFICIAL_DISCLAIMER } from "@/data/demoData";
-import { detectCategory, evaluateTriageRuleEngine } from "@/lib/triageEngine";
+import { detectCategory, EMPTY_VITALS, evaluateTriageRuleEngine } from "@/lib/triageEngine";
 
 function verifyLineSignature(rawBody: string, signature: string, secret: string): boolean {
   const hash = crypto
@@ -118,6 +118,7 @@ export async function POST(req: NextRequest) {
           symptomText: userText,
           category,
           answers: {},
+          vitals: EMPTY_VITALS,
           hasMedia: false,
         });
 

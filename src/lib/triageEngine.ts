@@ -2,14 +2,27 @@ import { TAOYUAN_DEMO_CLINICS } from "@/data/demoData";
 import { Medication, PetProfile, SoapHandover, TriageLevel, TriageQuestion } from "@/types/pet";
 
 export type TriageCategory =
-  | "foreign_body_bleeding"
+  | "paralysis_gait"
+  | "seizure_neuro"
   | "respiratory"
+  | "hematemesis_bleeding"
+  | "foreign_body"
   | "toxin"
   | "urinary"
   | "eye"
-  | "neuro"
-  | "gi"
+  | "gi_distress"
+  | "trauma"
+  | "reproductive"
+  | "derm_allergy"
   | "general";
+
+export interface VitalSignsSelection {
+  mentation: string; // 意識與精神（獨立）
+  breathing: string; // 呼吸狀態（獨立，貓張口呼吸獨立列）
+  mucousMembrane: string; // 牙齦／黏膜顏色（獨立）
+  painResponse: string; // 疼痛／觸碰反應（獨立）
+  appetite: string; // 食慾與飲水（獨立）
+}
 
 export interface TriageInput {
   pet: PetProfile;
@@ -17,11 +30,84 @@ export interface TriageInput {
   symptomText: string;
   category: TriageCategory;
   answers: Record<string, string>;
+  vitals: VitalSignsSelection;
   hasMedia: boolean;
   mediaNote?: string;
   recentChronicSnapshot?: string;
   includeDemoClinics?: boolean;
 }
+
+export const EMPTY_VITALS: VitalSignsSelection = {
+  mentation: "",
+  breathing: "",
+  mucousMembrane: "",
+  painResponse: "",
+  appetite: "",
+};
+
+/**
+ * Atomic, strictly single-axis Vital Sign questions (ABCDE clinical separation).
+ * Every parameter is independent so e.g. "normal breathing + pale gums" or
+ * "feline open-mouth breathing alone" can be recorded accurately.
+ */
+export const ATOMIC_VITAL_QUESTIONS: {
+  key: keyof VitalSignsSelection;
+  label: string;
+  options: { label: string; value: string; risk: number; redFlag?: boolean; catOnlyRedFlag?: boolean }[];
+}[] = [
+  {
+    key: "mentation",
+    label: "意識與精神狀態",
+    options: [
+      { label: "清醒正常", value: "清醒正常", risk: 0 },
+      { label: "明顯焦躁不安", value: "明顯焦躁不安", risk: 2 },
+      { label: "精神低落／嗜睡", value: "精神低落／嗜睡", risk: 2 },
+      { label: "極度虛弱／反應遲鈍", value: "極度虛弱／反應遲鈍", risk: 6, redFlag: true },
+      { label: "昏迷／意識喪失", value: "昏迷／意識喪失", risk: 10, redFlag: true },
+    ],
+  },
+  {
+    key: "breathing",
+    label: "呼吸狀態",
+    options: [
+      { label: "呼吸平穩", value: "呼吸平穩", risk: 0 },
+      { label: "呼吸變快／起伏變大", value: "呼吸變快／胸腹起伏變大", risk: 4 },
+      { label: "張口呼吸", value: "張口呼吸", risk: 5, catOnlyRedFlag: true },
+      { label: "明顯呼吸費力／伸頸喘氣", value: "明顯呼吸費力／伸頸喘氣", risk: 10, redFlag: true },
+    ],
+  },
+  {
+    key: "mucousMembrane",
+    label: "牙齦／黏膜顏色",
+    options: [
+      { label: "粉紅正常", value: "牙齦粉紅正常", risk: 0 },
+      { label: "蒼白／發白", value: "牙齦蒼白發白", risk: 9, redFlag: true },
+      { label: "發紫／發藍（發紺）", value: "黏膜發紫發紺", risk: 10, redFlag: true },
+      { label: "鮮紅充血或泛黃", value: "黏膜異常充血或泛黃", risk: 6 },
+      { label: "未查看／不確定", value: "牙齦未查看", risk: 1 },
+    ],
+  },
+  {
+    key: "painResponse",
+    label: "疼痛／觸碰反應",
+    options: [
+      { label: "無明顯異常", value: "無明顯疼痛反應", risk: 0 },
+      { label: "抗拒觸碰特定部位", value: "抗拒觸碰特定部位", risk: 2 },
+      { label: "低鳴／弓背保護腹部", value: "低鳴／弓背保護", risk: 4 },
+      { label: "持續哀嚎／劇烈痛苦", value: "持續劇烈哀嚎痛苦", risk: 8, redFlag: true },
+    ],
+  },
+  {
+    key: "appetite",
+    label: "食慾與飲水",
+    options: [
+      { label: "正常", value: "食慾飲水正常", risk: 0 },
+      { label: "食慾減少", value: "食慾減少", risk: 1 },
+      { label: "完全拒食／不喝水", value: "完全拒食或不喝水", risk: 3 },
+      { label: "尚未到餵食時間", value: "尚未觀察進食", risk: 0 },
+    ],
+  },
+];
 
 export const TRIAGE_PRESET_SCENARIOS = [
   {
@@ -31,7 +117,7 @@ export const TRIAGE_PRESET_SCENARIOS = [
     label: "公貓夜間蹲砂盆無尿排出",
     petId: "pet-pudding",
     category: "urinary" as const,
-    symptomText: "凌晨 01:30 開始一直進出貓砂盆超過 6 次，每次蹲很久但完全沒有尿液結塊，還會低鳴跟舔肚子。",
+    symptomText: "凌晨 01:30 開始頻繁進出貓砂盆超過 6 次，每次蹲很久但完全沒有尿液結塊，伴隨低鳴與舔舐下腹。",
     mediaNote: "貓砂盆無尿結塊照片 ＋ 12 秒行為短片",
   },
   {
@@ -40,8 +126,8 @@ export const TRIAGE_PRESET_SCENARIOS = [
     tone: "red" as const,
     label: "糖尿病貓注射後無力搖晃",
     petId: "pet-mochi",
-    category: "neuro" as const,
-    symptomText: "早上打完胰島素後中午突然走路搖晃、精神很差、叫牠不太理人。",
+    category: "seizure_neuro" as const,
+    symptomText: "早上施打胰島素後中午突然走路搖晃、精神極差、呼喚不太回應。",
     mediaNote: "10 秒步態不穩短片",
   },
   {
@@ -51,7 +137,7 @@ export const TRIAGE_PRESET_SCENARIOS = [
     label: "右眼突發紅腫緊閉流淚",
     petId: "pet-pudding",
     category: "eye" as const,
-    symptomText: "剛剛突然抓眼睛，現在右眼完全睜不開、眼白很紅而且一直流眼淚。",
+    symptomText: "剛剛突然抓眼睛，現在右眼完全睜不開、眼白明顯紅腫而且一直流眼淚。",
     mediaNote: "右眼近拍照片（清晰對焦）",
   },
   {
@@ -61,7 +147,7 @@ export const TRIAGE_PRESET_SCENARIOS = [
     label: "誤食黑巧克力／百合暴露",
     petId: "pet-odi",
     category: "toxin" as const,
-    symptomText: "大概 30 分鐘前偷吃到桌上的黑巧克力，目前還沒吐但很擔心。",
+    symptomText: "大約 30 分鐘前偷吃到桌上的黑巧克力，目前還沒吐但很擔心。",
     mediaNote: "包裝成分表照片",
   },
   {
@@ -70,220 +156,422 @@ export const TRIAGE_PRESET_SCENARIOS = [
     tone: "green" as const,
     label: "單次吐毛球・活動力如常",
     petId: "pet-pudding",
-    category: "gi" as const,
-    symptomText: "剛剛吐了一小坨毛球跟透明口水，吐完馬上又跑去玩逗貓棒也想吃零食。",
+    category: "gi_distress" as const,
+    symptomText: "剛剛吐了一小坨毛球與透明口水，吐完馬上又跑去玩耍也想吃零食。",
     mediaNote: "嘔吐物照片",
   },
 ];
 
 export const CATEGORY_LABELS: Record<TriageCategory, string> = {
-  foreign_body_bleeding: "尖銳異物吞食／出血創傷",
-  respiratory: "呼吸急促／呼吸困難",
-  toxin: "毒物／高風險物質暴露",
-  urinary: "排尿困難／泌尿異常",
-  eye: "急性眼部變化",
-  neuro: "神經意識／步態／抽搐異常",
-  gi: "消化道嘔吐／腹瀉",
-  general: "一般急性異常評估",
+  paralysis_gait: "神經運動異常（癱瘓／步態／肢體無力）",
+  seizure_neuro: "抽搐／癲癇／意識與前庭異常",
+  respiratory: "呼吸系統急症評估",
+  hematemesis_bleeding: "吐血／血便／出血評估",
+  foreign_body: "疑似異物吞食評估",
+  toxin: "毒物／藥物／危險食物暴露",
+  urinary: "排尿困難／泌尿系統評估",
+  eye: "急性眼部異常評估",
+  gi_distress: "消化道嘔吐／腹瀉／腹脹評估",
+  trauma: "創傷／車禍／墜樓／外傷評估",
+  reproductive: "生殖系統／難產評估",
+  derm_allergy: "急性過敏／腫脹／皮膚急症",
+  general: "一般異常評估",
 };
 
 /**
- * Priority-ordered clinical category detection (most life-threatening first)
+ * Clinical multi-system classifier (priority-ordered, never conflating bleeding with foreign body)
  */
 export function detectCategory(text: string): TriageCategory {
   const lower = text.toLowerCase();
-  if (/玻璃|碎玻璃|針|刀|銳|骨頭|異物|吞|線|橡皮筋|吐血|咳血|出血|大出血|流血|血便|黑便|車禍|墜樓|咬傷|外傷|骨折/.test(lower)) {
-    return "foreign_body_bleeding";
+
+  // 1. Paralysis / Acute Gait / Spinal / FATE signs
+  if (/癱瘓|癱|後腳|後肢|前腳|前肢|拖腳|無法站|站不起|站不穩|跛|瘸|不能走|走不動|軟腳|腿軟|脊椎|背痛/.test(lower)) {
+    return "paralysis_gait";
   }
-  if (/喘|呼吸|張口|舌頭發紫|胸腹|窒息|嗆到|呼吸困難/.test(lower)) {
+  // 2. Seizure / Syncope / Vestibular / Altered Mentation
+  if (/抽搐|抽動|癲癇|發作|昏倒|昏厥|昏迷|叫不醒|歪頭|斜頸|眼球震顫|眼震|轉圈|呆滯|抽筋|無力搖晃|搖晃/.test(lower)) {
+    return "seizure_neuro";
+  }
+  // 3. Respiratory Distress
+  if (/喘|呼吸|張口|舌頭發紫|發紺|發紫|胸腹|窒息|嗆到|咳不停|呼吸音|哮鳴/.test(lower)) {
     return "respiratory";
   }
-  if (/百合|巧克力|葡萄|藥|殺蟲|誤食|清潔劑|中毒|洋蔥|木糖醇|防凍液|老鼠藥|農藥/.test(lower)) {
+  // 4. Trauma
+  if (/車禍|墜樓|高處摔|撞到車|咬傷|骨折|大傷口|燙傷|燒傷|壓傷/.test(lower)) {
+    return "trauma";
+  }
+  // 5. Bleeding / Hematemesis (SEPARATE from foreign body!)
+  if (/吐血|咳血|咖啡渣|血便|黑便|大出血|流血|出血|流鼻血|血塊|瘀斑|瘀血/.test(lower)) {
+    return "hematemesis_bleeding";
+  }
+  // 6. Foreign body ingestion (ONLY when actual object/ingestion is mentioned)
+  if (/異物|吞了|吞入|吞下|吃進|線|橡皮筋|玩具|布塊|襪子|塑膠|骨頭|針|玻璃|卡喉|噎到/.test(lower)) {
+    return "foreign_body";
+  }
+  // 7. Toxicology / Poisoning
+  if (/百合|巧克力|葡萄|藥|殺蟲|誤食|清潔劑|中毒|洋蔥|大蒜|木糖醇|防凍液|老鼠藥|農藥|精油|咖啡|葡萄乾/.test(lower)) {
     return "toxin";
   }
-  if (/尿|砂盆|蹲|血尿|滴尿/.test(lower)) {
+  // 8. Urinary
+  if (/尿|砂盆|蹲|血尿|滴尿|膀胱|憋尿/.test(lower)) {
     return "urinary";
   }
-  if (/眼|瞳孔|失明|撞到|角膜|眼白|睜不開|流淚/.test(lower)) {
+  // 9. Ophthalmology
+  if (/眼|瞳孔|失明|看不見|撞到東西|角膜|眼白|睜不開|流淚|瞇眼|白濁|眼球/.test(lower)) {
     return "eye";
   }
-  if (/抽搐|抽動|癲癇|倒地|搖晃|昏迷|無力|發作|抽筋/.test(lower)) {
-    return "neuro";
+  // 10. Reproductive
+  if (/生產|難產|分娩|懷孕|陰部|流膿|子宮|乳腺/.test(lower)) {
+    return "reproductive";
   }
-  if (/吐|拉肚子|軟便|腹瀉|乾嘔|不吃/.test(lower)) {
-    return "gi";
+  // 11. Acute Allergy / Derm
+  if (/臉腫|眼皮腫|過敏|蕁麻疹|腫起來|紅疹|腫塊|化膿|蜂螫|蚊蟲咬/.test(lower)) {
+    return "derm_allergy";
+  }
+  // 12. GI Distress
+  if (/吐|嘔|乾嘔|拉肚子|軟便|腹瀉|水瀉|脹氣|肚子大|肚子脹|腹脹/.test(lower)) {
+    return "gi_distress";
   }
   return "general";
 }
 
+/**
+ * Every returned question measures ONE single clinical dimension (strictly atomic!).
+ */
 export function getDynamicQuestions(category: TriageCategory, pet: PetProfile): TriageQuestion[] {
-  const baseDuration: TriageQuestion = {
+  const durationQ: TriageQuestion = {
     id: "duration",
-    question: "這個狀況大約從什麼時候開始、持續多久了？",
+    question: "症狀大約持續多久了？",
     options: [
-      { label: "剛發生（1 小時內）", value: "1 小時內", riskWeight: 1 },
-      { label: "持續 2–6 小時且未改善", value: "2–6 小時未改善", riskWeight: 2 },
-      { label: "超過 6 小時或持續惡化", value: "超過 6 小時／持續惡化", riskWeight: 3 },
-      { label: "不確定確切時間", value: "時間不確定", riskWeight: 2 },
+      { label: "1 小時內（剛發生）", value: "1 小時內", riskWeight: 1 },
+      { label: "1–6 小時", value: "1–6 小時", riskWeight: 2 },
+      { label: "6–24 小時", value: "6–24 小時", riskWeight: 3 },
+      { label: "超過 24 小時", value: "超過 24 小時", riskWeight: 3 },
+      { label: "不確定開始時間", value: "開始時間不確定", riskWeight: 2 },
     ],
   };
 
-  const baseVital: TriageQuestion = {
-    id: "vital",
-    question: "目前的精神、呼吸與牙齦顏色看起來如何？",
-    options: [
-      { label: "精神活動力正常、呼吸平穩、牙齦粉紅", value: "精神正常、呼吸平穩", riskWeight: 0 },
-      { label: "明顯焦躁、精神低落或抗拒觸碰", value: "精神焦躁／明顯下降", riskWeight: 2 },
-      { label: "牙齦發白蒼白、張口呼吸、虛弱站不穩或意識模糊", value: "牙齦蒼白／呼吸費力／虛弱", riskWeight: 6 },
-      { label: "現場看不清楚或不確定", value: "資訊不足不確定", riskWeight: 3 },
-    ],
-  };
+  switch (category) {
+    case "paralysis_gait":
+      return [
+        {
+          id: "limbScope",
+          question: "受影響的肢體範圍（單選）？",
+          options: [
+            { label: "單一肢體不敢著地或跛行", value: "單肢跛行／不負重", riskWeight: 3 },
+            { label: "雙後肢無力、拖行或完全癱瘓", value: "雙後肢無力或癱瘓", riskWeight: 8 },
+            { label: "四肢皆無力或完全無法起身", value: "四肢癱瘓無法起身", riskWeight: 10 },
+            { label: "走路搖晃但四肢仍可交替站立", value: "步態不穩但尚可站立", riskWeight: 5 },
+          ],
+        },
+        {
+          id: "onsetSpeed",
+          question: "發生的速度？",
+          options: [
+            { label: "突然發生（數分鐘至數小時內）", value: "急性突發", riskWeight: 5 },
+            { label: "漸進惡化（數天至數週）", value: "漸進惡化", riskWeight: 2 },
+            { label: "不確定（剛回家才發現）", value: "發生速度不明", riskWeight: 4 },
+          ],
+        },
+        {
+          id: "pawPerfusion",
+          question: "觸摸癱瘓／異常肢體的肉墊溫度與顏色（周邊循環觀察）？",
+          options: [
+            { label: "肉墊溫暖、顏色與其他腳一致", value: "肢端溫暖色澤正常", riskWeight: 0 },
+            { label: "肉墊明顯冰冷、蒼白或發紫", value: "肢端冰冷／蒼白發紫", riskWeight: 10 },
+            { label: "尚未觸摸確認", value: "未檢查肢端溫度", riskWeight: 2 },
+          ],
+        },
+        {
+          id: "bladderControl",
+          question: "目前的排尿狀態是否受影響？",
+          options: [
+            { label: "仍可正常自主排尿", value: "排尿正常", riskWeight: 0 },
+            { label: "無法排尿或出現漏尿／失禁", value: "排尿困難或失禁", riskWeight: 6 },
+            { label: "尚未觀察到排尿", value: "尚未觀察排尿", riskWeight: 1 },
+          ],
+        },
+      ];
 
-  if (category === "foreign_body_bleeding") {
-    return [
-      {
-        id: "bleedOrSharp",
-        question: "目前觀察到的出血量或吞入異物型態最接近哪一項？",
-        options: [
-          { label: "持續吐鮮血、血塊，或懷疑吞入尖銳物（碎玻璃、針、尖骨）", value: "持續吐血／尖銳異物吞食", riskWeight: 7 },
-          { label: "持續活動性出血（傷口滲血止不住）或大量血便／黑便", value: "持續出血或大量血便", riskWeight: 7 },
-          { label: "疑似吞入線狀物／玩具／布塊，目前無明顯出血", value: "疑似異物吞食（尚未見出血）", riskWeight: 5 },
-          { label: "表層小擦傷且已止血，僅微紅", value: "表層輕微外傷已止血", riskWeight: 1 },
-        ],
-      },
-      {
-        id: "painOrGag",
-        question: `${pet.name} 是否出現吞嚥困難、反覆乾嘔、大量流口水或明顯劇痛？`,
-        options: [
-          { label: "有，反覆作嘔、流血水口水、弓背或無法站立", value: "反覆作嘔／劇痛／流血水", riskWeight: 5 },
-          { label: "偶爾舔嘴或顯得不安", value: "輕度不安／舔嘴", riskWeight: 2 },
-          { label: "目前尚未觀察到上述現象", value: "暫無明顯作嘔劇痛", riskWeight: 0 },
-        ],
-      },
-      baseVital,
-    ];
+    case "seizure_neuro":
+      return [
+        {
+          id: "neuroEvent",
+          question: "目前觀察到的神經表現型態？",
+          options: [
+            { label: "正在抽搐中或單次抽搐超過 5 分鐘", value: "持續抽搐超過 5 分鐘", riskWeight: 10 },
+            { label: "24 小時內發生 2 次以上抽搐（叢集）", value: "24h 內多次叢集發作", riskWeight: 9 },
+            { label: "單次短暫抽搐（<3 分鐘）已停止", value: "單次短暫抽搐已停止", riskWeight: 4 },
+            { label: "歪頭、眼球快速左右跳動或原地轉圈", value: "前庭症狀（歪頭／眼震／轉圈）", riskWeight: 5 },
+            { label: "突然暈倒或走路搖晃（無抽搐）", value: "突發昏厥或步態搖晃", riskWeight: 7 },
+          ],
+        },
+        {
+          id: "postIctal",
+          question: "發作結束後的恢復情況？",
+          options: [
+            { label: "已完全恢復清醒互動", value: "已恢復清醒", riskWeight: 0 },
+            { label: "仍呆滯、撞牆或暫時看不見", value: "發作後意識尚未完全恢復", riskWeight: 5 },
+            { label: "發作間隔中完全沒有恢復意識", value: "發作間未恢復意識", riskWeight: 10 },
+            { label: "目前仍在持續異常中", value: "持續異常中", riskWeight: 8 },
+          ],
+        },
+        durationQ,
+      ];
+
+    case "respiratory":
+      return [
+        {
+          id: "respEffort",
+          question: "安靜休息時的胸腹呼吸費力程度？",
+          options: [
+            { label: "胸腹起伏平順，無費力感", value: "休息時起伏平順", riskWeight: 0 },
+            { label: "呼吸明顯加快（超過 40 次／分）", value: "休息呼吸急促 >40/分", riskWeight: 6 },
+            { label: "腹部用力起伏、伸長脖子或無法趴下休息", value: "嚴重呼吸窘迫姿勢", riskWeight: 10 },
+          ],
+        },
+        {
+          id: "respSound",
+          question: "是否伴隨異常呼吸音或咳嗽？",
+          options: [
+            { label: "無明顯雜音", value: "無呼吸雜音", riskWeight: 0 },
+            { label: "間歇咳嗽（類似清喉嚨或乾咳）", value: "間歇咳嗽", riskWeight: 2 },
+            { label: "尖銳吸氣喘鳴音、濕囉音或咕嚕水聲", value: "異常吸氣喘鳴或濕音", riskWeight: 8 },
+          ],
+        },
+        durationQ,
+      ];
+
+    case "hematemesis_bleeding":
+      return [
+        {
+          id: "bleedSource",
+          question: "出血的來源部位（單選）？",
+          options: [
+            { label: "嘔吐物含鮮血或暗紅血塊", value: "嘔吐帶鮮血／血塊", riskWeight: 8 },
+            { label: "嘔吐物呈深褐色咖啡渣樣", value: "嘔吐物呈咖啡渣樣", riskWeight: 8 },
+            { label: "糞便帶鮮血或呈現瀝青樣全黑便", value: "鮮血便或瀝青樣黑便", riskWeight: 7 },
+            { label: "口腔、鼻腔或皮膚出現出血／瘀斑", value: "鼻腔／口腔／體表出血", riskWeight: 7 },
+          ],
+        },
+        {
+          id: "bleedVolume",
+          question: "出血量與頻率？",
+          options: [
+            { label: "僅偶爾少量血絲（1 次）", value: "單次少量血絲", riskWeight: 2 },
+            { label: "反覆出現 2 次以上或有血塊", value: "反覆出血或含血塊", riskWeight: 7 },
+            { label: "大量鮮血或持續流血無法止住", value: "大量或持續性出血", riskWeight: 10 },
+          ],
+        },
+        {
+          id: "bleedHistory",
+          question: "近期是否曾服用止痛消炎藥（NSAIDs）、類固醇，或有誤食異物／老鼠藥可能？",
+          options: [
+            { label: "否，完全沒有", value: "無相關用藥或暴露史", riskWeight: 0 },
+            { label: "是，近期有服用消炎止痛藥或類固醇", value: "近期有 NSAIDs／類固醇用藥史", riskWeight: 4 },
+            { label: "是，高度懷疑接觸老鼠藥或尖銳異物", value: "疑似接觸抗凝血物或尖銳異物", riskWeight: 8 },
+            { label: "不確定", value: "暴露史不確定", riskWeight: 2 },
+          ],
+        },
+        durationQ,
+      ];
+
+    case "foreign_body":
+      return [
+        {
+          id: "fbType",
+          question: "疑似吞入的異物特性（單選）？",
+          options: [
+            { label: "尖銳物（碎玻璃、針、尖銳骨頭、魚刺）", value: "尖銳異物", riskWeight: 9 },
+            { label: "線狀物（縫衣線、毛線、髮圈、塑膠繩）", value: "線狀異物", riskWeight: 8 },
+            { label: "電池、磁鐵、硬幣或化學包", value: "電池／磁鐵／腐蝕性異物", riskWeight: 10 },
+            { label: "布料、玩具塊、果核或其他鈍物", value: "一般固體異物", riskWeight: 5 },
+          ],
+        },
+        {
+          id: "fbSwallow",
+          question: `${pet.name} 目前是否有卡喉、反覆乾嘔或無法吞嚥口水？`,
+          options: [
+            { label: "是，不斷用爪抓嘴、反覆作嘔或大量流口水", value: "明顯卡喉／無法吞嚥", riskWeight: 9 },
+            { label: "偶爾嘔吐但未見卡喉", value: "偶爾嘔吐無卡喉", riskWeight: 4 },
+            { label: "目前外觀尚無異常", value: "暫無明顯外顯症狀", riskWeight: 1 },
+          ],
+        },
+        durationQ,
+      ];
+
+    case "toxin":
+      return [
+        {
+          id: "toxinClass",
+          question: "接觸或誤食的物質分類？",
+          options: [
+            { label: "百合花（貓極危）、防凍液、老鼠藥、殺蟲劑", value: "極高毒性物質暴露", riskWeight: 10 },
+            { label: "人類處方藥／成藥（止痛藥、感冒藥、安眠藥）", value: "人類藥物暴露", riskWeight: 9 },
+            { label: "黑巧克力、葡萄／葡萄乾、木糖醇、洋蔥大蒜", value: "高風險食物暴露", riskWeight: 8 },
+            { label: "不明物質（成分無法確認）", value: "不明物質暴露", riskWeight: 6 },
+          ],
+        },
+        {
+          id: "toxinElapsed",
+          question: "距離暴露大約經過多久？",
+          options: [
+            { label: "2 小時內（急診黃金評估期）", value: "暴露後 2 小時內", riskWeight: 4 },
+            { label: "2–6 小時", value: "暴露後 2–6 小時", riskWeight: 3 },
+            { label: "超過 6 小時", value: "暴露超過 6 小時", riskWeight: 3 },
+            { label: "不確定時間", value: "暴露時間不明", riskWeight: 4 },
+          ],
+        },
+      ];
+
+    case "urinary":
+      return [
+        {
+          id: "urineVolume",
+          question: "過去 6 小時內實際排出的尿量？",
+          options: [
+            { label: "完全沒有尿（空蹲無尿塊）", value: "完全無尿排出", riskWeight: 9 },
+            { label: "僅滴出數滴或極小尿塊", value: "僅滴出極少量尿液", riskWeight: 7 },
+            { label: "次數變多但每次仍有尿量", value: "頻尿但有尿排出", riskWeight: 3 },
+            { label: "多寵家庭不確定有無排尿", value: "不確定是否排尿", riskWeight: 5 },
+          ],
+        },
+        {
+          id: "urineColor",
+          question: "尿液顏色觀察？",
+          options: [
+            { label: "淡黃清澈", value: "尿色正常", riskWeight: 0 },
+            { label: "粉紅、暗紅或可見血絲血塊", value: "肉眼可見血尿", riskWeight: 5 },
+            { label: "未見尿液無法判斷", value: "無尿可判斷色澤", riskWeight: 2 },
+          ],
+        },
+        durationQ,
+      ];
+
+    case "eye":
+      return [
+        {
+          id: "eyeAppearance",
+          question: "眼球外觀與開閉狀態（單選）？",
+          options: [
+            { label: "眼球脫出、穿刺外傷或明顯出血", value: "眼球外傷／脫出／出血", riskWeight: 10 },
+            { label: "眼球混濁發白、瞳孔異常放大或突然撞東西", value: "角膜混濁／瞳孔異常／失明", riskWeight: 9 },
+            { label: "緊閉睜不開、劇烈瞇眼或眼白劇紅", value: "劇烈瞇眼睜不開／眼白紅腫", riskWeight: 6 },
+            { label: "輕微流淚或分泌物，仍可正常睜眼", value: "輕微流淚可正常睜眼", riskWeight: 1 },
+          ],
+        },
+        durationQ,
+      ];
+
+    case "gi_distress":
+      return [
+        {
+          id: "giFreq",
+          question: "過去 12 小時內嘔吐或腹瀉的「次數」（純頻率）？",
+          options: [
+            { label: "僅 1 次", value: "單次發作（1 次）", riskWeight: 0 },
+            { label: "2–3 次", value: "反覆 2–3 次", riskWeight: 3 },
+            { label: "4 次以上或每小時反覆發作", value: "頻繁發作 4 次以上", riskWeight: 7 },
+            { label: "不確定次數", value: "次數不確定", riskWeight: 3 },
+          ],
+        },
+        {
+          id: "giWater",
+          question: "喝水後的反應（純飲水保留能力）？",
+          options: [
+            { label: "喝水後可留住未吐", value: "可正常喝水未吐", riskWeight: 0 },
+            { label: "一喝水就吐出", value: "喝水即吐", riskWeight: 6 },
+            { label: "尚未嘗試飲水", value: "尚未飲水", riskWeight: 1 },
+          ],
+        },
+        {
+          id: "giAbdomen",
+          question: "腹部外觀與乾嘔觀察？",
+          options: [
+            { label: "腹部柔軟、無反覆空乾嘔", value: "腹部外觀正常", riskWeight: 0 },
+            { label: "腹部明顯鼓脹變硬，或反覆空乾嘔吐不出東西", value: "腹部鼓脹／反覆空乾嘔", riskWeight: 10 },
+            { label: "不確定", value: "腹部狀態不確定", riskWeight: 2 },
+          ],
+        },
+        durationQ,
+      ];
+
+    case "trauma":
+      return [
+        {
+          id: "traumaMechanism",
+          question: "受傷機制（單選）？",
+          options: [
+            { label: "車禍撞擊、高處墜樓或重物壓傷", value: "高能量鈍挫創傷", riskWeight: 10 },
+            { label: "遭其他動物咬傷胸腹部或頸部", value: "胸腹／頸部咬傷", riskWeight: 9 },
+            { label: "四肢外傷、跛行或懷疑骨折", value: "肢體外傷或疑似骨折", riskWeight: 7 },
+            { label: "表層小擦傷或抓傷", value: "表層輕微外傷", riskWeight: 1 },
+          ],
+        },
+        {
+          id: "traumaBleeding",
+          question: "傷口出血控制狀況？",
+          options: [
+            { label: "無明顯出血或已止血", value: "無活動性出血", riskWeight: 0 },
+            { label: "持續滲血需加壓", value: "持續滲血", riskWeight: 6 },
+            { label: "大量噴射或湧出鮮血", value: "大量活動性出血", riskWeight: 10 },
+          ],
+        },
+        durationQ,
+      ];
+
+    case "reproductive":
+      return [
+        {
+          id: "reproSign",
+          question: "觀察到的生殖系統現象？",
+          options: [
+            { label: "用力陣痛超過 30 分鐘仍無胎兒產出，或產出間距超過 2 小時", value: "疑似難產警戒", riskWeight: 10 },
+            { label: "未絕育母犬／母貓陰部流出膿樣、血樣或惡臭分泌物", value: "陰部異常膿血分泌物", riskWeight: 8 },
+            { label: "乳腺紅腫熱痛", value: "乳腺局部紅腫", riskWeight: 4 },
+          ],
+        },
+        durationQ,
+      ];
+
+    case "derm_allergy":
+      return [
+        {
+          id: "allergyScope",
+          question: "腫脹或皮膚變化的範圍？",
+          options: [
+            { label: "臉部、嘴唇、眼皮急速腫脹，或全身冒出大量膨疹", value: "急性臉部腫脹／全身蕁麻疹", riskWeight: 7 },
+            { label: "局部小範圍紅疹、抓癢或局部腫塊", value: "局部皮膚紅疹／腫塊", riskWeight: 2 },
+            { label: "傷口化膿滲液或明顯異味", value: "局部化膿滲液", riskWeight: 4 },
+          ],
+        },
+        durationQ,
+      ];
+
+    default:
+      return [
+        {
+          id: "genFreq",
+          question: `${pet.name} 這個異常出現的「次數」（純頻率）？`,
+          options: [
+            { label: "僅發生 1 次", value: "僅發生 1 次", riskWeight: 0 },
+            { label: "2–3 次", value: "發生 2–3 次", riskWeight: 2 },
+            { label: "持續存在或反覆超過 3 次", value: "持續存在或超過 3 次", riskWeight: 5 },
+            { label: "不確定", value: "次數不確定", riskWeight: 2 },
+          ],
+        },
+        {
+          id: "genTrend",
+          question: "這段期間的變化趨勢（純趨勢）？",
+          options: [
+            { label: "已逐漸緩解", value: "逐漸緩解", riskWeight: 0 },
+            { label: "維持原狀未改善", value: "維持原狀", riskWeight: 2 },
+            { label: "明顯持續惡化", value: "明顯惡化", riskWeight: 6 },
+          ],
+        },
+        durationQ,
+      ];
   }
-
-  if (category === "respiratory") {
-    return [
-      {
-        id: "breathPattern",
-        question: `${pet.name} 目前的呼吸型態最接近哪一種？`,
-        options: [
-          { label: "張口呼吸（尤其貓咪）、伸長脖子呼吸、舌頭或牙齦發紫／蒼白", value: "張口呼吸／黏膜發紫蒼白", riskWeight: 8 },
-          { label: "休息時胸腹劇烈起伏、呼吸費力或明顯變快（>40 次／分）", value: "休息時呼吸費力急促", riskWeight: 6 },
-          { label: "間歇性咳嗽或打噴嚏，平靜時呼吸順暢", value: "間歇咳嗽、平靜呼吸順暢", riskWeight: 2 },
-        ],
-      },
-      baseDuration,
-      baseVital,
-    ];
-  }
-
-  if (category === "urinary") {
-    return [
-      {
-        id: "urineOutput",
-        question: "過去 6 小時內，有看到實際排出的尿液或正常大小的尿塊嗎？",
-        options: [
-          { label: "完全沒有尿，或只滴出幾滴／反覆空蹲", value: "完全無尿或僅數滴", riskWeight: 6 },
-          { label: "有尿但次數變多、帶血色或低鳴", value: "頻尿或帶血色", riskWeight: 3 },
-          { label: "尿量與大小正常", value: "尿量正常", riskWeight: 0 },
-          { label: "多寵家庭不確定是哪隻尿的", value: "不確定有無排尿", riskWeight: 4 },
-        ],
-      },
-      baseDuration,
-      baseVital,
-    ];
-  }
-
-  if (category === "toxin") {
-    return [
-      {
-        id: "toxinType",
-        question: "接觸或誤食的物質最接近哪一類？",
-        options: [
-          { label: "百合／人類藥物／殺蟲劑／老鼠藥／防凍液", value: "極高風險毒物暴露", riskWeight: 7 },
-          { label: "黑巧克力／葡萄／木糖醇／洋蔥大蒜", value: "高風險食物暴露", riskWeight: 6 },
-          { label: "不明物質或包裝已損毀無法確認成分", value: "不明物質暴露", riskWeight: 5 },
-        ],
-      },
-      {
-        id: "toxinTime",
-        question: "距離接觸或誤食大約經過多久？",
-        options: [
-          { label: "2 小時內（黃金評估時間窗）", value: "暴露後 2 小時內", riskWeight: 4 },
-          { label: "2–6 小時", value: "暴露後 2–6 小時", riskWeight: 3 },
-          { label: "不確定什麼時候吃到", value: "暴露時間不明", riskWeight: 4 },
-        ],
-      },
-      baseVital,
-    ];
-  }
-
-  if (category === "eye") {
-    return [
-      {
-        id: "eyeSign",
-        question: "目前眼睛外觀最明顯的變化是？",
-        options: [
-          { label: "眼球混濁發白、瞳孔異常放大、外傷穿刺或突然撞到東西", value: "急性視力／眼球結構異常", riskWeight: 6 },
-          { label: "緊閉睜不開、劇烈瞇眼、眼白明顯紅腫或黃綠分泌物", value: "緊閉睜不開／明顯紅腫", riskWeight: 4 },
-          { label: "輕微流淚，仍可正常睜眼活動", value: "輕微流淚可睜眼", riskWeight: 1 },
-        ],
-      },
-      baseDuration,
-      baseVital,
-    ];
-  }
-
-  if (category === "neuro") {
-    return [
-      {
-        id: "neuroSign",
-        question: "目前觀察到的神經或意識表現是？",
-        options: [
-          { label: "抽搐超過 3–5 分鐘、24 小時內多次發作或未恢復意識", value: "持續抽搐／叢集／意識未恢復", riskWeight: 7 },
-          { label: "突然走路搖晃、虛脫站不穩或眼神呆滯", value: "步態不穩／虛弱呆滯", riskWeight: 6 },
-          { label: "短暫異常已恢復正常互動", value: "短暫異常已恢復", riskWeight: 3 },
-        ],
-      },
-      baseDuration,
-      baseVital,
-    ];
-  }
-
-  if (category === "gi") {
-    return [
-      {
-        id: "giSeverity",
-        question: `過去 12 小時內，${pet.name} 嘔吐或腹瀉的頻率與內容物？`,
-        options: [
-          { label: "單次吐毛球或少量未消化飼料，之後喝水與精神完全正常", value: "單次輕微、活動力如常", riskWeight: 0 },
-          { label: "反覆嘔吐 2–3 次以上、喝水就吐，或伴隨食慾明顯下降", value: "反覆嘔吐／喝水即吐", riskWeight: 4 },
-          { label: "嘔吐物帶血／咖啡渣色、大量水瀉帶血，或腹部鼓脹乾嘔", value: "嘔吐帶血／血便／腹部鼓脹", riskWeight: 7 },
-          { label: "剛回家才發現地上有嘔吐物，不確定次數", value: "資訊不足不確定", riskWeight: 3 },
-        ],
-      },
-      baseDuration,
-      baseVital,
-    ];
-  }
-
-  return [
-    {
-      id: "freq",
-      question: `過去 12 小時內，${pet.name} 出現此異常的頻率或嚴重度？`,
-      options: [
-        { label: "僅單次輕微出現，之後活動力食慾如常", value: "單次輕微、活動力如常", riskWeight: 0 },
-        { label: "反覆發生 2–3 次，或伴隨食慾下降", value: "反覆發生或食慾下降", riskWeight: 3 },
-        { label: "持續惡化、出血或無法承重／極度痛苦", value: "持續惡化／出血／劇痛", riskWeight: 6 },
-        { label: "不確定（剛回家才看到）", value: "資訊不足", riskWeight: 3 },
-      ],
-    },
-    baseDuration,
-    baseVital,
-  ];
 }
 
 export function evaluateTriageRuleEngine(input: TriageInput): SoapHandover {
@@ -293,125 +581,173 @@ export function evaluateTriageRuleEngine(input: TriageInput): SoapHandover {
     symptomText,
     category,
     answers,
+    vitals,
     hasMedia,
     mediaNote,
     recentChronicSnapshot,
     includeDemoClinics = false,
   } = input;
-  const text = `${symptomText} ${Object.values(answers).join(" ")}`;
 
   let score = 0;
+  let hardRedFlag = false;
   const triggerReasons: string[] = [];
   const firstAidWarnings: string[] = [];
 
-  // 1. Hard Red-Flag Guardrails (Zero False Negative Priority)
-  if (/吐血|咳血|大出血|持續出血|碎玻璃|尖銳異物|玻璃|針|咖啡渣|血便/.test(text)) {
-    score += 12;
-    triggerReasons.push("高危紅燈條件：疑似吐血、出血或吞食尖銳異物（極高消化道穿孔／失血風險）");
-    firstAidWarnings.push("切勿自行催吐或餵食牛奶、油類、人類止血／胃藥，尖銳異物催吐可能造成食道嚴重二次撕裂。");
-    firstAidWarnings.push("請保留嘔吐物或異物殘骸照片供急診獸醫師評估，並保持毛孩安靜減少晃動。");
-  }
-  if (/車禍|墜樓|骨折|咬傷/.test(text)) {
-    score += 10;
-    triggerReasons.push("高危紅燈條件：重大外傷或撞擊（可能伴隨內出血，即使外表無明顯傷口仍須立即就醫）");
-    firstAidWarnings.push("移動時請盡量平穩托住身體，避免壓迫胸腹部。");
-  }
-  if (/完全無尿|無尿|空蹲/.test(text) && pet.species === "cat" && pet.sex === "male") {
-    score += 10;
-    triggerReasons.push("高危紅燈條件：公貓排尿困難／無尿液排出");
-  }
-  if (/張口呼吸|呼吸費力|呼吸急促|舌頭發紫|黏膜發紫|牙齦蒼白/.test(text)) {
-    score += 10;
-    triggerReasons.push("高危紅燈條件：呼吸窘迫或黏膜循環異常徵象");
-    firstAidWarnings.push("運送途中保持通風涼爽、減少緊迫與壓迫頸胸，請先電聯確認急診室備妥氧氣照護。");
-  }
-  if (/極高風險毒物|高風險食物暴露|百合|巧克力|人類藥|殺蟲劑|老鼠藥|防凍液/.test(text)) {
-    score += 9;
-    triggerReasons.push("高危紅燈條件：高風險物質暴露（早期可能尚未出現症狀，仍須立即評估）");
-    firstAidWarnings.push("未經獸醫師指示切勿自行催吐，出發時請攜帶外包裝或成分表照片。");
-  }
-  if (/持續抽搐|叢集|意識未恢復|虛弱|步態不穩|昏迷|倒地/.test(text)) {
-    score += 9;
-    triggerReasons.push("高危紅燈條件：神經意識或步態急性異常");
-  }
-  if (/急性視力|緊閉睜不開|撞到東西|瞳孔異常放大/.test(text)) {
-    score += 8;
-    triggerReasons.push("高危紅燈條件：急性眼部變化需盡速專科或急診評估");
-    firstAidWarnings.push("請立即配戴頭套避免抓揉眼睛，切勿自行點用過去殘留的類固醇眼藥水。");
+  // 1. Score category-specific atomic answers
+  const questions = getDynamicQuestions(category, pet);
+  for (const q of questions) {
+    const pickedVal = answers[q.id];
+    const opt = q.options.find((o) => o.value === pickedVal);
+    if (opt) {
+      score += opt.riskWeight;
+      if (opt.riskWeight >= 8) {
+        hardRedFlag = true;
+        triggerReasons.push(`高危紅燈條件：${opt.value}`);
+      }
+    }
   }
 
-  // 2. High-Risk Profile Modifiers
+  // 2. Score each independent Vital Sign row separately!
+  for (const vq of ATOMIC_VITAL_QUESTIONS) {
+    const pickedVal = vitals[vq.key];
+    const opt = vq.options.find((o) => o.value === pickedVal);
+    if (!opt) continue;
+    score += opt.risk;
+
+    if (opt.redFlag) {
+      hardRedFlag = true;
+      triggerReasons.push(`生命徵象紅燈：${vq.label}呈現「${opt.value}」`);
+    }
+    if (opt.catOnlyRedFlag && pet.species === "cat") {
+      hardRedFlag = true;
+      score += 6;
+      triggerReasons.push("貓咪專屬紅燈條件：貓出現張口呼吸屬高度呼吸窘迫警戒");
+    }
+  }
+
+  // 3. Syndrome-specific clinical guardrails & safe first-aid rules
+  const combinedText = `${symptomText} ${Object.values(answers).join(" ")} ${Object.values(vitals).join(" ")}`;
+
+  if (category === "paralysis_gait") {
+    if (/雙後肢無力或癱瘓|四肢癱瘓|肢端冰冷/.test(combinedText)) {
+      hardRedFlag = true;
+      if (pet.species === "cat" && /肢端冰冷/.test(combinedText)) {
+        triggerReasons.push("貓咪高危紅燈：突發後肢癱瘓合併肢端冰冷／蒼白發紫，須立即急診評估周邊循環與止痛");
+      }
+      firstAidWarnings.push("移動時請以平穩硬板或雙手托住胸腹與臀部，盡量減少脊椎彎折與劇烈晃動。");
+      firstAidWarnings.push("切勿自行餵食人類止痛藥或任意推拿、熱敷患肢。");
+    }
+  }
+
+  if (category === "hematemesis_bleeding") {
+    if (/吐血|咖啡渣|大量|持續|反覆出血/.test(combinedText)) {
+      hardRedFlag = true;
+      firstAidWarnings.push("請先暫停餵食與飲水，切勿自行催吐或餵食牛奶、胃藥、人類止血藥。");
+      firstAidWarnings.push("請拍照留存嘔吐物或血便色澤與估算量，到院時提供獸醫師參考。");
+    }
+  }
+
+  if (category === "foreign_body") {
+    if (/尖銳|線狀|電池|磁鐵|卡喉/.test(combinedText)) {
+      hardRedFlag = true;
+      firstAidWarnings.push("切勿自行催吐或拉扯露出口腔／肛門的線狀物，避免造成食道或腸道嚴重撕裂。");
+    }
+  }
+
+  if (category === "urinary" && pet.species === "cat" && pet.sex === "male" && /完全無尿|僅滴出/.test(combinedText)) {
+    hardRedFlag = true;
+    triggerReasons.push("公貓高危紅燈：反覆排尿困難且無尿或僅滴出數滴");
+  }
+
+  if (category === "toxin") {
+    firstAidWarnings.push("未經獸醫師指示切勿自行催吐，出發時請攜帶物質外包裝或成分表照片。");
+  }
+
+  if (category === "eye") {
+    firstAidWarnings.push("請立即配戴頭套防止抓揉眼睛，切勿自行點用先前殘留之眼藥水（尤其含類固醇製劑）。");
+  }
+
+  if (category === "respiratory" || /張口呼吸|呼吸費力|發紺/.test(combinedText)) {
+    firstAidWarnings.push("運送途中保持安靜涼爽通風、避免壓迫頸胸，出發前請先電聯確認急診室備有氧氣照護。");
+  }
+
+  // 4. High-risk patient profile modifiers
   const hasDiabetes = pet.chronicConditions.some((c) => c.includes("糖尿病"));
   const hasHypertension = pet.chronicConditions.some((c) => c.includes("高血壓"));
-  const hasEpilepsy = pet.chronicConditions.some((c) => c.includes("癲癇"));
 
-  if (hasDiabetes && /搖晃|無力|呆滯|抽動|沒吃|胰島素/.test(text)) {
-    score += 10;
-    triggerReasons.push("慢性病修飾因子：已知糖尿病史合併低血糖警戒徵兆");
-  }
-  if (hasHypertension && /失明|撞到|瞳孔|搖晃|眼/.test(text)) {
+  if (hasDiabetes && /虛弱|搖晃|昏迷|抽搐|呆滯/.test(combinedText)) {
+    hardRedFlag = true;
     score += 8;
-    triggerReasons.push("慢性病修飾因子：已知高血壓史合併急性眼部或神經異常");
+    triggerReasons.push("慢性病修飾因子：已知糖尿病史合併神經／意識異常（低血糖紅燈警戒）");
   }
-  if (hasEpilepsy && /抽搐|發作|漏藥/.test(text)) {
+  if (hasHypertension && (category === "eye" || /失明|瞳孔異常|抽搐/.test(combinedText))) {
+    hardRedFlag = true;
     score += 6;
-    triggerReasons.push("慢性病修飾因子：已知癲癇追蹤病史");
+    triggerReasons.push("慢性病修飾因子：已知高血壓史合併急性眼部或神經異常");
   }
   if (pet.ageYears >= 10 || pet.ageYears < 1) {
     score += 2;
     triggerReasons.push(`高風險族群修飾：${pet.ageYears >= 10 ? "高齡" : "幼齡"}（縮短居家觀察容忍時限）`);
   }
 
-  // 3. Conservative Escalation when uncertain
-  if (/不確定|不明|資訊不足/.test(text)) {
-    score += 3;
-    triggerReasons.push("安全護欄：部分關鍵資訊不確定，系統採保守升級原則");
-  }
-
-  if (/反覆|喝水即吐|精神焦躁|2–6 小時|超過 6 小時|頻尿|疑似異物/.test(text)) {
-    score += 4;
-  }
-  if (/持續惡化|劇痛|腹部鼓脹|作嘔/.test(text)) {
-    score += 8;
+  // 5. Conservative escalation on missing critical answers
+  if (/不確定|不明/.test(combinedText)) {
+    score += 2;
+    triggerReasons.push("安全護欄：部分關鍵資訊不確定，系統採保守評估原則");
   }
 
   let level: TriageLevel = "green";
-  if (score >= 7) level = "red";
-  else if (score >= 3) level = "amber";
+  if (hardRedFlag || score >= 8) level = "red";
+  else if (score >= 4) level = "amber";
 
   const actionMap: Record<TriageLevel, { title: string; summary: string; reeval: string }> = {
     red: {
       title: "紅燈行動建議：請立即前往具 24H 急診條件之院所",
       summary:
-        "依您提供的可觀察現象與健康檔背景，已符合高危紅燈行動條件。請先電聯 24 小時急診院所確認此刻可直接收治後立即出發，切勿等待觀察。",
-      reeval: "立即出發（出發前先電聯院所）",
+        "依您逐項勾選的可觀察現象與毛孩背景，已符合高危紅燈行動條件。請先電聯急診院所確認此刻可直接收治後立即出發，切勿等待觀察。",
+      reeval: "立即出發（出發前先電聯確認可收治）",
     },
     amber: {
       title: "黃燈行動建議：請盡速預約今日門診或先電聯獸醫院諮詢",
       summary:
-        "目前觀察未命中立即危及生命之紅燈條件，但存在需專業評估或資訊尚待釐清之風險。建議今日內安排看診，或先電聯原看診院所確認。",
-      reeval: "未來 2–4 小時內密切觀察，未改善即改走紅燈",
+        "目前尚未命中立即危及生命之紅燈條件，但存在需獸醫師評估之異常或風險。建議今日內安排就診，或先致電原看診院所確認。",
+      reeval: "未來 2–4 小時內密切觀察，惡化即改走紅燈",
     },
     green: {
       title: "綠燈行動建議：可先居家密切觀察並持續記錄",
       summary:
-        "目前描述之輕微現象與精神活動力尚稱穩定，可先於家中持續記錄食慾、飲水、排泄與精神變化。本結果絕非「保證沒事」，若出現下方任一警戒線請立即改走紅燈。",
-      reeval: "每 4–6 小時檢視一次，超過 24 小時未恢復請就診",
+        "目前各項獨立生命徵象與主訴表現尚稱穩定，可先居家觀察並記錄變化。本結果絕非「保證沒事」，若出現下方任一警戒線請立即改走紅燈。",
+      reeval: "每 4–6 小時重新檢視一次，超過 24 小時未改善請就診",
     },
   };
 
+  // Tailored clinical PubMed search queries for Vet Mode
   const queryByCat: Record<TriageCategory, string> = {
-    foreign_body_bleeding: "canine feline gastrointestinal foreign body hematemesis emergency endoscopy",
-    urinary: "feline urethral obstruction emergency triage management",
-    respiratory: "canine feline acute respiratory distress emergency oxygen",
+    paralysis_gait:
+      pet.species === "cat"
+        ? "feline acute hindlimb paralysis aortic thromboembolism emergency"
+        : "canine acute paraplegia intervertebral disc disease neurology emergency",
+    seizure_neuro: "canine feline status epilepticus cluster seizures ACVIM consensus",
+    respiratory: "canine feline acute respiratory distress dyspnea emergency",
+    hematemesis_bleeding: "canine feline gastrointestinal hemorrhage hematemesis ulcer management",
+    foreign_body: "canine feline gastrointestinal foreign body endoscopy surgery",
     toxin: "small animal toxicosis decontamination emergency management",
+    urinary: "feline urethral obstruction emergency triage management",
     eye: "canine feline acute ocular emergency corneal ulcer glaucoma",
-    neuro: hasDiabetes
-      ? "feline diabetes mellitus hypoglycemia emergency insulin"
-      : "canine feline status epilepticus cluster seizures ACVIM consensus",
-    gi: "canine feline acute vomiting gastroenteritis management",
+    gi_distress: "canine feline acute vomiting gastroenteritis gastric dilatation",
+    trauma: "small animal blunt trauma stabilization triage emergency",
+    reproductive: "canine feline dystocia pyometra emergency management",
+    derm_allergy: "canine feline acute anaphylaxis angioedema urticaria emergency",
     general: "small animal emergency triage stabilization",
   };
+
+  const vitalObservations = ATOMIC_VITAL_QUESTIONS.filter((vq) => vitals[vq.key]).map(
+    (vq) => `${vq.label}：${vitals[vq.key]}`
+  );
+
+  const specificObservations = questions
+    .filter((q) => answers[q.id])
+    .map((q) => `${q.question.replace(/[？?]/g, "")}：${answers[q.id]}`);
 
   const now = new Date();
   const formattedTime = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(
@@ -429,8 +765,9 @@ export function evaluateTriageRuleEngine(input: TriageInput): SoapHandover {
       answers.duration ? `（持續時間：${answers.duration}）` : ""
     }`,
     keyObservations: [
-      `辨識評估分類：${CATEGORY_LABELS[category]}`,
-      ...Object.values(answers).map((val) => `追問回覆：${val}`),
+      `臨床系統分類：${CATEGORY_LABELS[category]}`,
+      ...specificObservations,
+      ...vitalObservations,
       ...triggerReasons,
     ],
     multimodalNote: hasMedia ? mediaNote || "飼主已附加現場照片／短片（待診間檢視）" : undefined,
@@ -448,9 +785,9 @@ export function evaluateTriageRuleEngine(input: TriageInput): SoapHandover {
       recentChronicSnapshot,
     },
     escalationConditions: [
-      "出現張口喘氣、呼吸急促或牙齦黏膜蒼白／發紫",
-      "反覆吐血、出血不止、突然虛脫無力、步態不穩或抽搐",
-      "超過 12 小時完全無尿或症狀在觀察時間窗內持續惡化",
+      "呼吸變得費力、貓咪出現張口呼吸，或牙齦轉為蒼白／發紫",
+      "出現意識模糊、昏迷、抽搐、大量出血或劇烈疼痛哀嚎",
+      "症狀在再評估時間窗內未見緩解或持續惡化",
     ],
     firstAidWarnings: firstAidWarnings.length ? firstAidWarnings : undefined,
     reevalWindow: actionMap[level].reeval,

@@ -23,11 +23,15 @@ import { DisclaimerBanner } from "@/components/DisclaimerBanner";
 import { NoPetOnboarding } from "@/components/NoPetOnboarding";
 import { useAppStore } from "@/lib/store";
 import {
+  ATOMIC_VITAL_QUESTIONS,
   CATEGORY_LABELS,
   detectCategory,
+  EMPTY_VITALS,
   evaluateTriageRuleEngine,
   getDynamicQuestions,
   TRIAGE_PRESET_SCENARIOS,
+  TriageCategory,
+  VitalSignsSelection,
 } from "@/lib/triageEngine";
 import { SoapHandover, TriageLevel } from "@/types/pet";
 
@@ -59,12 +63,14 @@ const LEVEL_META: Record<
 };
 
 const QUICK_SYMPTOM_CHIPS = [
-  { label: "排尿異常／無尿", template: "頻繁進出廁所或貓砂盆、排尿困難或無尿液排出。" },
-  { label: "吐血／誤吞尖銳異物", template: "疑似誤吞尖銳異物（如玻璃、骨頭）或出現吐血、出血現象。" },
-  { label: "呼吸急促／張口喘", template: "呼吸明顯費力、起伏劇烈或出現張口呼吸。" },
-  { label: "誤食毒物／藥物", template: "疑似誤食巧克力、百合、人類藥物或不明毒物。" },
-  { label: "眼部突發紅腫", template: "眼睛突然緊閉睜不開、明顯紅腫、流淚或混濁。" },
-  { label: "抽搐／突然無力", template: "出現肢體抽動、抽搐、走路搖晃或突然虛弱無力。" },
+  { label: "排尿異常／無尿", template: "頻繁進出貓砂盆或廁所，排尿困難或沒有尿液排出。" },
+  { label: "後肢癱瘓／走路異常", template: "突然後腳無力、拖行或無法站立。" },
+  { label: "呼吸急促／張口呼吸", template: "呼吸明顯變快費力，或出現張口呼吸。" },
+  { label: "吐血／血便", template: "嘔吐物帶有血色、咖啡渣樣，或排便帶血。" },
+  { label: "誤食毒物／藥物", template: "疑似誤食巧克力、百合花或人類藥物。" },
+  { label: "眼部突發紅腫", template: "眼睛突然緊閉睜不開、明顯紅腫或流淚。" },
+  { label: "抽搐／意識改變", template: "出現肢體抽搐、倒地或突然意識呆滯。" },
+  { label: "反覆嘔吐／腹瀉", template: "短時間內多次嘔吐或軟便腹瀉。" },
 ];
 
 export function TriageView() {
@@ -85,13 +91,17 @@ export function TriageView() {
 
   const [step, setStep] = useState<"input" | "questions" | "result">("input");
   const [symptomText, setSymptomText] = useState("");
+  const [manualCategory, setManualCategory] = useState<TriageCategory | null>(null);
   const [mediaPreview, setMediaPreview] = useState<string | null>(null);
   const [mediaNote, setMediaNote] = useState<string>("");
   const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [vitals, setVitals] = useState<VitalSignsSelection>(EMPTY_VITALS);
   const [currentResult, setCurrentResult] = useState<SoapHandover | null>(null);
   const [copiedSoap, setCopiedSoap] = useState(false);
 
-  const category = useMemo(() => detectCategory(symptomText), [symptomText]);
+  const detectedCategory = useMemo(() => detectCategory(symptomText), [symptomText]);
+  const category = manualCategory || detectedCategory;
+
   const questions = useMemo(
     () => (activePet ? getDynamicQuestions(category, activePet) : []),
     [category, activePet]
@@ -138,9 +148,11 @@ export function TriageView() {
     const preset = TRIAGE_PRESET_SCENARIOS.find((s) => s.id === pendingDemoScenarioId);
     if (preset) {
       setSymptomText(preset.symptomText);
+      setManualCategory(null);
       setMediaNote(preset.mediaNote);
       setMediaPreview("preset");
       setAnswers({});
+      setVitals(EMPTY_VITALS);
       setCurrentResult(null);
       setStep("questions");
     }
@@ -169,6 +181,7 @@ export function TriageView() {
       symptomText,
       category,
       answers,
+      vitals,
       hasMedia: Boolean(mediaPreview),
       mediaNote: mediaNote || undefined,
       recentChronicSnapshot,
@@ -191,7 +204,7 @@ export function TriageView() {
       `毛孩：${activePet.name}（${activePet.species === "cat" ? "貓" : "犬"}／${activePet.breed}／${activePet.ageYears}歲／${activePet.weightKg}kg）`,
       `行動分級：${currentResult.actionTitle}`,
       `主訴時間軸：${currentResult.chiefComplaintTimeline}`,
-      `關鍵觀察：${currentResult.keyObservations.join("；")}`,
+      `臨床觀察與獨立生命徵象：\n- ${currentResult.keyObservations.join("\n- ")}`,
       `既有病史：${currentResult.authorizedHistory.chronicConditions.join("、")}`,
       `目前用藥：${currentResult.authorizedHistory.activeMedsSummary.join("；")}`,
       `過敏史：${currentResult.authorizedHistory.allergies.join("、")}`,
@@ -209,7 +222,9 @@ export function TriageView() {
   const resetFlow = () => {
     setStep("input");
     setSymptomText("");
+    setManualCategory(null);
     setAnswers({});
+    setVitals(EMPTY_VITALS);
     setMediaPreview(null);
     setMediaNote("");
     setCurrentResult(null);
@@ -228,9 +243,9 @@ export function TriageView() {
               急診事前分級與 30 秒交接摘要
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 leading-relaxed">
-              自動依您輸入的症狀切換對應臨床追問題庫，並整合{" "}
+              依臨床系統自動切換對應追問，並將精神、呼吸、牙齦顏色、疼痛與食慾分開獨立評估，結合{" "}
               <span className="font-medium text-slate-900">{activePet.name}</span>{" "}
-              已授權的病史與用藥產出交接單，不執行醫療診斷。
+              病史產出交接單，不執行醫療診斷。
             </p>
           </div>
           {step !== "input" && (
@@ -270,22 +285,36 @@ export function TriageView() {
       {step === "input" && (
         <div className="space-y-6">
           <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-4">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="text-sm font-semibold text-slate-900">
                 描述目前觀察到的異常變化
               </label>
               {symptomText.trim() && (
-                <span className="rounded-md bg-brand-50 border border-brand-200 px-2 py-0.5 text-[11px] font-medium text-brand-800">
-                  偵測分類：{CATEGORY_LABELS[category]}
-                </span>
+                <div className="flex items-center gap-1.5 text-xs">
+                  <span className="text-slate-400 text-[11px]">評估系統：</span>
+                  <select
+                    value={category}
+                    onChange={(e) => setManualCategory(e.target.value as TriageCategory)}
+                    className="rounded-md bg-brand-50 border border-brand-200 px-2 py-0.5 text-[11px] font-semibold text-brand-800"
+                  >
+                    {(Object.keys(CATEGORY_LABELS) as TriageCategory[]).map((key) => (
+                      <option key={key} value={key}>
+                        {CATEGORY_LABELS[key]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               )}
             </div>
 
             <textarea
               value={symptomText}
-              onChange={(e) => setSymptomText(e.target.value)}
+              onChange={(e) => {
+                setSymptomText(e.target.value);
+                setManualCategory(null);
+              }}
               rows={3}
-              placeholder={`例如：${activePet.name} 吃到碎玻璃一直吐血、頻繁蹲砂盆無尿、或呼吸很喘...`}
+              placeholder={`例如：${activePet.name} 頻繁進出貓砂盆卻排不出尿、突然後腳無力站不起來、或是剛嘔吐兩次...`}
               className="w-full rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-brand-700 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-700/10 transition"
             />
 
@@ -296,11 +325,12 @@ export function TriageView() {
                   <button
                     key={chip.label}
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
                       setSymptomText((prev) =>
                         prev.trim() ? `${prev.trim()} ${chip.template}` : chip.template
-                      )
-                    }
+                      );
+                      setManualCategory(null);
+                    }}
                     className="rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:border-slate-300 hover:bg-white hover:text-slate-900 transition"
                   >
                     + {chip.label}
@@ -325,11 +355,12 @@ export function TriageView() {
                 disabled={!symptomText.trim()}
                 onClick={() => {
                   setAnswers({});
+                  setVitals(EMPTY_VITALS);
                   setStep("questions");
                 }}
                 className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-5 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-35 disabled:cursor-not-allowed transition"
               >
-                進入對應關鍵追問
+                進入逐項臨床檢核
                 <ArrowRight className="h-3.5 w-3.5" strokeWidth={2} />
               </button>
             </div>
@@ -385,78 +416,153 @@ export function TriageView() {
         </div>
       )}
 
-      {/* STEP 2: DYNAMIC QUESTIONS */}
+      {/* STEP 2: ATOMIC TWO-PART CLINICAL ASSESSMENT */}
       {step === "questions" && (
-        <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-elevated space-y-6 animate-fade">
-          <div className="rounded-xl bg-slate-50 border border-slate-200/70 p-4 text-xs text-slate-700 space-y-1.5">
+        <div className="space-y-5 animate-fade">
+          {/* Chief Complaint Summary + Manual System Override */}
+          <section className="rounded-2xl bg-white border border-slate-200/80 p-5 shadow-hairline space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                 主訴紀錄
               </p>
-              <span className="rounded bg-brand-50 border border-brand-200 px-2 py-0.5 text-[10px] font-semibold text-brand-800">
-                已切換至「{CATEGORY_LABELS[category]}」專屬追問
-              </span>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] text-slate-400">臨床系統：</span>
+                <select
+                  value={category}
+                  onChange={(e) => {
+                    setManualCategory(e.target.value as TriageCategory);
+                    setAnswers({});
+                  }}
+                  className="rounded-md bg-brand-50 border border-brand-200 px-2 py-0.5 text-[11px] font-semibold text-brand-800"
+                >
+                  {(Object.keys(CATEGORY_LABELS) as TriageCategory[]).map((key) => (
+                    <option key={key} value={key}>
+                      {CATEGORY_LABELS[key]}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
-            <p className="text-sm text-slate-900 leading-relaxed">{symptomText}</p>
+            <p className="text-sm font-medium text-slate-900 leading-relaxed">{symptomText}</p>
             {mediaNote && (
-              <p className="text-brand-700 font-medium flex items-center gap-1.5 pt-1">
+              <p className="text-xs text-brand-700 font-medium flex items-center gap-1.5">
                 <Paperclip className="h-3.5 w-3.5" />
                 {mediaNote}
               </p>
             )}
-          </div>
+          </section>
 
-          <div className="space-y-5">
-            {questions.map((q, idx) => (
-              <div key={q.id} className="space-y-2.5">
-                <p className="text-sm font-semibold text-slate-900">
-                  <span className="text-slate-400 mr-1.5 tabular-nums">0{idx + 1}</span>
-                  {q.question}
-                </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {q.options.map((opt) => {
-                    const selected = answers[q.id] === opt.value;
-                    return (
-                      <button
-                        key={opt.value}
-                        onClick={() =>
-                          setAnswers((prev) => ({ ...prev, [q.id]: opt.value }))
-                        }
-                        className={`rounded-xl border px-3.5 py-3 text-left text-xs font-medium transition flex items-center justify-between gap-2 ${
-                          selected
-                            ? "border-brand-700 bg-brand-50/70 text-brand-900 ring-1 ring-brand-700"
-                            : "border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50/60"
-                        }`}
-                      >
-                        <span>{opt.label}</span>
-                        {selected && <Check className="h-3.5 w-3.5 text-brand-700 shrink-0" />}
-                      </button>
-                    );
-                  })}
+          {/* Part A: Syndrome-Specific Single-Axis Questions */}
+          <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-5">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-700">
+                Part A / 主訴專屬檢核
+              </p>
+              <h3 className="text-sm font-semibold text-slate-950 mt-0.5">
+                {CATEGORY_LABELS[category]}（每題僅針對單一觀察維度）
+              </h3>
+            </div>
+
+            <div className="space-y-5">
+              {questions.map((q, idx) => (
+                <div key={q.id} className="space-y-2">
+                  <p className="text-xs sm:text-sm font-semibold text-slate-900">
+                    <span className="text-slate-400 mr-1.5 tabular-nums">0{idx + 1}</span>
+                    {q.question}
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {q.options.map((opt) => {
+                      const selected = answers[q.id] === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          onClick={() =>
+                            setAnswers((prev) => ({ ...prev, [q.id]: opt.value }))
+                          }
+                          className={`rounded-xl border px-3.5 py-2.5 text-left text-xs font-medium transition flex items-center justify-between gap-2 ${
+                            selected
+                              ? "border-brand-700 bg-brand-50/70 text-brand-900 ring-1 ring-brand-700"
+                              : "border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50/60"
+                          }`}
+                        >
+                          <span>{opt.label}</span>
+                          {selected && <Check className="h-3.5 w-3.5 text-brand-700 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          </section>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-100">
-            <button
-              onClick={() => setStep("input")}
-              className="rounded-lg px-3.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 transition"
-            >
-              返回修改
-            </button>
-            <button
-              onClick={handleEvaluate}
-              className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-5 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 transition"
-            >
-              <ShieldCheck className="h-4 w-4" strokeWidth={1.75} />
-              產出行動建議與 30 秒交接單
-            </button>
-          </div>
-          <p className="text-[11px] text-slate-400 text-right">
-            若關鍵資訊缺漏，系統將依安全護欄自動採取保守升級原則。
-          </p>
-        </section>
+          {/* Part B: Independent Atomic Vital Signs Matrix */}
+          <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-5">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-700">
+                Part B / 基礎生命徵象獨立檢核（ABCDE）
+              </p>
+              <h3 className="text-sm font-semibold text-slate-950 mt-0.5">
+                各項指標彼此獨立分開勾選（例如呼吸平穩但牙齦蒼白可分別標記）
+              </h3>
+            </div>
+
+            <div className="divide-y divide-slate-100">
+              {ATOMIC_VITAL_QUESTIONS.map((vq) => (
+                <div key={vq.key} className="py-3.5 first:pt-0 last:pb-0 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-slate-900">{vq.label}</p>
+                    {vq.key === "breathing" && activePet.species === "cat" && (
+                      <span className="text-[10px] font-medium text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded">
+                        貓咪張口呼吸屬獨立紅燈警訊
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {vq.options.map((opt) => {
+                      const selected = vitals[vq.key] === opt.value;
+                      const isDangerOpt =
+                        opt.redFlag || (opt.catOnlyRedFlag && activePet.species === "cat");
+                      return (
+                        <button
+                          key={opt.value}
+                          onClick={() =>
+                            setVitals((prev) => ({ ...prev, [vq.key]: opt.value }))
+                          }
+                          className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                            selected
+                              ? isDangerOpt
+                                ? "border-rose-600 bg-rose-600 text-white"
+                                : "border-slate-900 bg-slate-900 text-white"
+                              : "border-slate-200 bg-slate-50/70 text-slate-700 hover:border-slate-300 hover:bg-white"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-100">
+              <button
+                onClick={() => setStep("input")}
+                className="rounded-lg px-3.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 transition"
+              >
+                返回修改主訴
+              </button>
+              <button
+                onClick={handleEvaluate}
+                className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-5 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 transition"
+              >
+                <ShieldCheck className="h-4 w-4" strokeWidth={1.75} />
+                產出行動建議與 30 秒交接單
+              </button>
+            </div>
+          </section>
+        </div>
       )}
 
       {/* STEP 3: RESULT & 30s SOAP HANDOVER */}
@@ -464,7 +570,6 @@ export function TriageView() {
         <div className="space-y-5 animate-fade">
           <DisclaimerBanner label="合規提示" />
 
-          {/* Action Level Card */}
           <section
             className={`rounded-2xl bg-white border border-slate-200/90 border-l-4 ${
               LEVEL_META[currentResult.level].border
@@ -494,7 +599,6 @@ export function TriageView() {
               </p>
             </div>
 
-            {/* Critical Do-Not-Harm Warnings (e.g., Do NOT induce vomiting for glass!) */}
             {currentResult.firstAidWarnings && currentResult.firstAidWarnings.length > 0 && (
               <div className="rounded-xl bg-rose-50 border border-rose-200 p-4 space-y-1.5">
                 <p className="text-xs font-semibold text-rose-900 flex items-center gap-1.5">
@@ -522,7 +626,6 @@ export function TriageView() {
             </div>
           </section>
 
-          {/* 30-Second SOAP Pre-Handover Card */}
           <section className="rounded-2xl bg-white border border-slate-200/90 shadow-elevated overflow-hidden">
             <div className="bg-zinc-950 px-5 py-4 text-white flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -557,7 +660,7 @@ export function TriageView() {
 
                 <div className="rounded-xl bg-slate-50/80 border border-slate-200/70 p-4 space-y-1.5">
                   <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                    02 / 關鍵觀察與附件 (Objective)
+                    02 / 逐項觀察與獨立生命徵象 (Objective)
                   </p>
                   <ul className="space-y-1 text-slate-700 list-disc pl-4">
                     {currentResult.keyObservations.map((o) => (
@@ -626,7 +729,6 @@ export function TriageView() {
             </div>
           </section>
 
-          {/* Real-world Nearby 24H Hospital Search + Demo Clinics (ONLY in Demo Mode) */}
           <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h4 className="text-sm font-semibold text-slate-900 flex items-center gap-2">

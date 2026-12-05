@@ -8,6 +8,7 @@ import {
   ArrowRight,
   Camera,
   Check,
+  Pencil,
   Play,
   Plus,
   Settings2,
@@ -61,8 +62,9 @@ export function CareTrackersView() {
   const activeTracker: CareTracker | null =
     petTrackers.find((t) => t.id === selectedTrackerId) || petTrackers[0] || null;
 
-  // Create New Tracker Modal / Builder State
+  // Create / Edit Tracker Modal / Builder State
   const [showBuilder, setShowBuilder] = useState(false);
+  const [editingTrackerId, setEditingTrackerId] = useState<string | null>(null);
   const [builderStep, setBuilderStep] = useState<"templates" | "customize">("templates");
   const [draftTitle, setDraftTitle] = useState("");
   const [draftTag, setDraftTag] = useState("自訂追蹤");
@@ -190,7 +192,49 @@ export function CareTrackersView() {
         }))
     : [];
 
+  const openCreateBuilder = () => {
+    setEditingTrackerId(null);
+    setBuilderStep("templates");
+    setShowBuilder(true);
+  };
+
+  const openEditTracker = (tracker: CareTracker) => {
+    setEditingTrackerId(tracker.id);
+    setDraftTitle(tracker.title);
+    setDraftTag(tracker.categoryTag);
+    setDraftDesc(tracker.description || "");
+    setDraftModules({ ...tracker.modules });
+    setDraftMetrics(
+      tracker.metricDefs.length > 0
+        ? tracker.metricDefs.map((m) => ({ ...m }))
+        : tracker.modules.metrics
+        ? [{ key: `m-${Date.now()}`, label: "", unit: "" }]
+        : []
+    );
+    if (tracker.treatmentDef) {
+      setDraftTreatLabel(tracker.treatmentDef.label);
+      setDraftTreatSubstance(tracker.treatmentDef.defaultSubstance);
+      setDraftTreatDose(tracker.treatmentDef.defaultDose);
+      setDraftSyringeSpec(tracker.treatmentDef.syringeSpec || "不適用（口服／外用）");
+      setDraftTreatSlots(tracker.treatmentDef.slots.join(", "));
+      setDraftTreatSites((tracker.treatmentDef.sites || []).join(", "));
+      setDraftAskFed(Boolean(tracker.treatmentDef.askFedBefore));
+    } else {
+      setDraftTreatLabel("處置／治療執行");
+      setDraftTreatSubstance("");
+      setDraftTreatDose("");
+      setDraftSyringeSpec("不適用（口服／外用）");
+      setDraftTreatSlots("08:00 早, 20:00 晚");
+      setDraftTreatSites("");
+      setDraftAskFed(false);
+    }
+    setDraftRedFlags(tracker.redFlagChecklist.join("\n"));
+    setBuilderStep("customize");
+    setShowBuilder(true);
+  };
+
   const loadTemplateIntoBuilder = (tpl: TrackerTemplate) => {
+    setEditingTrackerId(null);
     setDraftTitle(tpl.templateId === "tpl-blank" ? "" : tpl.title);
     setDraftTag(tpl.categoryTag);
     setDraftDesc(tpl.description || "");
@@ -217,7 +261,7 @@ export function CareTrackersView() {
     setBuilderStep("customize");
   };
 
-  const handleCreateTracker = (e: React.FormEvent) => {
+  const handleSaveTracker = (e: React.FormEvent) => {
     e.preventDefault();
     if (!draftTitle.trim()) return;
 
@@ -245,30 +289,61 @@ export function CareTrackersView() {
       .map((s) => s.trim())
       .filter(Boolean);
 
-    const newId = addCareTracker({
-      petId: activePet.id,
-      title: draftTitle.trim(),
-      categoryTag: draftTag.trim() || "自訂追蹤",
-      description: draftDesc.trim() || undefined,
-      modules: draftModules,
-      metricDefs: cleanMetrics,
-      treatmentDef: draftModules.treatment
-        ? {
-            label: draftTreatLabel.trim() || "處置執行",
-            defaultSubstance: draftTreatSubstance.trim() || "依院所處方",
-            defaultDose: draftTreatDose.trim() || "依院所劑量",
-            syringeSpec: draftSyringeSpec,
-            slots: slots.length ? slots : ["今日執行"],
-            sites: sites.length ? sites : undefined,
-            askFedBefore: draftAskFed,
-            preventDuplicate: true,
-          }
-        : undefined,
-      redFlagChecklist: flags,
-    });
+    const nextTreatmentDef = draftModules.treatment
+      ? {
+          label: draftTreatLabel.trim() || "處置執行",
+          defaultSubstance: draftTreatSubstance.trim() || "依院所處方",
+          defaultDose: draftTreatDose.trim() || "依院所劑量",
+          syringeSpec: draftSyringeSpec,
+          slots: slots.length ? slots : ["今日執行"],
+          sites: sites.length ? sites : undefined,
+          askFedBefore: draftAskFed,
+          preventDuplicate: true,
+        }
+      : undefined;
 
-    setSelectedTrackerId(newId);
+    if (editingTrackerId) {
+      updateCareTracker(editingTrackerId, {
+        title: draftTitle.trim(),
+        categoryTag: draftTag.trim() || "自訂追蹤",
+        description: draftDesc.trim() || undefined,
+        modules: { ...draftModules },
+        metricDefs: cleanMetrics,
+        treatmentDef: nextTreatmentDef,
+        redFlagChecklist: flags,
+      });
+
+      if (cleanMetrics.length > 0 && !cleanMetrics.some((m) => m.key === selectedMetricKey)) {
+        setSelectedMetricKey(cleanMetrics[0].key);
+      } else if (cleanMetrics.length === 0) {
+        setSelectedMetricKey("");
+      }
+
+      if (nextTreatmentDef) {
+        setTreatSlot(nextTreatmentDef.slots[0] || "今日執行");
+        setTreatSubstance(nextTreatmentDef.defaultSubstance);
+        setTreatDose(nextTreatmentDef.defaultDose);
+        setTreatSyringe(nextTreatmentDef.syringeSpec || "不適用（口服／外用）");
+        setTreatSite(nextTreatmentDef.sites?.[0] || "");
+      }
+
+      setCheckedRedFlags((prev) => prev.filter((f) => flags.includes(f)));
+    } else {
+      const newId = addCareTracker({
+        petId: activePet.id,
+        title: draftTitle.trim(),
+        categoryTag: draftTag.trim() || "自訂追蹤",
+        description: draftDesc.trim() || undefined,
+        modules: { ...draftModules },
+        metricDefs: cleanMetrics,
+        treatmentDef: nextTreatmentDef,
+        redFlagChecklist: flags,
+      });
+      setSelectedTrackerId(newId);
+    }
+
     setShowBuilder(false);
+    setEditingTrackerId(null);
     setBuilderStep("templates");
   };
 
@@ -418,10 +493,7 @@ export function CareTrackersView() {
             </p>
           </div>
           <button
-            onClick={() => {
-              setBuilderStep("templates");
-              setShowBuilder(true);
-            }}
+            onClick={openCreateBuilder}
             className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -460,10 +532,7 @@ export function CareTrackersView() {
               可從常見臨床範本快速建立，或完全從零自訂您要追蹤的數值指標（如團塊公分數、呼吸次數、血壓、體重、外觀照片）。
             </p>
             <button
-              onClick={() => {
-                setBuilderStep("templates");
-                setShowBuilder(true);
-              }}
+              onClick={openCreateBuilder}
               className="inline-flex items-center gap-1.5 rounded-lg bg-brand-700 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-800 transition"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -484,13 +553,30 @@ export function CareTrackersView() {
                 <p className="text-xs text-slate-500 mt-0.5">{activeTracker.description}</p>
               )}
             </div>
-            <button
-              onClick={() => deleteCareTracker(activeTracker.id)}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-500 hover:text-rose-600 hover:border-rose-200 transition"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              刪除此計畫
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => openEditTracker(activeTracker)}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:text-slate-950 hover:border-slate-400 transition"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                編輯計畫
+              </button>
+              <button
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      `確定要刪除「${activeTracker.title}」及其下所有已登錄的歷史紀錄嗎？此操作無法復原。`
+                    )
+                  ) {
+                    deleteCareTracker(activeTracker.id);
+                  }
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-500 hover:text-rose-600 hover:border-rose-200 transition"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                刪除此計畫
+              </button>
+            </div>
           </div>
 
           {/* Customizable Red Flag Quick Check */}
@@ -653,6 +739,14 @@ export function CareTrackersView() {
                           <ReferenceLine
                             y={activeMetricDef.targetHigh}
                             stroke="#D97706"
+                            strokeDasharray="4 4"
+                          />
+                        )}
+                      {activeMetricDef.targetLow !== undefined &&
+                        activeMetricDef.targetHigh === undefined && (
+                          <ReferenceLine
+                            y={activeMetricDef.targetLow}
+                            stroke="#0F766E"
                             strokeDasharray="4 4"
                           />
                         )}
@@ -1071,23 +1165,35 @@ export function CareTrackersView() {
         </div>
       )}
 
-      {/* CREATE NEW CUSTOM TRACKER BUILDER MODAL */}
+      {/* CREATE / EDIT CUSTOM TRACKER BUILDER MODAL */}
       {showBuilder && (
         <div className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="max-w-xl w-full rounded-2xl bg-white p-6 shadow-2xl border border-slate-200 space-y-5 max-h-[90vh] overflow-y-auto animate-fade">
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-brand-700">
-                  {builderStep === "templates" ? "Step 1 / 選擇範本或從零建立" : "Step 2 / 自訂您的追蹤指標與模組"}
+                  {editingTrackerId
+                    ? "Edit Care Tracker / 修改追蹤計畫設定"
+                    : builderStep === "templates"
+                    ? "Step 1 / 選擇範本或從零建立"
+                    : "Step 2 / 自訂您的追蹤指標與模組"}
                 </p>
-                <h3 className="text-base font-semibold text-slate-950">建立專屬照護追蹤計畫</h3>
+                <h3 className="text-base font-semibold text-slate-950">
+                  {editingTrackerId ? "編輯照護追蹤計畫" : "建立專屬照護追蹤計畫"}
+                </h3>
               </div>
-              <button onClick={() => setShowBuilder(false)}>
-                <X className="h-4 w-4 text-slate-400" />
+              <button
+                type="button"
+                onClick={() => {
+                  setShowBuilder(false);
+                  setEditingTrackerId(null);
+                }}
+              >
+                <X className="h-4 w-4 text-slate-400 hover:text-slate-700" />
               </button>
             </div>
 
-            {builderStep === "templates" ? (
+            {!editingTrackerId && builderStep === "templates" ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {TRACKER_TEMPLATES.map((tpl) => (
                   <button
@@ -1110,7 +1216,13 @@ export function CareTrackersView() {
                 ))}
               </div>
             ) : (
-              <form onSubmit={handleCreateTracker} className="space-y-4 text-xs">
+              <form onSubmit={handleSaveTracker} className="space-y-4 text-xs">
+                {editingTrackerId && (
+                  <p className="rounded-lg bg-slate-50 border border-slate-200/80 px-3 py-2 text-[11px] text-slate-600">
+                    修改計畫設定會完整保留此計畫下所有已登錄的歷史數值、處置、事件與外觀照片。
+                  </p>
+                )}
+
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <div className="sm:col-span-2">
                     <label className="block font-medium text-slate-700 mb-1">計畫名稱 *</label>
@@ -1128,14 +1240,24 @@ export function CareTrackersView() {
                       value={draftTag}
                       onChange={(e) => setDraftTag(e.target.value)}
                       placeholder="例：腫瘤、內科"
-                      className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5"
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 focus:bg-white focus:border-brand-700 focus:outline-none"
                     />
                   </div>
                 </div>
 
                 <div>
+                  <label className="block font-medium text-slate-700 mb-1">計畫描述（選填）</label>
+                  <input
+                    value={draftDesc}
+                    onChange={(e) => setDraftDesc(e.target.value)}
+                    placeholder="簡述此追蹤計畫的觀察重點、量測方式或醫囑備註..."
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 focus:bg-white focus:border-brand-700 focus:outline-none"
+                  />
+                </div>
+
+                <div>
                   <label className="block font-medium text-slate-700 mb-1.5">要啟用哪些追蹤功能模組？</label>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {[
                       { k: "metrics" as const, label: "數值曲線（自訂單位與目標線）" },
                       { k: "treatment" as const, label: "處置執行（口服／注射／輸液防重複）" },
@@ -1153,9 +1275,15 @@ export function CareTrackersView() {
                         <input
                           type="checkbox"
                           checked={draftModules[mod.k]}
-                          onChange={(e) =>
-                            setDraftModules((prev) => ({ ...prev, [mod.k]: e.target.checked }))
-                          }
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setDraftModules((prev) => ({ ...prev, [mod.k]: checked }));
+                            if (mod.k === "metrics" && checked && draftMetrics.length === 0) {
+                              setDraftMetrics([
+                                { key: `m-${Date.now()}`, label: "", unit: "" },
+                              ]);
+                            }
+                          }}
                         />
                         {mod.label}
                       </label>
@@ -1166,13 +1294,17 @@ export function CareTrackersView() {
                 {draftModules.metrics && (
                   <div className="space-y-2 rounded-xl bg-slate-50 border border-slate-200/80 p-3.5">
                     <div className="flex items-center justify-between">
-                      <span className="font-semibold text-slate-900">自訂數值指標與單位</span>
+                      <span className="font-semibold text-slate-900">自訂數值指標、單位與目標上下限</span>
                       <button
                         type="button"
                         onClick={() =>
                           setDraftMetrics((prev) => [
                             ...prev,
-                            { key: `m-${Date.now()}`, label: "", unit: "cm" },
+                            {
+                              key: `m-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                              label: "",
+                              unit: "",
+                            },
                           ])
                         }
                         className="text-brand-700 font-semibold hover:underline"
@@ -1180,97 +1312,182 @@ export function CareTrackersView() {
                         + 新增一項指標
                       </button>
                     </div>
-                    {draftMetrics.map((m, idx) => (
-                      <div key={m.key} className="grid grid-cols-12 gap-1.5 items-center">
-                        <input
-                          value={m.label}
-                          onChange={(e) =>
-                            setDraftMetrics((prev) =>
-                              prev.map((x, i) => (i === idx ? { ...x, label: e.target.value } : x))
-                            )
-                          }
-                          placeholder="指標名（如團塊長、體重）"
-                          className="col-span-5 rounded border border-slate-200 bg-white px-2 py-1.5"
-                        />
-                        <input
-                          value={m.unit}
-                          onChange={(e) =>
-                            setDraftMetrics((prev) =>
-                              prev.map((x, i) => (i === idx ? { ...x, unit: e.target.value } : x))
-                            )
-                          }
-                          placeholder="單位（cm/kg）"
-                          className="col-span-3 rounded border border-slate-200 bg-white px-2 py-1.5"
-                        />
-                        <input
-                          type="number"
-                          step="0.1"
-                          value={m.targetHigh ?? ""}
-                          onChange={(e) =>
-                            setDraftMetrics((prev) =>
-                              prev.map((x, i) =>
-                                i === idx
-                                  ? {
-                                      ...x,
-                                      targetHigh:
-                                        e.target.value !== "" ? Number(e.target.value) : undefined,
-                                    }
-                                  : x
-                              )
-                            )
-                          }
-                          placeholder="上限(選填)"
-                          className="col-span-3 rounded border border-slate-200 bg-white px-2 py-1.5 tabular-nums"
-                        />
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setDraftMetrics((prev) => prev.filter((_, i) => i !== idx))
-                          }
-                          className="col-span-1 flex justify-center text-slate-400 hover:text-rose-600"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
+                    {draftMetrics.length > 0 && (
+                      <div className="hidden sm:grid sm:grid-cols-12 gap-1.5 px-0.5 text-[10px] font-medium text-slate-400">
+                        <span className="col-span-4">指標名稱</span>
+                        <span className="col-span-2">單位</span>
+                        <span className="col-span-2">目標下限</span>
+                        <span className="col-span-3">目標上限</span>
+                        <span className="col-span-1 text-center">刪</span>
                       </div>
-                    ))}
+                    )}
+                    {draftMetrics.length === 0 ? (
+                      <p className="text-[11px] text-slate-400 py-1">
+                        尚未設定數值指標，點擊右上角「+ 新增一項指標」加入。
+                      </p>
+                    ) : (
+                      draftMetrics.map((m, idx) => (
+                        <div key={m.key} className="grid grid-cols-12 gap-1.5 items-center">
+                          <input
+                            value={m.label}
+                            onChange={(e) =>
+                              setDraftMetrics((prev) =>
+                                prev.map((x, i) => (i === idx ? { ...x, label: e.target.value } : x))
+                              )
+                            }
+                            placeholder="指標名（如血糖、團塊長）"
+                            className="col-span-6 sm:col-span-4 rounded border border-slate-200 bg-white px-2 py-1.5"
+                          />
+                          <input
+                            value={m.unit}
+                            onChange={(e) =>
+                              setDraftMetrics((prev) =>
+                                prev.map((x, i) => (i === idx ? { ...x, unit: e.target.value } : x))
+                              )
+                            }
+                            placeholder="單位"
+                            className="col-span-5 sm:col-span-2 rounded border border-slate-200 bg-white px-2 py-1.5"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDraftMetrics((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            title="刪除此指標"
+                            className="col-span-1 sm:hidden flex justify-center text-slate-400 hover:text-rose-600"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                          <input
+                            type="number"
+                            step="0.1"
+                            value={m.targetLow ?? ""}
+                            onChange={(e) =>
+                              setDraftMetrics((prev) =>
+                                prev.map((x, i) =>
+                                  i === idx
+                                    ? {
+                                        ...x,
+                                        targetLow:
+                                          e.target.value !== "" ? Number(e.target.value) : undefined,
+                                      }
+                                    : x
+                                )
+                              )
+                            }
+                            placeholder="下限(選填)"
+                            className="col-span-6 sm:col-span-2 rounded border border-slate-200 bg-white px-2 py-1.5 tabular-nums"
+                          />
+                          <input
+                            type="number"
+                            step="0.1"
+                            value={m.targetHigh ?? ""}
+                            onChange={(e) =>
+                              setDraftMetrics((prev) =>
+                                prev.map((x, i) =>
+                                  i === idx
+                                    ? {
+                                        ...x,
+                                        targetHigh:
+                                          e.target.value !== "" ? Number(e.target.value) : undefined,
+                                      }
+                                    : x
+                                )
+                              )
+                            }
+                            placeholder="上限(選填)"
+                            className="col-span-6 sm:col-span-3 rounded border border-slate-200 bg-white px-2 py-1.5 tabular-nums"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDraftMetrics((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            title="刪除此指標"
+                            className="hidden sm:flex col-span-1 justify-center text-slate-400 hover:text-rose-600"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ))
+                    )}
                   </div>
                 )}
 
                 {draftModules.treatment && (
-                  <div className="space-y-2 rounded-xl bg-slate-50 border border-slate-200/80 p-3.5">
+                  <div className="space-y-2.5 rounded-xl bg-slate-50 border border-slate-200/80 p-3.5">
                     <span className="font-semibold text-slate-900 block">處置／治療設定</span>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <input
-                        value={draftTreatLabel}
-                        onChange={(e) => setDraftTreatLabel(e.target.value)}
-                        placeholder="處置名稱（如口服藥、皮下輸液）"
-                        className="rounded border border-slate-200 bg-white px-2.5 py-1.5"
-                      />
-                      <select
-                        value={draftSyringeSpec}
-                        onChange={(e) =>
-                          setDraftSyringeSpec(e.target.value as typeof draftSyringeSpec)
-                        }
-                        className="rounded border border-slate-200 bg-white px-2.5 py-1.5"
-                      >
-                        <option value="不適用（口服／外用）">不適用（口服／外用）</option>
-                        <option value="U-40 專用針筒">U-40 專用針筒</option>
-                        <option value="U-100 專用針筒">U-100 專用針筒</option>
-                        <option value="皮下輸液套">皮下輸液套</option>
-                      </select>
-                      <input
-                        value={draftTreatSlots}
-                        onChange={(e) => setDraftTreatSlots(e.target.value)}
-                        placeholder="時段（逗號分隔）"
-                        className="rounded border border-slate-200 bg-white px-2.5 py-1.5"
-                      />
-                      <input
-                        value={draftTreatSites}
-                        onChange={(e) => setDraftTreatSites(e.target.value)}
-                        placeholder="部位輪替（逗號分隔，口服可留空）"
-                        className="rounded border border-slate-200 bg-white px-2.5 py-1.5"
-                      />
+                      <div>
+                        <label className="block text-[10px] text-slate-500 mb-1">處置名稱</label>
+                        <input
+                          value={draftTreatLabel}
+                          onChange={(e) => setDraftTreatLabel(e.target.value)}
+                          placeholder="如：長效胰島素注射、皮下輸液、口服藥"
+                          className="w-full rounded border border-slate-200 bg-white px-2.5 py-1.5"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] text-slate-500 mb-1">處置規格</label>
+                        <select
+                          value={draftSyringeSpec}
+                          onChange={(e) =>
+                            setDraftSyringeSpec(e.target.value as typeof draftSyringeSpec)
+                          }
+                          className="w-full rounded border border-slate-200 bg-white px-2.5 py-1.5"
+                        >
+                          <option value="不適用（口服／外用）">不適用（口服／外用）</option>
+                          <option value="U-40 專用針筒">U-40 專用針筒</option>
+                          <option value="U-100 專用針筒">U-100 專用針筒</option>
+                          <option value="皮下輸液套">皮下輸液套</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] text-slate-500 mb-1">預設藥品／輸液名稱</label>
+                        <input
+                          value={draftTreatSubstance}
+                          onChange={(e) => setDraftTreatSubstance(e.target.value)}
+                          placeholder="依院所處方填寫（選填）"
+                          className="w-full rounded border border-slate-200 bg-white px-2.5 py-1.5"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] text-slate-500 mb-1">預設處方劑量／量</label>
+                        <input
+                          value={draftTreatDose}
+                          onChange={(e) => setDraftTreatDose(e.target.value)}
+                          placeholder="依醫囑填寫（選填）"
+                          className="w-full rounded border border-slate-200 bg-white px-2.5 py-1.5"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] text-slate-500 mb-1">給藥／執行時段（逗號分隔）</label>
+                        <input
+                          value={draftTreatSlots}
+                          onChange={(e) => setDraftTreatSlots(e.target.value)}
+                          placeholder="例：08:00 早, 20:00 晚"
+                          className="w-full rounded border border-slate-200 bg-white px-2.5 py-1.5"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] text-slate-500 mb-1">部位輪替（逗號分隔，口服可留空）</label>
+                        <input
+                          value={draftTreatSites}
+                          onChange={(e) => setDraftTreatSites(e.target.value)}
+                          placeholder="例：左肩胛, 右肩胛, 左側腹, 右側腹"
+                          className="w-full rounded border border-slate-200 bg-white px-2.5 py-1.5"
+                        />
+                      </div>
                     </div>
+                    <label className="inline-flex items-center gap-2 text-slate-700 cursor-pointer pt-1">
+                      <input
+                        type="checkbox"
+                        checked={draftAskFed}
+                        onChange={(e) => setDraftAskFed(e.target.checked)}
+                        className="rounded border-slate-300"
+                      />
+                      執行處置前詢問是否已進食（適用於胰島素或須飯後給藥之處置）
+                    </label>
                   </div>
                 )}
 
@@ -1279,28 +1496,41 @@ export function CareTrackersView() {
                     自訂紅燈警戒清單（每行一項，勾選時將提醒改走急診，選填）
                   </label>
                   <textarea
-                    rows={2}
+                    rows={3}
                     value={draftRedFlags}
                     onChange={(e) => setDraftRedFlags(e.target.value)}
                     placeholder="每行輸入一項獸醫師交代須立即就醫之警訊..."
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 focus:bg-white focus:border-brand-700 focus:outline-none"
                   />
                 </div>
 
                 <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-                  <button
-                    type="button"
-                    onClick={() => setBuilderStep("templates")}
-                    className="rounded-lg px-3 py-2 text-slate-600 hover:bg-slate-100"
-                  >
-                    返回選擇範本
-                  </button>
+                  {editingTrackerId ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowBuilder(false);
+                        setEditingTrackerId(null);
+                      }}
+                      className="rounded-lg px-3 py-2 text-slate-600 hover:bg-slate-100"
+                    >
+                      取消
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setBuilderStep("templates")}
+                      className="rounded-lg px-3 py-2 text-slate-600 hover:bg-slate-100"
+                    >
+                      返回選擇範本
+                    </button>
+                  )}
                   <button
                     type="submit"
                     className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-5 py-2.5 font-semibold text-white hover:bg-slate-800"
                   >
                     <Check className="h-4 w-4" />
-                    建立追蹤計畫
+                    {editingTrackerId ? "儲存計畫變更" : "建立追蹤計畫"}
                   </button>
                 </div>
               </form>

@@ -84,6 +84,22 @@ export interface DiaryMessage {
   timestamp: string;
 }
 
+export type UrinationStatus =
+  | "正常"
+  | "頻尿"
+  | "尿量減少"
+  | "無尿・排尿困難"
+  | "血尿"
+  | "其他";
+
+export type DefecationStatus =
+  | "正常成型"
+  | "偏軟"
+  | "腹瀉水瀉"
+  | "便秘・未排便"
+  | "血便・黑便"
+  | "其他";
+
 export interface DiaryEntry {
   id: string;
   petId: string;
@@ -92,7 +108,12 @@ export interface DiaryEntry {
   mood: "良好" | "偏低" | "焦躁" | "虛弱";
   appetite: "正常" | "減少" | "拒食";
   waterIntake: "正常" | "增加" | "減少";
-  elimination: string;
+  urinationStatus?: UrinationStatus;
+  urinationNote?: string;
+  defecationStatus?: DefecationStatus;
+  defecationNote?: string;
+  /** @deprecated Legacy combined field kept optional for backward compatibility */
+  elimination?: string;
   summary: string;
   tags: string[];
   photoRef?: string; // idb://... or data:image/...

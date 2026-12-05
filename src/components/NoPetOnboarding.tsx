@@ -1,13 +1,15 @@
 "use client";
 
 import React, { useState } from "react";
-import { Plus, ShieldCheck } from "lucide-react";
+import { Cat, Check, Dog, Plus, ShieldCheck } from "lucide-react";
+import { computeHighRiskFactors, inferSpeciesFromBreed } from "@/lib/petUtils";
 import { useAppStore } from "@/lib/store";
 
 export function NoPetOnboarding({ contextTitle }: { contextTitle: string }) {
   const { addPet } = useAppStore();
   const [name, setName] = useState("");
   const [species, setSpecies] = useState<"cat" | "dog">("cat");
+  const [speciesAutoHint, setSpeciesAutoHint] = useState<string | null>(null);
   const [breed, setBreed] = useState("米克斯");
   const [age, setAge] = useState("3");
   const [weight, setWeight] = useState("4.5");
@@ -15,6 +17,19 @@ export function NoPetOnboarding({ contextTitle }: { contextTitle: string }) {
   const [neutered, setNeutered] = useState(true);
   const [chronicText, setChronicText] = useState("");
   const [allergyText, setAllergyText] = useState("");
+
+  const handleBreedChange = (value: string) => {
+    setBreed(value);
+    const inferred = inferSpeciesFromBreed(value);
+    if (inferred && inferred !== species) {
+      setSpecies(inferred);
+      setSpeciesAutoHint(
+        inferred === "dog"
+          ? "已依品種關鍵字自動切換為「犬」"
+          : "已依品種關鍵字自動切換為「貓」"
+      );
+    }
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -29,11 +44,12 @@ export function NoPetOnboarding({ contextTitle }: { contextTitle: string }) {
       .map((s) => s.trim())
       .filter(Boolean);
 
-    const riskFactors: string[] = [];
-    if (ageNum >= 10) riskFactors.push(`高齡（${ageNum} 歲）`);
-    if (ageNum < 1) riskFactors.push("幼齡（<1 歲）");
-    if (species === "cat" && sex === "male") riskFactors.push("公貓（排尿異常高敏提醒）");
-    chronics.forEach((c) => riskFactors.push(`既有病史：${c}`));
+    const riskFactors = computeHighRiskFactors({
+      species,
+      sex,
+      ageYears: ageNum,
+      chronicConditions: chronics,
+    });
 
     addPet({
       name: name.trim(),
@@ -65,7 +81,70 @@ export function NoPetOnboarding({ contextTitle }: { contextTitle: string }) {
         </p>
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-3.5 text-xs">
+      <form onSubmit={handleSubmit} className="space-y-4 text-xs">
+        {/* Prominent Species Segmented Toggle */}
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <label className="font-semibold text-slate-800">物種（請先確認貓／犬） *</label>
+            {speciesAutoHint && (
+              <span className="rounded-md bg-brand-50 border border-brand-200 px-2 py-0.5 text-[10px] font-semibold text-brand-800">
+                {speciesAutoHint}
+              </span>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-2.5" role="radiogroup" aria-label="寵物物種">
+            {[
+              { id: "cat" as const, label: "貓", sub: "Feline", icon: Cat },
+              { id: "dog" as const, label: "犬", sub: "Canine", icon: Dog },
+            ].map((opt) => {
+              const Icon = opt.icon;
+              const active = species === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => {
+                    setSpecies(opt.id);
+                    setSpeciesAutoHint(null);
+                  }}
+                  className={`flex items-center justify-between rounded-xl border px-4 py-3 text-left transition ${
+                    active
+                      ? "bg-slate-950 text-white border-slate-950 shadow-hairline"
+                      : "bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-300 hover:bg-white"
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <div
+                      className={`h-8 w-8 rounded-lg flex items-center justify-center ${
+                        active ? "bg-white/15 text-white" : "bg-white text-slate-500 border border-slate-200/80"
+                      }`}
+                    >
+                      <Icon className="h-4 w-4" strokeWidth={1.75} />
+                    </div>
+                    <div>
+                      <div className="text-sm font-semibold leading-tight">{opt.label}</div>
+                      <div className={`text-[10px] ${active ? "text-slate-300" : "text-slate-400"}`}>
+                        {opt.sub}
+                      </div>
+                    </div>
+                  </div>
+                  <span
+                    className={`h-5 w-5 rounded-full flex items-center justify-center border ${
+                      active
+                        ? "bg-brand-600 border-brand-500 text-white"
+                        : "border-slate-300 bg-white text-transparent"
+                    }`}
+                  >
+                    <Check className="h-3 w-3" strokeWidth={2.5} />
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="block font-medium text-slate-700 mb-1">寵物名稱 *</label>
@@ -81,25 +160,14 @@ export function NoPetOnboarding({ contextTitle }: { contextTitle: string }) {
             <label className="block font-medium text-slate-700 mb-1">品種</label>
             <input
               value={breed}
-              onChange={(e) => setBreed(e.target.value)}
-              placeholder="例如：米克斯、柴犬、美短"
+              onChange={(e) => handleBreedChange(e.target.value)}
+              placeholder="例如：米克斯、台灣土狗、柴犬、美短"
               className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 focus:bg-white focus:border-brand-700 focus:outline-none"
             />
           </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-          <div>
-            <label className="block font-medium text-slate-700 mb-1">物種</label>
-            <select
-              value={species}
-              onChange={(e) => setSpecies(e.target.value as "cat" | "dog")}
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5"
-            >
-              <option value="cat">貓</option>
-              <option value="dog">犬</option>
-            </select>
-          </div>
+        <div className="grid grid-cols-3 gap-2.5">
           <div>
             <label className="block font-medium text-slate-700 mb-1">性別</label>
             <select

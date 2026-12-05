@@ -19,6 +19,7 @@ import {
 import { DisclaimerBanner } from "@/components/DisclaimerBanner";
 import { StoredImage } from "@/components/StoredImage";
 import { JournalFilterKey, searchVeterinaryJournals } from "@/lib/journalClient";
+import { resolveDefecation, resolveUrination } from "@/lib/petUtils";
 import { useAppStore } from "@/lib/store";
 import { JournalArticle } from "@/types/pet";
 
@@ -390,21 +391,68 @@ export function VetWorkspaceView() {
               {petDiaries.length === 0 ? (
                 <p className="text-slate-400 py-4 text-center">尚無飼主日記紀錄。</p>
               ) : (
-                petDiaries.slice(0, 5).map((d) => (
+                petDiaries.slice(0, 5).map((d) => {
+                  const urination = resolveUrination(d);
+                  const defecation = resolveDefecation(d);
+                  return (
                   <div
                     key={d.id}
                     className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-4 space-y-3"
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <span className="font-semibold text-slate-950 tabular-nums">
-                          {d.date} {d.time ? `· ${d.time}` : ""}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-950 tabular-nums">
+                        {d.date} {d.time ? `· ${d.time}` : ""}
+                      </span>
+                      <span className="text-[11px] text-slate-500">
+                        精神：{d.mood}｜食慾：{d.appetite}｜飲水：{d.waterIntake}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div
+                        className={`rounded-lg border px-3 py-2 ${
+                          urination.isAbnormal
+                            ? "bg-amber-50/70 border-amber-200/80"
+                            : "bg-white border-slate-200/80"
+                        }`}
+                      >
+                        <span className="text-[10px] text-slate-400 block">排尿觀察</span>
+                        <span
+                          className={`font-semibold ${
+                            urination.isAbnormal ? "text-amber-900" : "text-slate-900"
+                          }`}
+                        >
+                          {urination.status}
                         </span>
-                        <span className="ml-2 text-[11px] text-slate-500">
-                          精神：{d.mood}｜食慾：{d.appetite}｜排泄：{d.elimination}
+                        {urination.note && (
+                          <span className="text-[11px] text-slate-600 ml-1.5">
+                            — {urination.note}
+                          </span>
+                        )}
+                      </div>
+                      <div
+                        className={`rounded-lg border px-3 py-2 ${
+                          defecation.isAbnormal
+                            ? "bg-amber-50/70 border-amber-200/80"
+                            : "bg-white border-slate-200/80"
+                        }`}
+                      >
+                        <span className="text-[10px] text-slate-400 block">排便觀察</span>
+                        <span
+                          className={`font-semibold ${
+                            defecation.isAbnormal ? "text-amber-900" : "text-slate-900"
+                          }`}
+                        >
+                          {defecation.status}
                         </span>
+                        {defecation.note && (
+                          <span className="text-[11px] text-slate-600 ml-1.5">
+                            — {defecation.note}
+                          </span>
+                        )}
                       </div>
                     </div>
+
                     <p className="text-slate-700 leading-relaxed">{d.summary}</p>
                     {d.photoRef && (
                       <StoredImage
@@ -473,7 +521,8 @@ export function VetWorkspaceView() {
                       </button>
                     </div>
                   </div>
-                ))
+                  );
+                })
               )}
             </div>
           )}

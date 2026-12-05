@@ -15,6 +15,7 @@ import {
   INITIAL_VISITS,
 } from "@/data/demoData";
 import { clearAllImagesFromDb } from "@/lib/imageDb";
+import { MALE_CAT_URINARY_REMINDER, sanitizePetHighRiskFactors } from "@/lib/petUtils";
 import {
   AuditLogEntry,
   BloodTestReport,
@@ -224,6 +225,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const merged: WorkspaceState = {
           ...CLEAN_PRODUCTION_STATE,
           ...parsed,
+          pets: Array.isArray(parsed.pets)
+            ? parsed.pets.map(sanitizePetHighRiskFactors)
+            : CLEAN_PRODUCTION_STATE.pets,
           familyMembers:
             parsed.familyMembers && parsed.familyMembers.length > 0
               ? parsed.familyMembers
@@ -328,11 +332,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // === PET CRUD ===
   const addPet = (petData: Omit<PetProfile, "id">) => {
     const today = getLocalToday();
-    const newPet: PetProfile = {
+    const newPet: PetProfile = sanitizePetHighRiskFactors({
       ...petData,
       id: `pet-${Date.now()}`,
       weightHistory: [{ date: today, weightKg: petData.weightKg }],
-    };
+    });
     setCurrentState((prev) => ({
       ...prev,
       pets: [...prev.pets, newPet],
@@ -357,12 +361,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const nextHist = weightChanged
           ? [...prevHist, { date: today, weightKg: nextWeight }]
           : prevHist;
-        return {
+        const mergedPet = sanitizePetHighRiskFactors({
           ...p,
           ...updates,
           avatarEmoji: (updates.name || p.name).slice(0, 1),
           weightHistory: nextHist,
-        };
+        });
+        if (
+          updates.highRiskFactors === undefined &&
+          mergedPet.species === "cat" &&
+          mergedPet.sex === "male" &&
+          !mergedPet.highRiskFactors.some((f) => f.includes("公貓"))
+        ) {
+          mergedPet.highRiskFactors = [MALE_CAT_URINARY_REMINDER, ...mergedPet.highRiskFactors];
+        }
+        return mergedPet;
       }),
       auditLogs: [
         appendAudit(activeMember.name, "更新寵物健康檔", `${updates.name || activePet?.name || ""} 基本資料／體重已更新`),
@@ -437,7 +450,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               mood: handover.level === "red" ? "焦躁" : handover.level === "amber" ? "偏低" : "良好",
               appetite: handover.level === "red" ? "減少" : "正常",
               waterIntake: "正常",
-              elimination: "詳見連結之 30 秒急診交接單",
+              urinationStatus: "其他",
+              urinationNote: "詳見連結之 30 秒急診交接單",
+              defecationStatus: "其他",
+              defecationNote: "詳見連結之 30 秒急診交接單",
               summary: `【急診交接回寫】${handover.actionTitle}｜${handover.chiefComplaintTimeline}`,
               tags: [
                 "急診交接回寫",
@@ -908,6 +924,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const merged: WorkspaceState = {
         ...CLEAN_PRODUCTION_STATE,
         ...payload,
+        pets: payload.pets.map(sanitizePetHighRiskFactors),
         familyMembers:
           payload.familyMembers && payload.familyMembers.length > 0
             ? payload.familyMembers

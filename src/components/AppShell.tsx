@@ -5,10 +5,12 @@ import {
   Activity,
   Award,
   BookOpen,
+  Cat,
   Check,
   ChevronRight,
   Copy,
   Database,
+  Dog,
   Download,
   FlaskConical,
   HeartPulse,
@@ -33,6 +35,7 @@ import { PointsAndEduView } from "@/components/PointsAndEduView";
 import { TriageView } from "@/components/TriageView";
 import { VetWorkspaceView } from "@/components/VetWorkspaceView";
 import { DEMO_MODE_ENABLED } from "@/lib/config";
+import { computeHighRiskFactors, inferSpeciesFromBreed } from "@/lib/petUtils";
 import { OwnerTab, useAppStore } from "@/lib/store";
 import { TRIAGE_PRESET_SCENARIOS } from "@/lib/triageEngine";
 
@@ -82,6 +85,7 @@ export function AppShell() {
   const [showDataModal, setShowDataModal] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
 
+  const [petSpeciesAutoHint, setPetSpeciesAutoHint] = useState<string | null>(null);
   const [petForm, setPetForm] = useState({
     name: "",
     species: "cat" as "cat" | "dog",
@@ -97,6 +101,7 @@ export function AppShell() {
 
   const openAddPet = () => {
     setEditingPetId(null);
+    setPetSpeciesAutoHint(null);
     setPetForm({
       name: "",
       species: "cat",
@@ -115,6 +120,7 @@ export function AppShell() {
   const openEditPet = () => {
     if (!activePet) return;
     setEditingPetId(activePet.id);
+    setPetSpeciesAutoHint(null);
     setPetForm({
       name: activePet.name,
       species: activePet.species,
@@ -130,6 +136,21 @@ export function AppShell() {
     setShowPetModal(true);
   };
 
+  const handlePetBreedChange = (value: string) => {
+    const inferred = inferSpeciesFromBreed(value);
+    setPetForm((prev) => {
+      if (inferred && inferred !== prev.species) {
+        setPetSpeciesAutoHint(
+          inferred === "dog"
+            ? "已依品種關鍵字自動切換為「犬」"
+            : "已依品種關鍵字自動切換為「貓」"
+        );
+        return { ...prev, breed: value, species: inferred };
+      }
+      return { ...prev, breed: value };
+    });
+  };
+
   const handleSubmitPet = (e: React.FormEvent) => {
     e.preventDefault();
     if (!petForm.name.trim()) return;
@@ -143,11 +164,12 @@ export function AppShell() {
       .map((s) => s.trim())
       .filter(Boolean);
 
-    const riskFactors: string[] = [];
-    if (ageNum >= 10) riskFactors.push(`高齡（${ageNum} 歲）`);
-    if (ageNum < 1) riskFactors.push("幼齡（<1 歲）");
-    if (petForm.species === "cat" && petForm.sex === "male") riskFactors.push("公貓（排尿異常高敏提醒）");
-    chronics.forEach((c) => riskFactors.push(`既有病史：${c}`));
+    const riskFactors = computeHighRiskFactors({
+      species: petForm.species,
+      sex: petForm.sex,
+      ageYears: ageNum,
+      chronicConditions: chronics,
+    });
 
     const payload = {
       name: petForm.name.trim(),
@@ -171,6 +193,7 @@ export function AppShell() {
     }
     setShowPetModal(false);
     setEditingPetId(null);
+    setPetSpeciesAutoHint(null);
   };
 
   const handleCopyShareLink = async () => {
@@ -679,6 +702,69 @@ export function AppShell() {
               </button>
             </div>
             <div className="space-y-3 text-xs">
+              {/* Prominent Species Segmented Toggle */}
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <label className="font-semibold text-slate-800">物種（請確認貓／犬） *</label>
+                  {petSpeciesAutoHint && (
+                    <span className="rounded-md bg-brand-50 border border-brand-200 px-2 py-0.5 text-[10px] font-semibold text-brand-800">
+                      {petSpeciesAutoHint}
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-2.5" role="radiogroup" aria-label="寵物物種">
+                  {[
+                    { id: "cat" as const, label: "貓", sub: "Feline", icon: Cat },
+                    { id: "dog" as const, label: "犬", sub: "Canine", icon: Dog },
+                  ].map((opt) => {
+                    const Icon = opt.icon;
+                    const active = petForm.species === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() => {
+                          setPetForm((prev) => ({ ...prev, species: opt.id }));
+                          setPetSpeciesAutoHint(null);
+                        }}
+                        className={`flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-left transition ${
+                          active
+                            ? "bg-slate-950 text-white border-slate-950 shadow-hairline"
+                            : "bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-300 hover:bg-white"
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <div
+                            className={`h-7 w-7 rounded-lg flex items-center justify-center ${
+                              active ? "bg-white/15 text-white" : "bg-white text-slate-500 border border-slate-200/80"
+                            }`}
+                          >
+                            <Icon className="h-4 w-4" strokeWidth={1.75} />
+                          </div>
+                          <div>
+                            <div className="text-sm font-semibold leading-tight">{opt.label}</div>
+                            <div className={`text-[10px] ${active ? "text-slate-300" : "text-slate-400"}`}>
+                              {opt.sub}
+                            </div>
+                          </div>
+                        </div>
+                        <span
+                          className={`h-4 w-4 rounded-full flex items-center justify-center border ${
+                            active
+                              ? "bg-brand-600 border-brand-500 text-white"
+                              : "border-slate-300 bg-white text-transparent"
+                          }`}
+                        >
+                          <Check className="h-2.5 w-2.5" strokeWidth={2.5} />
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div>
                 <label className="block font-medium text-slate-700 mb-1">寵物名稱 *</label>
                 <input
@@ -689,17 +775,15 @@ export function AppShell() {
                   className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 focus:bg-white focus:border-brand-700 focus:outline-none"
                 />
               </div>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block font-medium text-slate-700 mb-1">物種</label>
-                  <select
-                    value={petForm.species}
-                    onChange={(e) => setPetForm({ ...petForm, species: e.target.value as "cat" | "dog" })}
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5"
-                  >
-                    <option value="cat">貓</option>
-                    <option value="dog">犬</option>
-                  </select>
+                  <label className="block font-medium text-slate-700 mb-1">品種</label>
+                  <input
+                    value={petForm.breed}
+                    onChange={(e) => handlePetBreedChange(e.target.value)}
+                    placeholder="例：台灣土狗、柴犬、美短"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 focus:bg-white focus:border-brand-700 focus:outline-none"
+                  />
                 </div>
                 <div>
                   <label className="block font-medium text-slate-700 mb-1">性別</label>
@@ -711,14 +795,6 @@ export function AppShell() {
                     <option value="male">公</option>
                     <option value="female">母</option>
                   </select>
-                </div>
-                <div>
-                  <label className="block font-medium text-slate-700 mb-1">品種</label>
-                  <input
-                    value={petForm.breed}
-                    onChange={(e) => setPetForm({ ...petForm, breed: e.target.value })}
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5"
-                  />
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-2.5">

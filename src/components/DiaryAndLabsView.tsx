@@ -40,12 +40,35 @@ import { StoredImage } from "@/components/StoredImage";
 import { saveImageToDb } from "@/lib/imageDb";
 import { compressImageFile } from "@/lib/imageUtils";
 import { getLabSpecForSpecies, runOfflineLabOcr, SPECIES_LAB_PANEL } from "@/lib/labOcr";
+import {
+  DEFECATION_STATUS_OPTIONS,
+  extractEditableElimination,
+  resolveDefecation,
+  resolveUrination,
+  URINATION_STATUS_OPTIONS,
+} from "@/lib/petUtils";
 import { getLocalToday, useAppStore } from "@/lib/store";
-import { BloodMetricValue, BloodTestReport, ClinicVisit, DiaryEntry, SoapHandover } from "@/types/pet";
+import {
+  BloodMetricValue,
+  BloodTestReport,
+  ClinicVisit,
+  DefecationStatus,
+  DiaryEntry,
+  SoapHandover,
+  UrinationStatus,
+} from "@/types/pet";
 
 type SubTab = "diary" | "blood" | "visits";
 
-const DIARY_TAG_OPTIONS = ["居家觀察", "眼科追蹤", "排尿觀察", "術後照護", "慢性病追蹤", "用藥反應"];
+const DIARY_TAG_OPTIONS = [
+  "居家觀察",
+  "眼科追蹤",
+  "排尿觀察",
+  "排便觀察",
+  "術後照護",
+  "慢性病追蹤",
+  "用藥反應",
+];
 
 export function DiaryAndLabsView() {
   const {
@@ -79,7 +102,10 @@ export function DiaryAndLabsView() {
     mood: "良好" as DiaryEntry["mood"],
     appetite: "正常" as DiaryEntry["appetite"],
     waterIntake: "正常" as DiaryEntry["waterIntake"],
-    elimination: "排尿與排便正常",
+    urinationStatus: "正常" as UrinationStatus,
+    urinationNote: "",
+    defecationStatus: "正常成型" as DefecationStatus,
+    defecationNote: "",
     summary: "",
     tags: ["居家觀察"] as string[],
     photoRef: undefined as string | undefined,
@@ -234,7 +260,10 @@ export function DiaryAndLabsView() {
       mood: "良好",
       appetite: "正常",
       waterIntake: "正常",
-      elimination: "排尿與排便正常",
+      urinationStatus: "正常",
+      urinationNote: "",
+      defecationStatus: "正常成型",
+      defecationNote: "",
       summary: "",
       tags: ["居家觀察"],
       photoRef: undefined,
@@ -245,11 +274,15 @@ export function DiaryAndLabsView() {
 
   const openEditDiary = (d: DiaryEntry) => {
     setEditingDiaryId(d.id);
+    const elim = extractEditableElimination(d);
     setDiaryForm({
       mood: d.mood,
       appetite: d.appetite,
       waterIntake: d.waterIntake,
-      elimination: d.elimination,
+      urinationStatus: elim.urinationStatus,
+      urinationNote: elim.urinationNote,
+      defecationStatus: elim.defecationStatus,
+      defecationNote: elim.defecationNote,
       summary: d.summary,
       tags: d.tags,
       photoRef: d.photoRef,
@@ -280,7 +313,11 @@ export function DiaryAndLabsView() {
       mood: diaryForm.mood,
       appetite: diaryForm.appetite,
       waterIntake: diaryForm.waterIntake,
-      elimination: diaryForm.elimination,
+      urinationStatus: diaryForm.urinationStatus,
+      urinationNote: diaryForm.urinationNote.trim() || undefined,
+      defecationStatus: diaryForm.defecationStatus,
+      defecationNote: diaryForm.defecationNote.trim() || undefined,
+      elimination: undefined,
       summary: diaryForm.summary.trim(),
       tags: diaryForm.tags.length ? diaryForm.tags : ["居家觀察"],
       photoRef: diaryForm.photoRef,
@@ -644,12 +681,60 @@ export function DiaryAndLabsView() {
                 </div>
               </div>
 
-              <input
-                value={diaryForm.elimination}
-                onChange={(e) => setDiaryForm({ ...diaryForm, elimination: e.target.value })}
-                placeholder="排尿與排便觀察..."
-                className="w-full rounded-lg border border-slate-200 p-2.5 text-xs bg-slate-50 focus:bg-white focus:border-brand-700 focus:outline-none"
-              />
+              {/* Separate Structured Urination & Defecation Observations */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 space-y-2">
+                  <label className="block font-semibold text-slate-800">排尿觀察</label>
+                  <select
+                    value={diaryForm.urinationStatus}
+                    onChange={(e) =>
+                      setDiaryForm({
+                        ...diaryForm,
+                        urinationStatus: e.target.value as UrinationStatus,
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-200 bg-white p-2 font-medium text-slate-800 focus:border-brand-700 focus:outline-none"
+                  >
+                    {URINATION_STATUS_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    value={diaryForm.urinationNote}
+                    onChange={(e) => setDiaryForm({ ...diaryForm, urinationNote: e.target.value })}
+                    placeholder="排尿補充說明（選填，例：血尿但排便正常、砂盆結塊偏小）"
+                    className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs focus:border-brand-700 focus:outline-none"
+                  />
+                </div>
+
+                <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 space-y-2">
+                  <label className="block font-semibold text-slate-800">排便觀察</label>
+                  <select
+                    value={diaryForm.defecationStatus}
+                    onChange={(e) =>
+                      setDiaryForm({
+                        ...diaryForm,
+                        defecationStatus: e.target.value as DefecationStatus,
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-200 bg-white p-2 font-medium text-slate-800 focus:border-brand-700 focus:outline-none"
+                  >
+                    {DEFECATION_STATUS_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    value={diaryForm.defecationNote}
+                    onChange={(e) => setDiaryForm({ ...diaryForm, defecationNote: e.target.value })}
+                    placeholder="排便補充說明（選填，例：排便偏軟但排尿正常、含少許黏液）"
+                    className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs focus:border-brand-700 focus:outline-none"
+                  />
+                </div>
+              </div>
 
               <textarea
                 value={diaryForm.summary}
@@ -829,19 +914,72 @@ export function DiaryAndLabsView() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
-                {[
-                  { k: "精神狀態", v: currentDiary.mood },
-                  { k: "食慾表現", v: currentDiary.appetite },
-                  { k: "飲水狀況", v: currentDiary.waterIntake },
-                  { k: "排泄觀察", v: currentDiary.elimination },
-                ].map((cell) => (
-                  <div key={cell.k} className="rounded-xl bg-slate-50/80 border border-slate-200/70 p-3">
-                    <span className="text-[10px] text-slate-400 block mb-0.5">{cell.k}</span>
-                    <span className="font-semibold text-slate-900 line-clamp-1">{cell.v}</span>
+              {(() => {
+                const urination = resolveUrination(currentDiary);
+                const defecation = resolveDefecation(currentDiary);
+                return (
+                  <div className="space-y-2.5 text-xs">
+                    <div className="grid grid-cols-3 gap-2.5">
+                      {[
+                        { k: "精神狀態", v: currentDiary.mood },
+                        { k: "食慾表現", v: currentDiary.appetite },
+                        { k: "飲水狀況", v: currentDiary.waterIntake },
+                      ].map((cell) => (
+                        <div key={cell.k} className="rounded-xl bg-slate-50/80 border border-slate-200/70 p-3">
+                          <span className="text-[10px] text-slate-400 block mb-0.5">{cell.k}</span>
+                          <span className="font-semibold text-slate-900">{cell.v}</span>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div
+                        className={`rounded-xl border p-3 ${
+                          urination.isAbnormal
+                            ? "bg-amber-50/60 border-amber-200/80"
+                            : "bg-slate-50/80 border-slate-200/70"
+                        }`}
+                      >
+                        <span className="text-[10px] text-slate-400 block mb-0.5">排尿觀察</span>
+                        <span
+                          className={`font-semibold block ${
+                            urination.isAbnormal ? "text-amber-900" : "text-slate-900"
+                          }`}
+                        >
+                          {urination.status}
+                        </span>
+                        {urination.note && (
+                          <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
+                            {urination.note}
+                          </p>
+                        )}
+                      </div>
+
+                      <div
+                        className={`rounded-xl border p-3 ${
+                          defecation.isAbnormal
+                            ? "bg-amber-50/60 border-amber-200/80"
+                            : "bg-slate-50/80 border-slate-200/70"
+                        }`}
+                      >
+                        <span className="text-[10px] text-slate-400 block mb-0.5">排便觀察</span>
+                        <span
+                          className={`font-semibold block ${
+                            defecation.isAbnormal ? "text-amber-900" : "text-slate-900"
+                          }`}
+                        >
+                          {defecation.status}
+                        </span>
+                        {defecation.note && (
+                          <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
+                            {defecation.note}
+                          </p>
+                        )}
+                      </div>
+                    </div>
                   </div>
-                ))}
-              </div>
+                );
+              })()}
 
               <p className="text-sm leading-relaxed text-slate-700">{currentDiary.summary}</p>
 

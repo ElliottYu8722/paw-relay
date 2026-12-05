@@ -308,7 +308,6 @@ export function DiaryAndLabsView() {
   };
 
   const handleSaveDiary = () => {
-    if (!diaryForm.summary.trim()) return;
     const payload = {
       mood: diaryForm.mood,
       appetite: diaryForm.appetite,
@@ -740,7 +739,7 @@ export function DiaryAndLabsView() {
                 value={diaryForm.summary}
                 onChange={(e) => setDiaryForm({ ...diaryForm, summary: e.target.value })}
                 rows={2}
-                placeholder="輸入今天觀察到的具體變化..."
+                placeholder="輸入今天觀察到的具體變化（選填）..."
                 className="w-full rounded-lg border border-slate-200 p-2.5 text-xs bg-slate-50 focus:bg-white focus:border-brand-700 focus:outline-none"
               />
 
@@ -792,9 +791,8 @@ export function DiaryAndLabsView() {
                     取消
                   </button>
                   <button
-                    disabled={!diaryForm.summary.trim()}
                     onClick={handleSaveDiary}
-                    className="rounded-lg bg-brand-700 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-800 disabled:opacity-40"
+                    className="rounded-lg bg-brand-700 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-800 transition"
                   >
                     {editingDiaryId ? "儲存修改" : "儲存觀察日記"}
                   </button>
@@ -981,7 +979,9 @@ export function DiaryAndLabsView() {
                 );
               })()}
 
-              <p className="text-sm leading-relaxed text-slate-700">{currentDiary.summary}</p>
+              {currentDiary.summary.trim() && (
+                <p className="text-sm leading-relaxed text-slate-700">{currentDiary.summary}</p>
+              )}
 
               {linkedHandover && (
                 <button

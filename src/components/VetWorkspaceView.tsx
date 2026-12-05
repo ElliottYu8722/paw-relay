@@ -453,7 +453,9 @@ export function VetWorkspaceView() {
                       </div>
                     </div>
 
-                    <p className="text-slate-700 leading-relaxed">{d.summary}</p>
+                    {d.summary.trim() && (
+                      <p className="text-slate-700 leading-relaxed">{d.summary}</p>
+                    )}
                     {d.photoRef && (
                       <StoredImage
                         photoRef={d.photoRef}

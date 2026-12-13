@@ -14,7 +14,7 @@ test("selected teal and emergency red stay above 4.5:1 on white text", () => {
   assert.match(css, /\.btn-primary:active:not\(:disabled\)/);
   assert.match(css, /\.save-bar/);
   const worker = readFileSync(new URL("../../public/sw.js", import.meta.url), "utf8");
-  assert.match(worker, /paw-relay-offline-v4/);
+  assert.match(worker, /paw-relay-offline-v5/);
   assert.match(worker, /skipWaiting\(\)/);
   assert.match(worker, /clients\.claim\(\)/);
   assert.equal(saveToastBody("triage", 0), "");

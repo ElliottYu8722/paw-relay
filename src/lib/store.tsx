@@ -9,6 +9,7 @@ import {
   INITIAL_DIARIES,
   INITIAL_FRIEND_CONNECTIONS,
   INITIAL_HANDOVERS,
+  INITIAL_IMAGING_REPORTS,
   INITIAL_MEDS,
   INITIAL_PETS,
   INITIAL_POINT_HISTORY,
@@ -16,8 +17,15 @@ import {
   INITIAL_TRACKER_ENTRIES,
   INITIAL_VISITS,
 } from "@/data/demoData";
+import { uploadPhoto } from "@/lib/community/client";
 import { clearDemoDaily, clearStaleDemo, DEMO_FLAG, demoBootAction } from "@/lib/daily/store";
-import { clearAllImagesFromDb } from "@/lib/imageDb";
+import { clearAllImagesFromDb, getImageFromDb, saveImageToDb } from "@/lib/imageDb";
+import {
+  decodePortableImagingPackage,
+  encodePortableImagingPackage,
+  type PortableImagingBundleItem,
+  sanitizeImagingReportsForSyncPacket,
+} from "@/lib/imagingReport";
 import { formatLocalDate } from "@/lib/localDate";
 import {
   generatePetFriendCode,
@@ -41,6 +49,9 @@ import type {
   FamilyMember,
   FamilyRole,
   FriendConnection,
+  ImagingModality,
+  ImagingPhotoItem,
+  ImagingReportRecord,
   Medication,
   PetProfile,
   PointHistoryItem,
@@ -57,6 +68,7 @@ export type AppMode = "owner" | "vet";
 export type OwnerTab =
   | "triage"
   | "diary"
+  | "imaging"
   | "meds"
   | "trackers"
   | "connect"
@@ -77,6 +89,7 @@ export interface WorkspaceState {
   handovers: SoapHandover[];
   diaries: DiaryEntry[];
   bloodTests: BloodTestReport[];
+  imagingReports: ImagingReportRecord[];
   visits: ClinicVisit[];
   meds: Medication[];
   careTrackers: CareTracker[];
@@ -106,6 +119,7 @@ const CLEAN_PRODUCTION_STATE: WorkspaceState = {
   handovers: [],
   diaries: [],
   bloodTests: [],
+  imagingReports: [],
   visits: [],
   meds: [],
   careTrackers: [],
@@ -127,6 +141,7 @@ const DEMO_SANDBOX_STATE: WorkspaceState = {
   handovers: INITIAL_HANDOVERS,
   diaries: INITIAL_DIARIES,
   bloodTests: INITIAL_BLOOD_TESTS,
+  imagingReports: INITIAL_IMAGING_REPORTS,
   visits: INITIAL_VISITS,
   meds: INITIAL_MEDS,
   careTrackers: INITIAL_CARE_TRACKERS,
@@ -172,7 +187,10 @@ interface AppContextValue extends WorkspaceState {
   clearPendingDemoScenario: () => void;
 
   unreadOwnerCount: number;
+  unreadLabsAndVisitsCount: number;
+  unreadImagingCount: number;
   markOwnerItemsRead: () => void;
+  markOwnerImagingRead: () => void;
 
   toast: ToastNotification | null;
   showToast: (title: string, body: string, tone?: ToastNotification["tone"], ms?: number) => void;
@@ -206,7 +224,7 @@ interface AppContextValue extends WorkspaceState {
     connId: string,
     permissions: FriendConnection["permissions"]
   ) => void;
-  importVetSyncCode: (rawCode: string) => { ok: boolean; summary: string };
+  importVetSyncCode: (rawCode: string) => { ok: boolean; summary: string; hasImaging?: boolean };
 
   // Blood Test & Visit CRUD (including Vet -> Owner Push!)
   addBloodTest: (report: Omit<BloodTestReport, "id">) => void;
@@ -216,6 +234,36 @@ interface AppContextValue extends WorkspaceState {
   addClinicVisit: (visit: Omit<ClinicVisit, "id">) => void;
   sendVetVisitToOwner: (visit: Omit<ClinicVisit, "id">, alsoWriteDiarySummary?: boolean) => string;
   toggleVisitAuth: (visitId: string) => void;
+
+  // Imaging Reports CRUD (CT / MRI / X光 / 超音波 / 外觀 — Vet <-> Owner)
+  addOwnerImagingReports: (
+    batches: {
+      petId: string;
+      date: string;
+      modality: ImagingModality;
+      clinicName?: string;
+      photos: ImagingPhotoItem[];
+    }[]
+  ) => void;
+  sendVetImagingReportsToOwner: (
+    batches: {
+      petId: string;
+      date: string;
+      modality: ImagingModality;
+      clinicName: string;
+      vetName: string;
+      clinicCode?: string;
+      photos: ImagingPhotoItem[];
+    }[]
+  ) => Promise<{ syncCode: string; portablePackageJson: string }>;
+  updateImagingPhotoMeta: (
+    reportId: string,
+    photoId: string,
+    updates: { title?: string; annotation?: string; photoRef?: string }
+  ) => void;
+  deleteImagingPhoto: (reportId: string, photoId: string) => void;
+  exportDateImagingPackage: (petId: string, date?: string) => Promise<string>;
+  importPortableImagingJson: (rawJson: string) => Promise<{ ok: boolean; summary: string }>;
 
   pushShareInbox: (text: string) => void;
   setStatsOptIn: (on: boolean) => void;
@@ -320,6 +368,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           prevention: Array.isArray(parsed.prevention) ? parsed.prevention : [],
           friendConnections: Array.isArray(parsed.friendConnections) ? parsed.friendConnections : [],
           redeemedVouchers: Array.isArray(parsed.redeemedVouchers) ? parsed.redeemedVouchers : [],
+          imagingReports: Array.isArray(parsed.imagingReports) ? parsed.imagingReports : [],
         };
         setRealState(merged);
         if (merged.pets[0]) setActivePetId(merged.pets[0].id);
@@ -424,7 +473,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [currentState.familyMembers, activeMemberId]
   );
 
-  const unreadOwnerCount = useMemo(() => {
+  const unreadLabsAndVisitsCount = useMemo(() => {
     if (!activePet) return 0;
     const unreadVisits = currentState.visits.filter(
       (v) => v.petId === activePet.id && v.unreadByOwner
@@ -435,6 +484,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return unreadVisits + unreadLabs;
   }, [currentState.visits, currentState.bloodTests, activePet]);
 
+  const unreadImagingCount = useMemo(() => {
+    if (!activePet) return 0;
+    return currentState.imagingReports.filter(
+      (ir) => ir.petId === activePet.id && ir.unreadByOwner && ir.photos.length > 0
+    ).length;
+  }, [currentState.imagingReports, activePet]);
+
+  const unreadOwnerCount = unreadLabsAndVisitsCount + unreadImagingCount;
+
   const markOwnerItemsRead = () => {
     if (!activePet) return;
     setCurrentState((prev) => ({
@@ -444,6 +502,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ),
       bloodTests: prev.bloodTests.map((b) =>
         b.petId === activePet.id && b.unreadByOwner ? { ...b, unreadByOwner: false } : b
+      ),
+    }));
+  };
+
+  const markOwnerImagingRead = () => {
+    if (!activePet) return;
+    setCurrentState((prev) => ({
+      ...prev,
+      imagingReports: prev.imagingReports.map((ir) =>
+        ir.petId === activePet.id && ir.unreadByOwner ? { ...ir, unreadByOwner: false } : ir
       ),
     }));
   };
@@ -464,6 +532,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!syncParam) return;
     const res = importVetSyncCode(syncParam);
     if (res.ok) {
+      setMode("owner");
+      setOwnerTab(res.hasImaging ? "imaging" : "diary");
       const cleanUrl = `${window.location.pathname}${window.location.hash}`;
       window.history.replaceState({}, "", cleanUrl);
     }
@@ -574,6 +644,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       handovers: prev.handovers.filter((h) => h.petId !== petId),
       diaries: prev.diaries.filter((d) => d.petId !== petId),
       bloodTests: prev.bloodTests.filter((b) => b.petId !== petId),
+      imagingReports: prev.imagingReports.filter((ir) => ir.petId !== petId),
       visits: prev.visits.filter((v) => v.petId !== petId),
       meds: prev.meds.filter((m) => m.petId !== petId),
       careTrackers: prev.careTrackers.filter((t) => t.petId !== petId),
@@ -1098,7 +1169,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return syncCode;
   };
 
-  const importVetSyncCode = (rawCode: string): { ok: boolean; summary: string } => {
+  const importVetSyncCode = (
+    rawCode: string
+  ): { ok: boolean; summary: string; hasImaging?: boolean } => {
     const packet = decodeVetSyncPacket(rawCode);
     if (!packet) {
       showToast("同步碼格式無效", "請確認貼上的是獸醫師端產生的 PAWSYNC1. 傳送碼或連結。", "red");
@@ -1118,10 +1191,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
 
     const parts: string[] = [];
+    const hasImaging = Boolean(packet.imagingReports && packet.imagingReports.length > 0);
+
     setCurrentState((prev) => {
       let nextFriends = prev.friendConnections;
       let nextVisits = prev.visits;
       let nextLabs = prev.bloodTests;
+      let nextImaging = prev.imagingReports;
       let nextPrev = prev.prevention;
       let nextDiaries = prev.diaries;
 
@@ -1187,6 +1263,47 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         parts.push(`IDEXX 血檢報告 (${packet.bloodTest.metrics.length} 項)`);
       }
 
+      if (packet.imagingReports && packet.imagingReports.length > 0) {
+        const existingPhotoIds = new Set(
+          nextImaging
+            .filter((ir) => ir.petId === matchedPet.id)
+            .flatMap((ir) => ir.photos.map((p) => p.id))
+        );
+        const importedRecords: ImagingReportRecord[] = [];
+        let importedPhotoCount = 0;
+
+        packet.imagingReports.forEach((rep, idx) => {
+          const freshPhotos = rep.photos
+            .filter((p) => !existingPhotoIds.has(p.id))
+            .map((p) => ({
+              ...p,
+              photoRef:
+                p.photoRef || (p.remotePhotoId ? `api-photo://${p.remotePhotoId}` : undefined),
+            }));
+          if (freshPhotos.length > 0) {
+            importedPhotoCount += freshPhotos.length;
+            importedRecords.push({
+              ...rep,
+              id: `img-sync-${Date.now()}-${idx}`,
+              petId: matchedPet.id,
+              photos: freshPhotos,
+              sentByVet: true,
+              unreadByOwner: true,
+            });
+          }
+        });
+
+        if (importedRecords.length > 0) {
+          nextImaging = [...importedRecords, ...nextImaging];
+        }
+        const modalitiesList = Array.from(
+          new Set(packet.imagingReports.map((r) => r.modality))
+        ).join("／");
+        parts.push(
+          `影像報告（${modalitiesList}${importedPhotoCount > 0 ? ` 共 ${importedPhotoCount} 張` : ""}）`
+        );
+      }
+
       if (packet.prevention) {
         nextPrev = [
           {
@@ -1205,6 +1322,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         friendConnections: nextFriends,
         visits: nextVisits,
         bloodTests: nextLabs,
+        imagingReports: nextImaging,
         prevention: nextPrev,
         diaries: nextDiaries,
         auditLogs: [
@@ -1220,6 +1338,383 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     const summary = `已成功接收來自 ${packet.clinicName}（${packet.vetName}）的${parts.join("、")}！`;
     showToast("已接收獸醫師傳送資料", summary);
+    return { ok: true, summary, hasImaging };
+  };
+
+  // === IMAGING REPORTS (CT / MRI / X光 / 超音波 / 外觀 — VET <-> OWNER) ===
+  const addOwnerImagingReports = (
+    batches: {
+      petId: string;
+      date: string;
+      modality: ImagingModality;
+      clinicName?: string;
+      photos: ImagingPhotoItem[];
+    }[]
+  ) => {
+    const valid = batches.filter((b) => b.photos.length > 0);
+    if (valid.length === 0) return;
+    const nowStamp = `${getLocalToday()} ${getLocalTime()}`;
+    const createdRecords: ImagingReportRecord[] = valid.map((b, idx) => ({
+      id: `img-own-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+      petId: b.petId,
+      date: b.date,
+      modality: b.modality,
+      photos: b.photos,
+      createdByRole: "owner",
+      clinicName: b.clinicName?.trim() || undefined,
+      sentByVet: false,
+      unreadByOwner: false,
+      createdAt: nowStamp,
+    }));
+
+    const totalPhotos = createdRecords.reduce((s, r) => s + r.photos.length, 0);
+    const modSummary = Array.from(new Set(createdRecords.map((r) => r.modality))).join("／");
+    const targetPet =
+      currentState.pets.find((p) => p.id === valid[0].petId) || activePet;
+
+    setCurrentState(
+      (prev) => ({
+        ...prev,
+        imagingReports: [...createdRecords, ...prev.imagingReports],
+        auditLogs: [
+          appendAudit(
+            activeMember.name,
+            "飼主新增影像報告",
+            `${targetPet?.name || ""}｜${valid[0].date}（${modSummary} 共 ${totalPhotos} 張）`
+          ),
+          ...prev.auditLogs,
+        ],
+      }),
+      `${targetPet?.name || "毛孩"} 已新增影像報告（${valid[0].date}・${modSummary}）`
+    );
+
+    showToast(
+      "已新增影像報告資料夾",
+      `已將 ${totalPhotos} 張「${modSummary}」照片存入 ${valid[0].date} 資料夾，獸醫師端可同步檢視。`
+    );
+  };
+
+  const sendVetImagingReportsToOwner = async (
+    batches: {
+      petId: string;
+      date: string;
+      modality: ImagingModality;
+      clinicName: string;
+      vetName: string;
+      clinicCode?: string;
+      photos: ImagingPhotoItem[];
+    }[]
+  ): Promise<{ syncCode: string; portablePackageJson: string }> => {
+    const valid = batches.filter((b) => b.photos.length > 0);
+    const nowStamp = `${getLocalToday()} ${getLocalTime()}`;
+    const first = valid[0];
+    const targetPet =
+      (first && currentState.pets.find((p) => p.id === first.petId)) || activePet;
+
+    // Resolve full base64 data URLs from IndexedDB for portable bundle & optional /api/photos upload
+    const bundleItems: PortableImagingBundleItem[] = [];
+    const createdRecords: ImagingReportRecord[] = [];
+
+    for (let bIdx = 0; bIdx < valid.length; bIdx += 1) {
+      const batch = valid[bIdx];
+      const enrichedPhotos: ImagingPhotoItem[] = [];
+      const bundlePhotos: PortableImagingBundleItem["photos"] = [];
+
+      for (const p of batch.photos) {
+        let resolvedDataUrl: string | null = null;
+        if (p.photoRef) {
+          resolvedDataUrl = await getImageFromDb(p.photoRef);
+        }
+        let remotePhotoId = p.remotePhotoId;
+        if (
+          !remotePhotoId &&
+          resolvedDataUrl &&
+          resolvedDataUrl.startsWith("data:image/") &&
+          !resolvedDataUrl.startsWith("data:image/svg+xml")
+        ) {
+          try {
+            remotePhotoId = await uploadPhoto(resolvedDataUrl);
+          } catch {
+            // Static hosting (e.g. GitHub Pages) has no /api/photos endpoint; local BroadcastChannel & .pawimg.json still carry 100% full images!
+          }
+        }
+
+        enrichedPhotos.push({
+          ...p,
+          remotePhotoId,
+        });
+        bundlePhotos.push({
+          id: p.id,
+          title: p.title,
+          annotation: p.annotation,
+          imageDataUrl: resolvedDataUrl || undefined,
+          remotePhotoId,
+          createdAt: p.createdAt || nowStamp,
+        });
+      }
+
+      createdRecords.push({
+        id: `img-vet-${Date.now()}-${bIdx}-${Math.random().toString(36).slice(2, 6)}`,
+        petId: batch.petId,
+        date: batch.date,
+        modality: batch.modality,
+        photos: enrichedPhotos,
+        createdByRole: "vet",
+        clinicName: batch.clinicName,
+        vetName: batch.vetName,
+        sentByVet: true,
+        unreadByOwner: true,
+        createdAt: nowStamp,
+      });
+
+      bundleItems.push({
+        date: batch.date,
+        modality: batch.modality,
+        createdByRole: "vet",
+        clinicName: batch.clinicName,
+        vetName: batch.vetName,
+        sentByVet: true,
+        createdAt: nowStamp,
+        photos: bundlePhotos,
+      });
+    }
+
+    const totalPhotos = createdRecords.reduce((s, r) => s + r.photos.length, 0);
+    const modSummary = Array.from(new Set(createdRecords.map((r) => r.modality))).join("／");
+    const clinicName = first?.clinicName || "合作動物醫院";
+    const vetName = first?.vetName || "主治獸醫師";
+
+    setCurrentState(
+      (prev) => ({
+        ...prev,
+        imagingReports: [...createdRecords, ...prev.imagingReports],
+        auditLogs: [
+          appendAudit(
+            `${clinicName}・${vetName}`,
+            "獸醫端建立並傳送影像報告給飼主",
+            `${targetPet?.name || ""}｜${first?.date || getLocalToday()}（${modSummary} 共 ${totalPhotos} 張）`
+          ),
+          ...prev.auditLogs,
+        ],
+      }),
+      `收到來自 ${clinicName}（${vetName}）傳送的最新影像報告（${modSummary} 共 ${totalPhotos} 張）！`
+    );
+
+    const syncPacketRecords = sanitizeImagingReportsForSyncPacket(
+      createdRecords.map(({ id: _id, petId: _petId, ...rest }) => rest)
+    );
+
+    const syncCode = encodeVetSyncPacket({
+      v: 1,
+      kind: "vet_push",
+      sentAt: nowStamp,
+      clinicName,
+      vetName,
+      clinicCode: first?.clinicCode || "VET-SYNC",
+      targetPetName: targetPet?.name,
+      targetPetFriendCode: targetPet?.friendCode,
+      imagingReports: syncPacketRecords,
+    });
+
+    const portablePackageJson = encodePortableImagingPackage({
+      schema: "pawrelay_imaging_package_v1",
+      exportedAt: new Date().toISOString(),
+      clinicName,
+      vetName,
+      targetPetName: targetPet?.name,
+      targetPetFriendCode: targetPet?.friendCode,
+      reports: bundleItems,
+    });
+
+    showToast(
+      "已建立並傳送影像報告給飼主端！",
+      `飼主端「影像報告 → ${first?.date || ""} → ${modSummary}」已即時收到 ${totalPhotos} 張影像與小標題／註解。`
+    );
+
+    return { syncCode, portablePackageJson };
+  };
+
+  const updateImagingPhotoMeta = (
+    reportId: string,
+    photoId: string,
+    updates: { title?: string; annotation?: string; photoRef?: string }
+  ) => {
+    setCurrentState(
+      (prev) => ({
+        ...prev,
+        imagingReports: prev.imagingReports.map((rep) => {
+          if (rep.id !== reportId) return rep;
+          return {
+            ...rep,
+            photos: rep.photos.map((p) =>
+              p.id === photoId
+                ? {
+                    ...p,
+                    ...(updates.title !== undefined ? { title: updates.title } : {}),
+                    ...(updates.annotation !== undefined ? { annotation: updates.annotation } : {}),
+                    ...(updates.photoRef !== undefined ? { photoRef: updates.photoRef } : {}),
+                  }
+                : p
+            ),
+          };
+        }),
+      }),
+      "影像報告照片小標題／註解已同步更新"
+    );
+    showToast("已更新照片小標題／註解", "修改內容已即時同步保存。");
+  };
+
+  const deleteImagingPhoto = (reportId: string, photoId: string) => {
+    setCurrentState((prev) => ({
+      ...prev,
+      imagingReports: prev.imagingReports
+        .map((rep) =>
+          rep.id === reportId
+            ? { ...rep, photos: rep.photos.filter((p) => p.id !== photoId) }
+            : rep
+        )
+        // Strictly remove empty report records so empty Modality / Date folders never remain!
+        .filter((rep) => rep.photos.length > 0),
+    }));
+    showToast("已移除影像照片", "若該分類或當日已無其他照片，空資料夾已自動隱藏。");
+  };
+
+  const exportDateImagingPackage = async (petId: string, date?: string): Promise<string> => {
+    const targetPet = currentState.pets.find((p) => p.id === petId) || activePet;
+    const targetRecords = currentState.imagingReports.filter(
+      (r) => r.petId === petId && r.photos.length > 0 && (!date || r.date === date)
+    );
+    const reports: PortableImagingBundleItem[] = [];
+    for (const rec of targetRecords) {
+      const photos: PortableImagingBundleItem["photos"] = [];
+      for (const p of rec.photos) {
+        const dataUrl = p.photoRef ? await getImageFromDb(p.photoRef) : null;
+        photos.push({
+          id: p.id,
+          title: p.title,
+          annotation: p.annotation,
+          imageDataUrl: dataUrl || undefined,
+          remotePhotoId: p.remotePhotoId,
+          createdAt: p.createdAt,
+        });
+      }
+      reports.push({
+        date: rec.date,
+        modality: rec.modality,
+        createdByRole: rec.createdByRole,
+        clinicName: rec.clinicName,
+        vetName: rec.vetName,
+        sentByVet: rec.sentByVet,
+        createdAt: rec.createdAt,
+        photos,
+      });
+    }
+    return encodePortableImagingPackage({
+      schema: "pawrelay_imaging_package_v1",
+      exportedAt: new Date().toISOString(),
+      clinicName: reports[0]?.clinicName,
+      vetName: reports[0]?.vetName,
+      targetPetName: targetPet?.name,
+      targetPetFriendCode: targetPet?.friendCode,
+      reports,
+    });
+  };
+
+  const importPortableImagingJson = async (
+    rawJson: string
+  ): Promise<{ ok: boolean; summary: string }> => {
+    const pkg = decodePortableImagingPackage(rawJson);
+    if (!pkg) {
+      showToast("影像報告檔案格式無效", "請選擇由 PawRelay 匯出的 .json 影像報告檔。", "red");
+      return { ok: false, summary: "影像報告檔案格式無效" };
+    }
+
+    const matchedPet =
+      currentState.pets.find(
+        (p) =>
+          (pkg.targetPetFriendCode && p.friendCode === pkg.targetPetFriendCode) ||
+          (pkg.targetPetName && p.name === pkg.targetPetName)
+      ) || activePet;
+
+    if (!matchedPet) {
+      showToast("請先建立毛孩檔案", "建立毛孩檔案後即可匯入影像報告。", "amber");
+      return { ok: false, summary: "尚未建立毛孩檔案" };
+    }
+
+    const existingPhotoIds = new Set(
+      currentState.imagingReports
+        .filter((ir) => ir.petId === matchedPet.id)
+        .flatMap((ir) => ir.photos.map((p) => p.id))
+    );
+
+    const newRecords: ImagingReportRecord[] = [];
+    let importedCount = 0;
+
+    for (let i = 0; i < pkg.reports.length; i += 1) {
+      const rep = pkg.reports[i];
+      const storedPhotos: ImagingPhotoItem[] = [];
+      for (const p of rep.photos) {
+        if (existingPhotoIds.has(p.id)) continue;
+        let photoRef: string | undefined;
+        if (p.imageDataUrl) {
+          photoRef = p.imageDataUrl.startsWith("data:image/svg+xml")
+            ? p.imageDataUrl
+            : await saveImageToDb(p.imageDataUrl);
+        } else if (p.remotePhotoId) {
+          photoRef = `api-photo://${p.remotePhotoId}`;
+        }
+        storedPhotos.push({
+          id: p.id || `img-imp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          title: p.title,
+          annotation: p.annotation,
+          photoRef,
+          remotePhotoId: p.remotePhotoId,
+          createdAt: p.createdAt,
+        });
+        importedCount += 1;
+      }
+
+      if (storedPhotos.length > 0) {
+        newRecords.push({
+          id: `img-pkg-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 5)}`,
+          petId: matchedPet.id,
+          date: rep.date,
+          modality: rep.modality,
+          photos: storedPhotos,
+          createdByRole: rep.createdByRole || "vet",
+          clinicName: rep.clinicName || pkg.clinicName,
+          vetName: rep.vetName || pkg.vetName,
+          sentByVet: rep.sentByVet ?? true,
+          unreadByOwner: mode === "owner" ? false : true,
+          createdAt: rep.createdAt || `${getLocalToday()} ${getLocalTime()}`,
+        });
+      }
+    }
+
+    if (newRecords.length === 0) {
+      showToast("此影像報告已在資料夾中", "所有照片皆已存在，無重複匯入。", "teal");
+      return { ok: true, summary: "此影像報告已在資料夾中" };
+    }
+
+    const modSummary = Array.from(new Set(newRecords.map((r) => r.modality))).join("／");
+    setCurrentState(
+      (prev) => ({
+        ...prev,
+        imagingReports: [...newRecords, ...prev.imagingReports],
+        auditLogs: [
+          appendAudit(
+            pkg.clinicName ? `${pkg.clinicName}・${pkg.vetName || "獸醫師"}` : activeMember.name,
+            "匯入高畫質影像報告包",
+            `${matchedPet.name}｜匯入 ${modSummary} 共 ${importedCount} 張原圖影像`
+          ),
+          ...prev.auditLogs,
+        ],
+      }),
+      `已匯入 ${matchedPet.name} 的影像報告（${modSummary} 共 ${importedCount} 張）`
+    );
+
+    const summary = `已成功匯入 ${importedCount} 張高畫質影像（${modSummary}）至對應日期資料夾！`;
+    showToast("已匯入影像報告", summary);
     return { ok: true, summary };
   };
 
@@ -1602,6 +2097,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ws.familyMembers && ws.familyMembers.length > 0
             ? ws.familyMembers
             : CLEAN_PRODUCTION_STATE.familyMembers,
+        imagingReports: Array.isArray(ws.imagingReports) ? ws.imagingReports : [],
       };
       setIsDemoActive(false);
       setRealState(next);
@@ -1648,7 +2144,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         triggerDemoScenario,
         clearPendingDemoScenario: () => setPendingDemoScenarioId(null),
         unreadOwnerCount,
+        unreadLabsAndVisitsCount,
+        unreadImagingCount,
         markOwnerItemsRead,
+        markOwnerImagingRead,
         toast,
         showToast,
         dismissToast: () => setToast(null),
@@ -1676,6 +2175,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         addClinicVisit,
         sendVetVisitToOwner,
         toggleVisitAuth,
+        addOwnerImagingReports,
+        sendVetImagingReportsToOwner,
+        updateImagingPhotoMeta,
+        deleteImagingPhoto,
+        exportDateImagingPackage,
+        importPortableImagingJson,
         pushShareInbox,
         setStatsOptIn,
         recordAnonStat,

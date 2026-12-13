@@ -12,6 +12,7 @@ import {
   Copy,
   Edit3,
   FileText,
+  FolderOpen,
   Loader2,
   MessageSquare,
   Pencil,
@@ -41,6 +42,7 @@ import {
   IdexxBloodReportTable,
 } from "@/components/BloodRangeChartAndTable";
 import { DisclaimerBanner } from "@/components/DisclaimerBanner";
+import { ImagingReportsView } from "@/components/ImagingReportsView";
 import { Modal, PhotoLightbox } from "@/components/Modal";
 import { NoPetOnboarding } from "@/components/NoPetOnboarding";
 import { BcsScoreArt, StoolScoreArt } from "@/components/ScoreArt";
@@ -77,7 +79,7 @@ import {
   UrinationStatus,
 } from "@/types/pet";
 
-type SubTab = "diary" | "blood" | "visits";
+type SubTab = "diary" | "blood" | "imaging" | "visits";
 
 const DIARY_TAG_OPTIONS = [
   "居家觀察",
@@ -96,6 +98,7 @@ export function DiaryAndLabsView() {
     handovers,
     bloodTests,
     visits,
+    unreadImagingCount,
     markOwnerItemsRead,
     addDiaryEntry,
     updateDiaryEntry,
@@ -675,10 +678,11 @@ export function DiaryAndLabsView() {
   return (
     <div className="space-y-5 animate-fade">
       {/* Sub Tabs with Unread Badges from Vet */}
-      <div className="inline-grid grid-cols-3 w-full sm:w-auto gap-1 rounded-xl bg-slate-200/70 p-1">
+      <div className="inline-grid grid-cols-2 sm:grid-cols-4 w-full sm:w-auto gap-1 rounded-xl bg-slate-200/70 p-1">
         {[
           { id: "diary" as const, label: "健康日記", badge: 0, icon: Calendar },
           { id: "blood" as const, label: "IDEXX 血檢", badge: unreadBloodCount, icon: Activity },
+          { id: "imaging" as const, label: "影像報告", badge: unreadImagingCount, icon: FolderOpen },
           { id: "visits" as const, label: "就診＆診後摘要", badge: unreadVisitCount, icon: ClipboardList },
         ].map((item) => {
           const Icon = item.icon;
@@ -2155,6 +2159,9 @@ export function DiaryAndLabsView() {
           )}
         </div>
       )}
+
+      {/* === TAB 4: IMAGING REPORTS (CT / MRI / X光 / 超音波 / 外觀) === */}
+      {subTab === "imaging" && <ImagingReportsView role="owner" />}
 
       {/* Modals */}
       <Modal

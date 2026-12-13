@@ -3,6 +3,7 @@ import type {
   BloodTestReport,
   ClinicVisit,
   FriendConnection,
+  ImagingReportRecord,
   PreventionRecord,
 } from "../types/pet.ts";
 
@@ -24,6 +25,7 @@ export interface VetToOwnerSyncPacket {
   visit?: Omit<ClinicVisit, "id" | "petId">;
   bloodTest?: Omit<BloodTestReport, "id" | "petId" | "photoRef">;
   prevention?: Omit<PreventionRecord, "id" | "petId">;
+  imagingReports?: Omit<ImagingReportRecord, "id" | "petId">[];
 }
 
 const SYNC_PREFIX = "PAWSYNC1.";

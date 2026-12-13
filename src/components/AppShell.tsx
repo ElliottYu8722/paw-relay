@@ -15,6 +15,7 @@ import {
   Dog,
   Download,
   FlaskConical,
+  FolderOpen,
   Handshake,
   HeartPulse,
   KeyRound,
@@ -39,6 +40,7 @@ import { BreedPicker } from "@/components/BreedPicker";
 import { CareTrackersView } from "@/components/CareTrackersView";
 import { ConnectAndChatView } from "@/components/ConnectAndChatView";
 import { DiaryAndLabsView } from "@/components/DiaryAndLabsView";
+import { ImagingReportsView } from "@/components/ImagingReportsView";
 import { MedsAndFamilyView } from "@/components/MedsAndFamilyView";
 import { Modal } from "@/components/Modal";
 import { PointsAndEduView } from "@/components/PointsAndEduView";
@@ -61,6 +63,7 @@ const OWNER_TABS: {
 }[] = [
   { id: "triage", label: "急診分級", shortLabel: "急診", icon: ShieldAlert },
   { id: "diary", label: "日記・血檢", shortLabel: "日記", icon: BookOpen },
+  { id: "imaging", label: "影像報告", shortLabel: "影像", icon: FolderOpen },
   { id: "meds", label: "用藥・預防", shortLabel: "用藥", icon: Pill },
   { id: "trackers", label: "照護追蹤", shortLabel: "追蹤", icon: HeartPulse },
   { id: "connect", label: "醫病好友", shortLabel: "好友", icon: Handshake },
@@ -80,6 +83,8 @@ export function AppShell() {
     activePet,
     setActivePetId,
     unreadOwnerCount,
+    unreadLabsAndVisitsCount,
+    unreadImagingCount,
     addPet,
     updatePet,
     deletePet,
@@ -145,7 +150,7 @@ export function AppShell() {
         const res = importVetSyncCode(syncParam);
         if (res.ok) {
           setMode("owner");
-          setOwnerTab("diary");
+          setOwnerTab(res.hasImaging ? "imaging" : "diary");
           const cleanUrl = `${window.location.origin}${window.location.pathname}${window.location.hash}`;
           window.history.replaceState({}, "", cleanUrl);
         }
@@ -483,7 +488,12 @@ export function AppShell() {
               {OWNER_TABS.map((tab) => {
                 const Icon = tab.icon;
                 const active = ownerTab === tab.id;
-                const showUnread = tab.id === "diary" && unreadOwnerCount > 0;
+                const badgeCount =
+                  tab.id === "diary"
+                    ? unreadLabsAndVisitsCount
+                    : tab.id === "imaging"
+                    ? unreadImagingCount
+                    : 0;
                 return (
                   <button
                     key={tab.id}
@@ -499,9 +509,9 @@ export function AppShell() {
                       strokeWidth={1.75}
                     />
                     <span>{tab.label}</span>
-                    {showUnread && (
+                    {badgeCount > 0 && (
                       <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
-                        {unreadOwnerCount}
+                        {badgeCount}
                       </span>
                     )}
                   </button>
@@ -547,6 +557,7 @@ export function AppShell() {
           <>
             {ownerTab === "triage" && <TriageView />}
             {ownerTab === "diary" && <DiaryAndLabsView />}
+            {ownerTab === "imaging" && <ImagingReportsView role="owner" />}
             {ownerTab === "meds" && <MedsAndFamilyView />}
             {ownerTab === "trackers" && <CareTrackersView />}
             {ownerTab === "connect" && <ConnectAndChatView />}
@@ -555,14 +566,19 @@ export function AppShell() {
         )}
       </main>
 
-      {/* Mobile Bottom Tab Bar (6 Balanced Columns) */}
+      {/* Mobile Bottom Tab Bar (7 Balanced Columns) */}
       {mode === "owner" && (
         <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-slate-200/80 bg-white/90 backdrop-blur-md pb-[env(safe-area-inset-bottom)] print:hidden">
-          <div className="grid grid-cols-6 px-1 py-1.5">
+          <div className="grid grid-cols-7 px-1 py-1.5">
             {OWNER_TABS.map((tab) => {
               const Icon = tab.icon;
               const active = ownerTab === tab.id;
-              const showUnread = tab.id === "diary" && unreadOwnerCount > 0;
+              const badgeCount =
+                tab.id === "diary"
+                  ? unreadLabsAndVisitsCount
+                  : tab.id === "imaging"
+                  ? unreadImagingCount
+                  : 0;
               return (
                 <button
                   key={tab.id}
@@ -573,8 +589,8 @@ export function AppShell() {
                 >
                   <Icon className="h-4 w-4" strokeWidth={active ? 2.2 : 1.75} />
                   <span className="text-[10px] font-semibold">{tab.shortLabel}</span>
-                  {showUnread && (
-                    <span className="absolute top-1 right-2 h-2 w-2 rounded-full bg-rose-600" />
+                  {badgeCount > 0 && (
+                    <span className="absolute top-1 right-1.5 h-2 w-2 rounded-full bg-rose-600" />
                   )}
                 </button>
               );

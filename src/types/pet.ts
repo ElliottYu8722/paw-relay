@@ -200,6 +200,36 @@ export interface BloodTestReport {
   metrics: BloodMetricValue[];
 }
 
+export type ImagingModality = "CT" | "MRI" | "X光" | "超音波" | "外觀";
+
+export interface ImagingPhotoItem {
+  id: string;
+  /** Stored image reference: idb://..., api-photo://..., or data:image/... */
+  photoRef?: string;
+  /** Optional server relay photo ID (/api/photos/:id) for cross-device sync */
+  remotePhotoId?: string;
+  /** 照片上方小標題，例如：胸腔左側躺 */
+  title: string;
+  /** 照片下方註解，例如：bronchiointerstitial pattern +++ */
+  annotation?: string;
+  createdAt?: string;
+}
+
+export interface ImagingReportRecord {
+  id: string;
+  petId: string;
+  /** YYYY-MM-DD */
+  date: string;
+  modality: ImagingModality;
+  photos: ImagingPhotoItem[];
+  createdByRole: "vet" | "owner";
+  clinicName?: string;
+  vetName?: string;
+  sentByVet?: boolean;
+  unreadByOwner?: boolean;
+  createdAt: string;
+}
+
 export type TreatmentCostTier =
   | "基礎門診與居家照護"
   | "進階檢驗與影像診斷"
@@ -241,6 +271,7 @@ export interface FriendConnection {
   permissions: {
     shareHandover: boolean;
     shareLabs: boolean;
+    shareImaging?: boolean;
     shareMeds: boolean;
     shareDiary: boolean;
     sharePrevention: boolean;

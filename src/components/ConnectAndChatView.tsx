@@ -57,6 +57,7 @@ export function ConnectAndChatView() {
     removeFriendConnection,
     updateFriendPermissions,
     importVetSyncCode,
+    importPortableImagingJson,
     showToast,
   } = useAppStore();
 
@@ -175,9 +176,10 @@ export function ConnectAndChatView() {
     conn: FriendConnection,
     key: keyof FriendConnection["permissions"]
   ) => {
+    const currentVal = conn.permissions[key] ?? true;
     updateFriendPermissions(conn.id, {
       ...conn.permissions,
-      [key]: !conn.permissions[key],
+      [key]: !currentVal,
     });
   };
 
@@ -186,7 +188,23 @@ export function ConnectAndChatView() {
     const res = importVetSyncCode(syncCodeInput);
     if (res.ok) {
       setSyncCodeInput("");
+      if (res.hasImaging) {
+        setOwnerTab("imaging");
+      }
     }
+  };
+
+  const handleImportImagingJsonFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const raw = await file.text();
+      const res = await importPortableImagingJson(raw);
+      if (res.ok) setOwnerTab("imaging");
+    } catch {
+      showToast("讀取檔案失敗", "請確認上傳有效的 .json 影像報告包。", "red");
+    }
+    e.target.value = "";
   };
 
   const urgentRulesInDraft = matchingRedRules(`${newPostTitle} ${newPostBody}`);
@@ -325,10 +343,10 @@ export function ConnectAndChatView() {
               <Download className="h-4 w-4 text-brand-700 shrink-0 mt-0.5" />
               <div>
                 <h3 className="text-sm font-semibold text-slate-950">
-                  接收獸醫師跨裝置傳送碼（診後摘要／就診紀錄／IDEXX 血檢）
+                  接收獸醫師跨裝置傳送碼（診後摘要／就診紀錄／IDEXX 血檢／影像報告）
                 </h3>
                 <p className="text-slate-600 mt-0.5">
-                  同一台電腦或瀏覽器分頁切換「獸醫師端 ↔ 飼主端」會自動即時同步；若獸醫師透過另一支手機或 LINE 傳送 <code className="font-mono">PAWSYNC1.*</code> 同步碼給您，貼上即可一鍵匯入！
+                  同一台電腦或瀏覽器分頁切換「獸醫師端 ↔ 飼主端」會自動即時同步；若獸醫師透過另一支手機或 LINE 傳送 <code className="font-mono">PAWSYNC1.*</code> 同步碼或 <code className="font-mono">.json</code> 影像報告包給您，可於下方一鍵匯入！
                 </p>
               </div>
             </div>
@@ -348,6 +366,16 @@ export function ConnectAndChatView() {
                 <Link2 className="h-3.5 w-3.5" />
                 立即接收匯入
               </button>
+              <label className="shrink-0 inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-brand-300 bg-white px-3.5 py-2.5 font-semibold text-brand-800 hover:bg-brand-50 transition">
+                <Download className="h-3.5 w-3.5" />
+                <span>匯入影像包 (.json)</span>
+                <input
+                  type="file"
+                  accept="application/json,.json"
+                  onChange={handleImportImagingJsonFile}
+                  className="hidden"
+                />
+              </label>
             </div>
           </section>
 
@@ -482,12 +510,13 @@ export function ConnectAndChatView() {
                         [
                           { k: "shareHandover", label: "急診交接單" },
                           { k: "shareLabs", label: "IDEXX 血檢" },
+                          { k: "shareImaging", label: "影像報告" },
                           { k: "shareMeds", label: "處方用藥" },
                           { k: "shareDiary", label: "日記與便尿紀錄" },
                           { k: "sharePrevention", label: "預防針與寄生蟲" },
                         ] as const
                       ).map((perm) => {
-                        const on = conn.permissions[perm.k];
+                        const on = conn.permissions[perm.k] ?? true;
                         return (
                           <button
                             key={perm.k}

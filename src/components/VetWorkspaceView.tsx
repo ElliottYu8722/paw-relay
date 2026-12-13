@@ -10,11 +10,13 @@ import {
   ClipboardCheck,
   Copy,
   Database,
+  Download,
   ExternalLink,
   FileSpreadsheet,
   FileText,
   FileUp,
   FlaskConical,
+  FolderOpen,
   Handshake,
   Loader2,
   MessageSquare,
@@ -31,6 +33,10 @@ import {
 } from "lucide-react";
 import { IdexxBloodReportTable } from "@/components/BloodRangeChartAndTable";
 import { DisclaimerBanner } from "@/components/DisclaimerBanner";
+import {
+  ImagingReportsView,
+  type VetImagingSyncPayload,
+} from "@/components/ImagingReportsView";
 import { Modal } from "@/components/Modal";
 import { QrMark } from "@/components/QrMark";
 import { StoolScoreArt } from "@/components/ScoreArt";
@@ -89,6 +95,7 @@ type VetCaseTab =
   | "friends_overview"
   | "send_visit"
   | "pdf_labs"
+  | "imaging_reports"
   | "prevention_diary"
   | "pubmed";
 
@@ -137,9 +144,13 @@ export function VetWorkspaceView() {
   const [djCodeInput, setDjCodeInput] = useState("");
   const [decodedDjShare, setDecodedDjShare] = useState<SharePayload | null>(null);
 
-  // Portable Sync Modal (shown whenever Vet sends Visit / Lab / Prevention to Owner!)
+  // Portable Sync Modal (shown whenever Vet sends Visit / Lab / Imaging / Prevention to Owner!)
   const [latestSyncPacketCode, setLatestSyncPacketCode] = useState<string | null>(null);
   const [latestSyncTitle, setLatestSyncTitle] = useState<string>("");
+  const [latestImagingPackage, setLatestImagingPackage] = useState<{
+    json: string;
+    fileName: string;
+  } | null>(null);
   const [copiedSyncCode, setCopiedSyncCode] = useState(false);
 
   // 2. Vet -> Owner Visit & Post-Visit Summary Form
@@ -396,6 +407,7 @@ export function VetWorkspaceView() {
       alsoSyncDiary
     );
 
+    setLatestImagingPackage(null);
     setLatestSyncTitle(`已傳送「${activePet.name}」就診紀錄與診後摘要給飼主端`);
     setLatestSyncPacketCode(syncCode);
     setVisitComplaint("");
@@ -572,6 +584,7 @@ export function VetWorkspaceView() {
       photoRef: pdfPreviewRef,
       metrics: currentStructuredMetrics,
     });
+    setLatestImagingPackage(null);
     setLatestSyncTitle(`已將「${activePet.name}」IDEXX 血檢報告（${currentStructuredMetrics.length} 項）上傳傳送給飼主端`);
     setLatestSyncPacketCode(syncCode);
   };
@@ -615,6 +628,7 @@ export function VetWorkspaceView() {
         sentByVet: true,
       },
     });
+    setLatestImagingPackage(null);
     setLatestSyncTitle(`已傳送「${vetPrevLabel.trim()}」預防保健紀錄給飼主端`);
     setLatestSyncPacketCode(syncCode);
     setVetPrevBatch("");
@@ -632,10 +646,10 @@ export function VetWorkspaceView() {
               Veterinary Clinical SaaS & Evidence Workspace
             </p>
             <h2 className="text-xl font-semibold tracking-tight">
-              獸醫師端診間工作台：醫病加好友 × PDF 血檢轉表格上傳 × 傳送診後摘要
+              獸醫師端診間工作台：醫病加好友 × PDF 血檢轉表格 × 影像報告傳輸 × 診後摘要
             </h2>
             <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
-              一站式完成飼主加好友綁定、IDEXX 血檢 PDF 自動轉表格（含掃描 PDF OCR 存本地表格）並上傳飼主、一鍵傳送就診紀錄與診後白話摘要，以及 JAVMA / JVIM 即時實證檢索。
+              一站式完成飼主加好友綁定、IDEXX 血檢 PDF 自動轉表格上傳、依日期與分類（CT／MRI／X光／超音波／外觀）建立影像報告傳送飼主、一鍵傳送診後白話摘要，以及 JAVMA / JVIM 即時實證檢索。
             </p>
           </div>
           <div className="rounded-xl bg-zinc-900 border border-zinc-800 p-3 text-xs space-y-2 min-w-[230px]">
@@ -702,14 +716,15 @@ export function VetWorkspaceView() {
           )}
         </div>
 
-        {/* 5 Vet Clinical Sub-Tabs */}
+        {/* 6 Vet Clinical Sub-Tabs */}
         <div className="flex flex-wrap gap-1.5 rounded-xl bg-slate-100 p-1.5 text-xs">
           {[
             { id: "friends_overview" as const, label: "1. 加好友＆急診交接", icon: Handshake },
             { id: "send_visit" as const, label: "2. 傳送就診紀錄＆診後摘要", icon: Send },
             { id: "pdf_labs" as const, label: "3. 血檢 PDF 轉表格＆上傳飼主", icon: FileSpreadsheet },
-            { id: "prevention_diary" as const, label: `4. 預防針・驅蟲＆日記 (${petDiaries.length})`, icon: Shield },
-            { id: "pubmed" as const, label: "5. PubMed 期刊實證檢索", icon: FlaskConical },
+            { id: "imaging_reports" as const, label: "4. 影像報告建立＆傳送飼主", icon: FolderOpen },
+            { id: "prevention_diary" as const, label: `5. 預防針・驅蟲＆日記 (${petDiaries.length})`, icon: Shield },
+            { id: "pubmed" as const, label: "6. PubMed 期刊實證檢索", icon: FlaskConical },
           ].map((t) => {
             const Icon = t.icon;
             const active = caseTab === t.id;
@@ -1318,7 +1333,25 @@ export function VetWorkspaceView() {
           </div>
         )}
 
-        {/* === TAB 4: VET PUSHES VACCINE/PARASITE RECORD & TWO-WAY DIARY REPLY === */}
+        {/* === TAB 4: VET IMAGING REPORTS (CT / MRI / X光 / 超音波 / 外觀) -> SEND TO OWNER === */}
+        {caseTab === "imaging_reports" && (
+          <ImagingReportsView
+            role="vet"
+            vetClinicName={vetClinicName}
+            vetDoctorName={vetDoctorName}
+            vetClinicCode={vetClinicCode}
+            onVetSyncReady={(payload: VetImagingSyncPayload) => {
+              setLatestSyncTitle(payload.title);
+              setLatestImagingPackage({
+                json: payload.portablePackageJson,
+                fileName: payload.downloadFileName,
+              });
+              setLatestSyncPacketCode(payload.syncCode);
+            }}
+          />
+        )}
+
+        {/* === TAB 5: VET PUSHES VACCINE/PARASITE RECORD & TWO-WAY DIARY REPLY === */}
         {caseTab === "prevention_diary" && (
           <div className="space-y-5 text-xs animate-fade">
             {activePet && (
@@ -1800,7 +1833,10 @@ export function VetWorkspaceView() {
       {/* Portable Cross-Phone Sync Packet Modal (PAWSYNC1.*) */}
       <Modal
         open={Boolean(latestSyncPacketCode)}
-        onClose={() => setLatestSyncPacketCode(null)}
+        onClose={() => {
+          setLatestSyncPacketCode(null);
+          setLatestImagingPackage(null);
+        }}
         title="已即時傳送給飼主端！"
         eyebrow="Real-Time & Cross-Device Delivery"
       >
@@ -1812,7 +1848,7 @@ export function VetWorkspaceView() {
                 {latestSyncTitle}
               </p>
               <p className="text-[11px] text-emerald-800">
-                同一瀏覽器／裝置切換至右上角「飼主端」即可立即查看（附未讀紅點提醒）；若飼主使用另一支獨立手機，請讓飼主掃描下方 QR 或點擊 LINE 連結一秒接收！
+                同一瀏覽器／裝置切換至右上角「飼主端 → 影像報告／日記・血檢」即可立即查看原圖與完整紀錄（附未讀紅點提醒）；若飼主使用另一支獨立手機，可掃描下方 QR、傳送 LINE 連結或傳送含原圖影像包！
               </p>
             </div>
 
@@ -1823,6 +1859,29 @@ export function VetWorkspaceView() {
                 label="跨手機傳送 QR"
               />
             </div>
+
+            {latestImagingPackage && (
+              <button
+                type="button"
+                onClick={() => {
+                  const blob = new Blob([latestImagingPackage.json], {
+                    type: "application/json;charset=utf-8",
+                  });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement("a");
+                  a.href = url;
+                  a.download = latestImagingPackage.fileName;
+                  document.body.appendChild(a);
+                  a.click();
+                  document.body.removeChild(a);
+                  URL.revokeObjectURL(url);
+                }}
+                className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-brand-300 bg-brand-50 py-2.5 font-semibold text-brand-900 hover:bg-brand-100 transition"
+              >
+                <Download className="h-3.5 w-3.5 text-brand-700" />
+                下載含高畫質原圖影像報告包 (.json) 供跨機傳送
+              </button>
+            )}
 
             <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2">
               <span className="flex-1 truncate font-mono text-[11px] text-slate-700 px-1">

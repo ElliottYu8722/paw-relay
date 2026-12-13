@@ -13,15 +13,27 @@ export function QrMark({
   label?: string;
 }) {
   const cells = useMemo(() => {
-    const qr = encode(text || "PAWRELAY", { ecc: "L" });
-    const marks: { x: number; y: number }[] = [];
-    qr.data.forEach((row, y) => {
-      row.forEach((on, x) => {
-        if (on) marks.push({ x, y });
+    try {
+      const qr = encode(text || "PAWRELAY", { ecc: "L" });
+      const marks: { x: number; y: number }[] = [];
+      qr.data.forEach((row, y) => {
+        row.forEach((on, x) => {
+          if (on) marks.push({ x, y });
+        });
       });
-    });
-    return { size: qr.size, marks };
+      return { size: qr.size, marks };
+    } catch {
+      return null;
+    }
   }, [text]);
+
+  if (!cells) {
+    return (
+      <div className="inline-flex max-w-[220px] items-center justify-center rounded-xl border border-slate-200 bg-slate-50 p-3 text-center text-[11px] leading-relaxed text-slate-500 shadow-hairline">
+        報告內容較多超過單張 QR 容量，請使用下方「複製同步碼」、LINE 連結或下載影像檔傳送
+      </div>
+    );
+  }
 
   return (
     <div className="inline-flex rounded-xl border border-slate-200 bg-white p-2.5 shadow-hairline">

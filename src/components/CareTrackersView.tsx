@@ -8,12 +8,14 @@ import {
   ArrowRight,
   Camera,
   Check,
+  Clock,
   Pencil,
   Play,
   Plus,
   Settings2,
   Square,
   Syringe,
+  Timer,
   Trash2,
   X,
 } from "lucide-react";
@@ -39,6 +41,14 @@ import { saveImageToDb } from "@/lib/imageDb";
 import { compressImageFile } from "@/lib/imageUtils";
 import { getLocalTime, getLocalToday, useAppStore } from "@/lib/store";
 import { CareTracker, TrackerMetricDef } from "@/types/pet";
+
+const DURATION_QUICK_PRESETS = [
+  { label: "約 30 秒", min: "0", sec: "30" },
+  { label: "約 1 分鐘", min: "1", sec: "0" },
+  { label: "約 2 分鐘", min: "2", sec: "0" },
+  { label: "約 3 分鐘", min: "3", sec: "0" },
+  { label: "≥ 5 分鐘（紅燈）", min: "5", sec: "0", urgent: true },
+];
 
 export function CareTrackersView() {
   const {
@@ -86,6 +96,7 @@ export function CareTrackersView() {
     "U-40 專用針筒" | "U-100 專用針筒" | "不適用（口服／外用）" | "皮下輸液套"
   >("不適用（口服／外用）");
   const [draftTreatSlots, setDraftTreatSlots] = useState("08:00 早, 20:00 晚");
+  const [draftCustomSlotTime, setDraftCustomSlotTime] = useState("12:00");
   const [draftTreatSites, setDraftTreatSites] = useState("不適用, 左肩胛, 右肩胛, 左側腹, 右側腹");
   const [draftAskFed, setDraftAskFed] = useState(false);
   const [draftRedFlags, setDraftRedFlags] = useState("");
@@ -104,7 +115,9 @@ export function CareTrackersView() {
   const [metricContext, setMetricContext] = useState("");
   const [metricNote, setMetricNote] = useState("");
 
-  // Treatment entry form
+  // Treatment entry form (with owner-selectable actual execution date & time!)
+  const [treatDate, setTreatDate] = useState(getLocalToday());
+  const [treatTime, setTreatTime] = useState(getLocalTime());
   const [treatSlot, setTreatSlot] = useState("");
   const [treatSubstance, setTreatSubstance] = useState("");
   const [treatDose, setTreatDose] = useState("");
@@ -112,28 +125,44 @@ export function CareTrackersView() {
   const [treatSite, setTreatSite] = useState("");
   const [treatFed, setTreatFed] = useState(true);
 
-  // Event + live stopwatch form
-  const [timerRunning, setTimerRunning] = useState(false);
-  const [elapsedSec, setElapsedSec] = useState(0);
+  // Seizure / Event primary manual time & duration inputs (replaces unrealistic primary stopwatch!)
+  const [eventDate, setEventDate] = useState(getLocalToday());
+  const [eventTime, setEventTime] = useState(getLocalTime());
+  const [durationMinInput, setDurationMinInput] = useState("1");
+  const [durationSecInput, setDurationSecInput] = useState("0");
   const [eventObs, setEventObs] = useState("");
   const [eventRecoveryMin, setEventRecoveryMin] = useState("");
   const [eventTrigger, setEventTrigger] = useState("");
   const [eventCluster, setEventCluster] = useState(false);
+
+  // Secondary optional helper stopwatch
+  const [timerRunning, setTimerRunning] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
 
   // Photo entry form
   const [photoNote, setPhotoNote] = useState("");
 
   useEffect(() => {
     if (!timerRunning) return;
-    const id = setInterval(() => setElapsedSec((s) => s + 1), 1000);
+    const id = setInterval(() => {
+      setElapsedSec((s) => {
+        const next = s + 1;
+        setDurationMinInput(String(Math.floor(next / 60)));
+        setDurationSecInput(String(next % 60));
+        return next;
+      });
+    }, 1000);
     return () => clearInterval(id);
   }, [timerRunning]);
 
-  // Sync treatment defaults when switching trackers
   useEffect(() => {
     if (!activeTracker) return;
     setCheckedRedFlags([]);
     setSelectedMetricKey(activeTracker.metricDefs[0]?.key || "");
+    setTreatDate(getLocalToday());
+    setTreatTime(getLocalTime());
+    setEventDate(getLocalToday());
+    setEventTime(getLocalTime());
     if (activeTracker.treatmentDef) {
       setTreatSlot(activeTracker.treatmentDef.slots[0] || "今日執行");
       setTreatSubstance(activeTracker.treatmentDef.defaultSubstance);
@@ -296,7 +325,7 @@ export function CareTrackersView() {
           defaultSubstance: draftTreatSubstance.trim() || "依院所處方",
           defaultDose: draftTreatDose.trim() || "依院所劑量",
           syringeSpec: draftSyringeSpec,
-          slots: slots.length ? slots : ["今日執行"],
+          slots: slots.length ? slots : ["08:00 早"],
           sites: sites.length ? sites : undefined,
           askFedBefore: draftAskFed,
           preventDuplicate: true,
@@ -381,14 +410,14 @@ export function CareTrackersView() {
 
   const handleLogTreatment = () => {
     if (!activeTracker) return;
-    const today = getLocalToday();
-    const time = getLocalTime();
+    const chosenDate = treatDate || getLocalToday();
+    const chosenTime = treatTime || getLocalTime();
     const res = addTrackerEntry({
       trackerId: activeTracker.id,
       petId: activePet.id,
-      date: today,
-      time,
-      timestamp: `${today} ${time}`,
+      date: chosenDate,
+      time: chosenTime,
+      timestamp: `${chosenDate} ${chosenTime}`,
       entryType: "treatment",
       treatmentSlot: treatSlot,
       substance: treatSubstance.trim() || "依院所處方",
@@ -406,11 +435,17 @@ export function CareTrackersView() {
     }
   };
 
+  const computedManualDurationSec = useMemo(() => {
+    const mins = Math.max(0, Number(durationMinInput) || 0);
+    const secs = Math.max(0, Number(durationSecInput) || 0);
+    return Math.round(mins * 60 + secs);
+  }, [durationMinInput, durationSecInput]);
+
   const handleLogEvent = () => {
     if (!activeTracker) return;
     setTimerRunning(false);
-    const today = getLocalToday();
-    const time = getLocalTime();
+    const chosenDate = eventDate || getLocalToday();
+    const chosenTime = eventTime || getLocalTime();
     const recMin =
       eventRecoveryMin.trim() !== "" && !Number.isNaN(Number(eventRecoveryMin))
         ? Number(eventRecoveryMin)
@@ -419,14 +454,14 @@ export function CareTrackersView() {
     addTrackerEntry({
       trackerId: activeTracker.id,
       petId: activePet.id,
-      date: today,
-      time,
-      timestamp: `${today} ${time}`,
+      date: chosenDate,
+      time: chosenTime,
+      timestamp: `${chosenDate} ${chosenTime}`,
       entryType: "event",
-      durationSec: elapsedSec > 0 ? elapsedSec : undefined,
+      durationSec: computedManualDurationSec > 0 ? computedManualDurationSec : undefined,
       recoveryMin: recMin,
       cluster24h: eventCluster,
-      note: eventObs.trim() || "已記錄事件觀察（飼主觀察，非診斷）",
+      note: eventObs.trim() || "已記錄發作／異常事件觀察（事後輸入發作時間與時長）",
       triggerNote: eventTrigger.trim() || undefined,
     });
     setElapsedSec(0);
@@ -475,6 +510,15 @@ export function CareTrackersView() {
     setShowTargetEditor(false);
   };
 
+  const formatDurationReadable = (sec?: number) => {
+    if (!sec) return "";
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    if (m === 0) return `持續 ${s} 秒`;
+    if (s === 0) return `持續 ${m} 分鐘`;
+    return `持續 ${m} 分 ${s} 秒`;
+  };
+
   return (
     <div className="space-y-5 animate-fade">
       <DisclaimerBanner compact label="照護追蹤計畫・目標值與處置劑量一律依獸醫師設定，系統不自行判定" />
@@ -490,7 +534,7 @@ export function CareTrackersView() {
               {activePet.name}・專屬長期照護與病程追蹤計畫
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              不限任何病種：可自由新增腫瘤團塊量測、腎病皮下輸液、心臟 SRR、糖尿病（口服／注射皆適用）、眼壓、癲癇或完全自訂項目。
+              支援癲癇發作時間與時長事後補登、飼主自選給藥／施打時間點、腫瘤量測、腎病皮下輸液、心臟 SRR 與糖尿病追蹤。
             </p>
           </div>
           <button
@@ -530,7 +574,7 @@ export function CareTrackersView() {
               尚未替 {activePet.name} 建立任何追蹤計畫
             </p>
             <p className="text-xs text-slate-500 max-w-md mx-auto">
-              可從常見臨床範本快速建立，或完全從零自訂您要追蹤的數值指標（如團塊公分數、呼吸次數、血壓、體重、外觀照片）。
+              可從常見臨床範本快速建立，或完全從零自訂您要追蹤的數值指標、發作時間紀錄與外觀照片。
             </p>
             <button
               onClick={openCreateBuilder}
@@ -560,7 +604,7 @@ export function CareTrackersView() {
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:text-slate-950 hover:border-slate-400 transition"
               >
                 <Pencil className="h-3.5 w-3.5" />
-                編輯計畫
+                編輯計畫與給藥時段
               </button>
               <button
                 onClick={() => {
@@ -698,7 +742,6 @@ export function CareTrackersView() {
                 </div>
               )}
 
-              {/* Metric Tabs */}
               <div className="flex flex-wrap gap-1.5">
                 {activeTracker.metricDefs.map((m) => (
                   <button
@@ -732,7 +775,7 @@ export function CareTrackersView() {
                             y1={activeMetricDef.targetLow}
                             y2={activeMetricDef.targetHigh}
                             fill="#10B981"
-                            fillOpacity={0.1}
+                            fillOpacity={0.14}
                           />
                         )}
                       {activeMetricDef.targetLow === undefined &&
@@ -767,7 +810,6 @@ export function CareTrackersView() {
                 </p>
               )}
 
-              {/* Record New Numeric Entry */}
               <div className="space-y-2.5 pt-3 border-t border-slate-100 text-xs">
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   {activeTracker.metricDefs.map((def) => (
@@ -792,14 +834,14 @@ export function CareTrackersView() {
                   <input
                     value={metricContext}
                     onChange={(e) => setMetricContext(e.target.value)}
-                    placeholder="量測條件（選填，例：餐前、院所都卜勒 #2 袖帶放鬆、游標卡尺）"
+                    placeholder="量測條件（選填，例：餐前、熟睡中、游標卡尺）"
                     className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
                   />
                   <div className="flex gap-2">
                     <input
                       value={metricNote}
                       onChange={(e) => setMetricNote(e.target.value)}
-                      placeholder="補充備註（例：眼底檢查結果、外觀質地）"
+                      placeholder="補充備註（選填）"
                       className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
                     />
                     <button
@@ -812,7 +854,6 @@ export function CareTrackersView() {
                 </div>
               </div>
 
-              {/* Recent Numeric Records Table */}
               {metricEntriesAsc.length > 0 && (
                 <div className="divide-y divide-slate-100 rounded-xl border border-slate-200/80 overflow-hidden text-xs">
                   {metricEntriesAsc
@@ -854,16 +895,16 @@ export function CareTrackersView() {
             </section>
           )}
 
-          {/* MODULE 2: TREATMENT / INTERVENTION EXECUTION (Oral / U-40 / U-100 / SubQ Fluids) */}
+          {/* MODULE 2: TREATMENT / INTERVENTION EXECUTION (WITH OWNER-SELECTABLE DOSE TIME!) */}
           {activeTracker.modules.treatment && activeTracker.treatmentDef && (
             <section className="rounded-2xl bg-white border border-slate-200/80 p-5 shadow-hairline space-y-3.5">
               <div>
                 <h4 className="text-sm font-semibold text-slate-950 flex items-center gap-1.5">
                   <Syringe className="h-4 w-4 text-brand-700" strokeWidth={1.75} />
-                  {activeTracker.treatmentDef.label}（支援防重複執行警示）
+                  {activeTracker.treatmentDef.label}（由飼主自由選擇給藥／施打時間點＋防重複警示）
                 </h4>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  可自由切換口服藥（不需針筒）、U-40 針筒、U-100 針筒或皮下輸液；劑量一律依院所處方，漏執行切勿自行加倍。
+                  支援自選實際給藥時間點與排定時段；漏執行切勿自行加倍補打或補吃。
                 </p>
               </div>
 
@@ -892,18 +933,34 @@ export function CareTrackersView() {
                 </select>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
                 <select
                   value={treatSlot}
                   onChange={(e) => setTreatSlot(e.target.value)}
-                  className="rounded-lg border border-slate-200 bg-slate-50 p-2"
+                  className="rounded-lg border border-slate-200 bg-slate-50 p-2 font-medium"
                 >
                   {activeTracker.treatmentDef.slots.map((s) => (
                     <option key={s} value={s}>
-                      時段：{s}
+                      班表：{s}
                     </option>
                   ))}
                 </select>
+
+                {/* Owner-selectable execution date & time */}
+                <input
+                  type="date"
+                  value={treatDate}
+                  onChange={(e) => setTreatDate(e.target.value)}
+                  title="給藥日期"
+                  className="rounded-lg border border-slate-200 bg-slate-50 p-2 tabular-nums"
+                />
+                <input
+                  type="time"
+                  value={treatTime}
+                  onChange={(e) => setTreatTime(e.target.value)}
+                  title="實際給藥時間點（飼主自選）"
+                  className="rounded-lg border border-slate-200 bg-slate-50 p-2 font-semibold tabular-nums"
+                />
 
                 {activeTracker.treatmentDef.sites && activeTracker.treatmentDef.sites.length > 0 && (
                   <select
@@ -919,24 +976,25 @@ export function CareTrackersView() {
                   </select>
                 )}
 
-                {activeTracker.treatmentDef.askFedBefore && (
-                  <label className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 cursor-pointer text-slate-700">
-                    <input
-                      type="checkbox"
-                      checked={treatFed}
-                      onChange={(e) => setTreatFed(e.target.checked)}
-                    />
-                    執行前已進食
-                  </label>
-                )}
-
                 <button
                   onClick={handleLogTreatment}
-                  className="rounded-lg bg-brand-700 px-3 py-2 font-semibold text-white hover:bg-brand-800"
+                  className="rounded-lg bg-brand-700 px-3 py-2 font-semibold text-white hover:bg-brand-800 col-span-2 sm:col-span-1"
                 >
-                  登錄本次執行
+                  依選定時間登錄
                 </button>
               </div>
+
+              {activeTracker.treatmentDef.askFedBefore && (
+                <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={treatFed}
+                    onChange={(e) => setTreatFed(e.target.checked)}
+                    className="rounded border-slate-300"
+                  />
+                  確認執行處置前毛孩已正常進食
+                </label>
+              )}
 
               {treatmentEntries.length > 0 && (
                 <div className="space-y-1.5 pt-2">
@@ -953,7 +1011,7 @@ export function CareTrackersView() {
                       </span>
                       <div className="flex items-center gap-2 text-slate-500">
                         <span>
-                          {e.recordedBy} 於 {e.time}
+                          {e.recordedBy} 實際給藥 {e.time}
                         </span>
                         <button
                           onClick={() => deleteTrackerEntry(e.id)}
@@ -969,81 +1027,211 @@ export function CareTrackersView() {
             </section>
           )}
 
-          {/* MODULE 3: EVENT LOG & OPTIONAL STOPWATCH (ZERO FABRICATED RECOVERY TIMES!) */}
+          {/* MODULE 3: SEIZURE / EVENT LOG — PRACTICAL MANUAL OCCURRENCE TIME & DURATION INPUT FIRST! */}
           {activeTracker.modules.events && (
             <section className="space-y-4">
-              <div className="rounded-2xl bg-zinc-950 border border-zinc-800 p-5 sm:p-6 text-white shadow-elevated space-y-4">
-                <div className="flex items-center justify-between gap-4">
+              <div className="rounded-2xl bg-white border border-slate-200/90 p-5 sm:p-6 shadow-hairline space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                      Event Timer & Log ・ 發作／異常事件輔助計時器
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-700">
+                      Seizure & Event Time Log
                     </p>
-                    <div className="mt-1.5 text-4xl font-semibold font-mono tracking-tight tabular-nums">
-                      {String(Math.floor(elapsedSec / 60)).padStart(2, "0")}:
-                      {String(elapsedSec % 60).padStart(2, "0")}
-                    </div>
+                    <h4 className="text-base font-semibold text-slate-950 mt-0.5 flex items-center gap-1.5">
+                      <Clock className="h-4 w-4 text-brand-700" />
+                      癲癇發作／異常事件時間與持續時長登錄（安撫毛孩後事後填寫即可）
+                    </h4>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      發作當下請優先保護毛孩頭部避免撞擊並錄影，無須急著開手機按碼錶；事後直接輸入<strong>發作時間點</strong>與<strong>估算持續分／秒</strong>即可。
+                    </p>
                   </div>
-                  <button
-                    onClick={() => setTimerRunning((r) => !r)}
-                    className={`h-12 w-12 rounded-xl flex items-center justify-center transition ${
-                      timerRunning ? "bg-rose-600 hover:bg-rose-700" : "bg-brand-600 hover:bg-brand-500"
-                    }`}
-                  >
-                    {timerRunning ? <Square className="h-5 w-5" /> : <Play className="h-5 w-5 ml-0.5" />}
-                  </button>
                 </div>
 
-                {elapsedSec >= 300 && (
-                  <div className="rounded-lg bg-rose-600 px-3.5 py-2 text-xs font-semibold">
-                    已持續達 5 分鐘警戒門檻，請立即聯絡獸醫師或前往 24H 急診院所。
+                {/* Primary Practical Inputs: Date + Occurrence Time + Duration (Minutes & Seconds + Quick Presets) */}
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3.5 text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">發作日期</label>
+                      <input
+                        type="date"
+                        value={eventDate}
+                        onChange={(e) => setEventDate(e.target.value)}
+                        className="w-full rounded-lg border border-slate-200 bg-white p-2 tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        發作發生時間點
+                      </label>
+                      <input
+                        type="time"
+                        value={eventTime}
+                        onChange={(e) => setEventTime(e.target.value)}
+                        className="w-full rounded-lg border border-slate-200 bg-white p-2 font-semibold tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        持續時間（分鐘）
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="180"
+                        value={durationMinInput}
+                        onChange={(e) => setDurationMinInput(e.target.value)}
+                        placeholder="分"
+                        className="w-full rounded-lg border border-slate-200 bg-white p-2 font-semibold tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        持續時間（秒數）
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="59"
+                        value={durationSecInput}
+                        onChange={(e) => setDurationSecInput(e.target.value)}
+                        placeholder="秒"
+                        className="w-full rounded-lg border border-slate-200 bg-white p-2 font-semibold tabular-nums"
+                      />
+                    </div>
                   </div>
-                )}
 
+                  {/* Quick Duration Chips */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] text-slate-500 mr-1">常見發作時長快選：</span>
+                    {DURATION_QUICK_PRESETS.map((p) => {
+                      const active =
+                        durationMinInput === p.min && durationSecInput === p.sec;
+                      return (
+                        <button
+                          key={p.label}
+                          type="button"
+                          onClick={() => {
+                            setDurationMinInput(p.min);
+                            setDurationSecInput(p.sec);
+                          }}
+                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                            active
+                              ? p.urgent
+                                ? "bg-rose-600 text-white border-rose-600"
+                                : "bg-slate-900 text-white border-slate-900"
+                              : p.urgent
+                              ? "bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100"
+                              : "bg-white text-slate-700 border-slate-200 hover:border-slate-300"
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {computedManualDurationSec >= 300 && (
+                    <div className="rounded-xl bg-rose-600 px-3.5 py-2.5 text-xs font-semibold text-white flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        單次發作持續達 5 分鐘以上屬神經急診紅燈（癲癇重積風險），請立即聯絡獸醫師或前往 24H 急診！
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setOwnerTab("triage")}
+                        className="rounded-lg bg-white px-2.5 py-1 text-[11px] font-bold text-rose-700"
+                      >
+                        開啟急診交接單
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Observation, Recovery & Trigger Fields */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
                   <input
                     value={eventObs}
                     onChange={(e) => setEventObs(e.target.value)}
-                    placeholder="外觀觀察（例如：側倒抽動、咳嗽、嘔吐）..."
-                    className="rounded-lg bg-zinc-900 border border-zinc-800 px-3 py-2 text-white placeholder:text-zinc-500"
+                    placeholder="發作外觀觀察（例：側倒、四肢划水抽動、流涎、失禁）"
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
                   />
                   <input
                     type="number"
                     min="0"
                     value={eventRecoveryMin}
                     onChange={(e) => setEventRecoveryMin(e.target.value)}
-                    placeholder="恢復時間（分鐘，選填，未填不預設）"
-                    className="rounded-lg bg-zinc-900 border border-zinc-800 px-3 py-2 text-white placeholder:text-zinc-500 tabular-nums"
+                    placeholder="發作後恢復清醒時間（分鐘，選填）"
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 tabular-nums"
                   />
                   <input
                     value={eventTrigger}
                     onChange={(e) => setEventTrigger(e.target.value)}
-                    placeholder="可能誘因（選填，如漏藥、化療後第 2 天）"
-                    className="rounded-lg bg-zinc-900 border border-zinc-800 px-3 py-2 text-white placeholder:text-zinc-500"
+                    placeholder="可能誘因（選填，如鞭炮受驚、延遲給藥）"
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
                   />
                 </div>
-                <div className="flex items-center justify-between gap-2 rounded-lg bg-zinc-900 border border-zinc-800 px-3 py-2 text-xs">
-                  <label className="flex items-center gap-1.5 cursor-pointer text-zinc-300">
+
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 border border-slate-200/80 px-3.5 py-2.5 text-xs">
+                  <label className="flex items-center gap-2 cursor-pointer font-medium text-slate-700">
                     <input
                       type="checkbox"
                       checked={eventCluster}
                       onChange={(e) => setEventCluster(e.target.checked)}
+                      className="rounded border-slate-300"
                     />
-                    24 小時內多次發生（叢集）
+                    24 小時內發生 ≥ 2 次（叢集性發作警訊）
                   </label>
                   <button
+                    type="button"
                     onClick={handleLogEvent}
-                    className="rounded-md bg-white px-3.5 py-1.5 font-semibold text-zinc-950 hover:bg-zinc-200 transition"
+                    className="rounded-lg bg-slate-900 px-4 py-2 font-semibold text-white hover:bg-slate-800 transition"
                   >
-                    儲存事件日誌
+                    儲存發作時間與時長紀錄
                   </button>
                 </div>
+
+                {/* Optional Collapsed Helper Stopwatch */}
+                <details className="rounded-xl border border-dashed border-slate-200 bg-slate-50/40 px-3.5 py-2.5 text-xs">
+                  <summary className="cursor-pointer text-slate-500 font-medium inline-flex items-center gap-1.5">
+                    <Timer className="h-3.5 w-3.5 text-slate-400" />
+                    輔助碼錶（選用：若正好有多餘家人可協助計時，停止後會自動填入上方分／秒）
+                  </summary>
+                  <div className="mt-2.5 flex items-center justify-between gap-3 pt-2 border-t border-slate-200/60">
+                    <span className="text-xl font-mono font-semibold text-slate-900 tabular-nums">
+                      {String(Math.floor(elapsedSec / 60)).padStart(2, "0")}:
+                      {String(elapsedSec % 60).padStart(2, "0")}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setTimerRunning((r) => !r)}
+                        className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 font-semibold text-white transition ${
+                          timerRunning ? "bg-rose-600" : "bg-brand-700"
+                        }`}
+                      >
+                        {timerRunning ? <Square className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                        {timerRunning ? "停止並帶入時長" : "開始輔助計時"}
+                      </button>
+                      {elapsedSec > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTimerRunning(false);
+                            setElapsedSec(0);
+                          }}
+                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-slate-600"
+                        >
+                          歸零
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </details>
               </div>
 
               {eventEntries.length > 0 && (
                 <div className="rounded-2xl bg-white border border-slate-200/80 p-5 shadow-hairline space-y-4">
                   <h4 className="text-sm font-semibold text-slate-950 flex items-center gap-1.5">
                     <Activity className="h-4 w-4 text-brand-700" />
-                    歷史事件紀錄
+                    歷史發作時間軸與持續時長統計
                   </h4>
                   {eventEntries.some((e) => e.durationSec) && (
                     <div className="h-40 w-full">
@@ -1054,7 +1242,7 @@ export function CareTrackersView() {
                           <YAxis tick={{ fontSize: 11, fill: "#64748B" }} />
                           <Tooltip
                             contentStyle={{ borderRadius: 10, border: "1px solid #E2E8F0", fontSize: 12 }}
-                            formatter={(v: number) => [`${v} 秒`, "持續時間"]}
+                            formatter={(v: number) => [`${v} 秒`, "發作持續秒數"]}
                           />
                           <Bar dataKey="durationSec" fill="#0F766E" radius={[6, 6, 0, 0]} />
                         </BarChart>
@@ -1067,8 +1255,8 @@ export function CareTrackersView() {
                         <div className="space-y-1">
                           <div className="font-semibold text-slate-900 tabular-nums">
                             {ev.timestamp}
-                            {ev.durationSec ? `・持續 ${ev.durationSec} 秒` : ""}
-                            {ev.recoveryMin !== undefined ? `・恢復約 ${ev.recoveryMin} 分鐘` : ""}
+                            {ev.durationSec ? ` ・ ${formatDurationReadable(ev.durationSec)}` : ""}
+                            {ev.recoveryMin !== undefined ? ` ・ 恢復約 ${ev.recoveryMin} 分鐘` : ""}
                             {ev.cluster24h && (
                               <span className="ml-2 rounded bg-rose-50 border border-rose-200 px-1.5 py-0.5 text-[10px] text-rose-700">
                                 24h 叢集
@@ -1094,7 +1282,7 @@ export function CareTrackersView() {
             </section>
           )}
 
-          {/* MODULE 4: APPEARANCE PHOTO TIMELINE (IndexedDB backed) */}
+          {/* MODULE 4: APPEARANCE PHOTO TIMELINE */}
           {activeTracker.modules.photos && (
             <section className="rounded-2xl bg-white border border-slate-200/80 p-5 shadow-hairline space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1104,7 +1292,7 @@ export function CareTrackersView() {
                     外觀照片比對時間軸（團塊／眼部／傷口）
                   </h4>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    圖片安全存於本機 IndexedDB（不佔 5MB 快取），點擊任一張可放大比對前後變化。
+                    圖片安全存於本機 IndexedDB，點擊任一張可放大比對前後變化。
                   </p>
                 </div>
               </div>
@@ -1180,7 +1368,7 @@ export function CareTrackersView() {
             ? "Edit Care Tracker / 修改追蹤計畫設定"
             : builderStep === "templates"
             ? "Step 1 / 選擇範本或從零建立"
-            : "Step 2 / 自訂您的追蹤指標與模組"
+            : "Step 2 / 自訂您的追蹤指標與給藥時段"
         }
         title={editingTrackerId ? "編輯照護追蹤計畫" : "建立專屬照護追蹤計畫"}
         asForm={Boolean(editingTrackerId || builderStep === "customize")}
@@ -1244,295 +1432,296 @@ export function CareTrackersView() {
           </div>
         ) : (
           <div className="space-y-4 text-xs">
-                {editingTrackerId && (
-                  <p className="rounded-lg bg-slate-50 border border-slate-200/80 px-3 py-2 text-[11px] text-slate-600">
-                    修改計畫設定會完整保留此計畫下所有已登錄的歷史數值、處置、事件與外觀照片。
-                  </p>
-                )}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="sm:col-span-2">
+                <label className="block font-medium text-slate-700 mb-1">計畫名稱 *</label>
+                <input
+                  required
+                  value={draftTitle}
+                  onChange={(e) => setDraftTitle(e.target.value)}
+                  placeholder="例：癲癇發作與抗癲癇藥追蹤、CKD 照護、心臟 SRR..."
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 focus:bg-white focus:border-brand-700 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">科別／分類標籤</label>
+                <input
+                  value={draftTag}
+                  onChange={(e) => setDraftTag(e.target.value)}
+                  placeholder="例：神經科、內科"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 focus:bg-white focus:border-brand-700 focus:outline-none"
+                />
+              </div>
+            </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  <div className="sm:col-span-2">
-                    <label className="block font-medium text-slate-700 mb-1">計畫名稱 *</label>
+            <div>
+              <label className="block font-medium text-slate-700 mb-1">計畫描述（選填）</label>
+              <input
+                value={draftDesc}
+                onChange={(e) => setDraftDesc(e.target.value)}
+                placeholder="簡述觀察重點或醫囑備註..."
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 focus:bg-white focus:border-brand-700 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block font-medium text-slate-700 mb-1.5">要啟用哪些追蹤功能模組？</label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {[
+                  { k: "metrics" as const, label: "數值曲線（自訂單位與目標線）" },
+                  { k: "treatment" as const, label: "處置執行（飼主自選給藥時間點）" },
+                  { k: "events" as const, label: "癲癇／事件時間與持續時長登錄" },
+                  { k: "photos" as const, label: "外觀照片時間軸（傷口／團塊比對）" },
+                ].map((mod) => (
+                  <label
+                    key={mod.k}
+                    className={`flex items-center gap-2 rounded-lg border p-2.5 cursor-pointer ${
+                      draftModules[mod.k]
+                        ? "border-slate-900 bg-slate-50 font-semibold text-slate-900"
+                        : "border-slate-200 text-slate-600"
+                    }`}
+                  >
                     <input
-                      required
-                      value={draftTitle}
-                      onChange={(e) => setDraftTitle(e.target.value)}
-                      placeholder="例：左頸部團塊追蹤、CKD 照護、心臟 SRR..."
-                      className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 focus:bg-white focus:border-brand-700 focus:outline-none"
+                      type="checkbox"
+                      checked={draftModules[mod.k]}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setDraftModules((prev) => ({ ...prev, [mod.k]: checked }));
+                        if (mod.k === "metrics" && checked && draftMetrics.length === 0) {
+                          setDraftMetrics([{ key: `m-${Date.now()}`, label: "", unit: "" }]);
+                        }
+                      }}
+                    />
+                    {mod.label}
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            {draftModules.metrics && (
+              <div className="space-y-2 rounded-xl bg-slate-50 border border-slate-200/80 p-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-900">自訂數值指標、單位與目標上下限</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDraftMetrics((prev) => [
+                        ...prev,
+                        {
+                          key: `m-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                          label: "",
+                          unit: "",
+                        },
+                      ])
+                    }
+                    className="text-brand-700 font-semibold hover:underline"
+                  >
+                    + 新增一項指標
+                  </button>
+                </div>
+                {draftMetrics.map((m, idx) => (
+                  <div
+                    key={m.key}
+                    className="grid grid-cols-12 sm:grid-cols-[1fr_72px_86px_86px_28px] gap-1.5 items-center"
+                  >
+                    <input
+                      value={m.label}
+                      onChange={(e) =>
+                        setDraftMetrics((prev) =>
+                          prev.map((x, i) => (i === idx ? { ...x, label: e.target.value } : x))
+                        )
+                      }
+                      placeholder="指標名（如血糖）"
+                      className="col-span-6 sm:col-span-1 rounded border border-slate-200 bg-white px-2 py-1.5 min-w-0"
+                    />
+                    <input
+                      value={m.unit}
+                      onChange={(e) =>
+                        setDraftMetrics((prev) =>
+                          prev.map((x, i) => (i === idx ? { ...x, unit: e.target.value } : x))
+                        )
+                      }
+                      placeholder="單位"
+                      className="col-span-5 sm:col-span-1 rounded border border-slate-200 bg-white px-2 py-1.5 min-w-0"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setDraftMetrics((prev) => prev.filter((_, i) => i !== idx))}
+                      className="col-span-1 sm:hidden flex justify-center text-slate-400 hover:text-rose-600"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={m.targetLow ?? ""}
+                      onChange={(e) =>
+                        setDraftMetrics((prev) =>
+                          prev.map((x, i) =>
+                            i === idx
+                              ? {
+                                  ...x,
+                                  targetLow:
+                                    e.target.value !== "" ? Number(e.target.value) : undefined,
+                                }
+                              : x
+                          )
+                        )
+                      }
+                      placeholder="下限"
+                      className="col-span-6 sm:col-span-1 rounded border border-slate-200 bg-white px-2 py-1.5 tabular-nums min-w-0"
+                    />
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={m.targetHigh ?? ""}
+                      onChange={(e) =>
+                        setDraftMetrics((prev) =>
+                          prev.map((x, i) =>
+                            i === idx
+                              ? {
+                                  ...x,
+                                  targetHigh:
+                                    e.target.value !== "" ? Number(e.target.value) : undefined,
+                                }
+                              : x
+                          )
+                        )
+                      }
+                      placeholder="上限"
+                      className="col-span-6 sm:col-span-1 rounded border border-slate-200 bg-white px-2 py-1.5 tabular-nums min-w-0"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setDraftMetrics((prev) => prev.filter((_, i) => i !== idx))}
+                      className="hidden sm:flex justify-center text-slate-400 hover:text-rose-600"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {draftModules.treatment && (
+              <div className="space-y-2.5 rounded-xl bg-slate-50 border border-slate-200/80 p-3.5">
+                <span className="font-semibold text-slate-900 block">
+                  處置／給藥時間點設定（飼主可自選時間點加入）
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[10px] text-slate-500 mb-1">處置名稱</label>
+                    <input
+                      value={draftTreatLabel}
+                      onChange={(e) => setDraftTreatLabel(e.target.value)}
+                      placeholder="如：抗癲癇口服藥、長效胰島素注射"
+                      className="w-full rounded border border-slate-200 bg-white px-2.5 py-1.5"
                     />
                   </div>
                   <div>
-                    <label className="block font-medium text-slate-700 mb-1">科別／分類標籤</label>
+                    <label className="block text-[10px] text-slate-500 mb-1">處置規格</label>
+                    <select
+                      value={draftSyringeSpec}
+                      onChange={(e) =>
+                        setDraftSyringeSpec(e.target.value as typeof draftSyringeSpec)
+                      }
+                      className="w-full rounded border border-slate-200 bg-white px-2.5 py-1.5"
+                    >
+                      <option value="不適用（口服／外用）">不適用（口服／外用）</option>
+                      <option value="U-40 專用針筒">U-40 專用針筒</option>
+                      <option value="U-100 專用針筒">U-100 專用針筒</option>
+                      <option value="皮下輸液套">皮下輸液套</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-500 mb-1">預設藥品名稱</label>
                     <input
-                      value={draftTag}
-                      onChange={(e) => setDraftTag(e.target.value)}
-                      placeholder="例：腫瘤、內科"
-                      className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 focus:bg-white focus:border-brand-700 focus:outline-none"
+                      value={draftTreatSubstance}
+                      onChange={(e) => setDraftTreatSubstance(e.target.value)}
+                      placeholder="依院所處方填寫"
+                      className="w-full rounded border border-slate-200 bg-white px-2.5 py-1.5"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-500 mb-1">預設劑量</label>
+                    <input
+                      value={draftTreatDose}
+                      onChange={(e) => setDraftTreatDose(e.target.value)}
+                      placeholder="依醫囑填寫"
+                      className="w-full rounded border border-slate-200 bg-white px-2.5 py-1.5"
                     />
                   </div>
                 </div>
 
-                <div>
-                  <label className="block font-medium text-slate-700 mb-1">計畫描述（選填）</label>
-                  <input
-                    value={draftDesc}
-                    onChange={(e) => setDraftDesc(e.target.value)}
-                    placeholder="簡述此追蹤計畫的觀察重點、量測方式或醫囑備註..."
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 focus:bg-white focus:border-brand-700 focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-medium text-slate-700 mb-1.5">要啟用哪些追蹤功能模組？</label>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {[
-                      { k: "metrics" as const, label: "數值曲線（自訂單位與目標線）" },
-                      { k: "treatment" as const, label: "處置執行（口服／注射／輸液防重複）" },
-                      { k: "events" as const, label: "事件與計時器（發作／咳嗽／嘔吐）" },
-                      { k: "photos" as const, label: "外觀照片時間軸（傷口／團塊比對）" },
-                    ].map((mod) => (
-                      <label
-                        key={mod.k}
-                        className={`flex items-center gap-2 rounded-lg border p-2.5 cursor-pointer ${
-                          draftModules[mod.k]
-                            ? "border-slate-900 bg-slate-50 font-semibold text-slate-900"
-                            : "border-slate-200 text-slate-600"
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={draftModules[mod.k]}
-                          onChange={(e) => {
-                            const checked = e.target.checked;
-                            setDraftModules((prev) => ({ ...prev, [mod.k]: checked }));
-                            if (mod.k === "metrics" && checked && draftMetrics.length === 0) {
-                              setDraftMetrics([
-                                { key: `m-${Date.now()}`, label: "", unit: "" },
-                              ]);
-                            }
-                          }}
-                        />
-                        {mod.label}
-                      </label>
-                    ))}
-                  </div>
-                </div>
-
-                {draftModules.metrics && (
-                  <div className="space-y-2 rounded-xl bg-slate-50 border border-slate-200/80 p-3.5">
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold text-slate-900">自訂數值指標、單位與目標上下限</span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setDraftMetrics((prev) => [
-                            ...prev,
-                            {
-                              key: `m-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-                              label: "",
-                              unit: "",
-                            },
-                          ])
-                        }
-                        className="text-brand-700 font-semibold hover:underline"
-                      >
-                        + 新增一項指標
-                      </button>
-                    </div>
-                    {draftMetrics.length > 0 && (
-                      <div className="hidden sm:grid sm:grid-cols-[1fr_72px_86px_86px_28px] gap-1.5 px-0.5 text-[10px] font-medium text-slate-400">
-                        <span>指標名稱</span>
-                        <span>單位</span>
-                        <span>目標下限</span>
-                        <span>目標上限</span>
-                        <span className="text-center">刪</span>
-                      </div>
-                    )}
-                    {draftMetrics.length === 0 ? (
-                      <p className="text-[11px] text-slate-400 py-1">
-                        尚未設定數值指標，點擊右上角「+ 新增一項指標」加入。
-                      </p>
-                    ) : (
-                      draftMetrics.map((m, idx) => (
-                        <div
-                          key={m.key}
-                          className="grid grid-cols-12 sm:grid-cols-[1fr_72px_86px_86px_28px] gap-1.5 items-center rounded-lg bg-white border border-slate-200/80 p-2 sm:p-0 sm:bg-transparent sm:border-0"
-                        >
-                          <input
-                            value={m.label}
-                            onChange={(e) =>
-                              setDraftMetrics((prev) =>
-                                prev.map((x, i) => (i === idx ? { ...x, label: e.target.value } : x))
-                              )
-                            }
-                            placeholder="指標名（如血糖、團塊長）"
-                            className="col-span-6 sm:col-span-1 rounded border border-slate-200 bg-white px-2 py-1.5 min-w-0"
-                          />
-                          <input
-                            value={m.unit}
-                            onChange={(e) =>
-                              setDraftMetrics((prev) =>
-                                prev.map((x, i) => (i === idx ? { ...x, unit: e.target.value } : x))
-                              )
-                            }
-                            placeholder="單位"
-                            className="col-span-5 sm:col-span-1 rounded border border-slate-200 bg-white px-2 py-1.5 min-w-0"
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setDraftMetrics((prev) => prev.filter((_, i) => i !== idx))
-                            }
-                            title="刪除此指標"
-                            className="col-span-1 sm:hidden flex justify-center text-slate-400 hover:text-rose-600"
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </button>
-                          <input
-                            type="number"
-                            step="0.1"
-                            value={m.targetLow ?? ""}
-                            onChange={(e) =>
-                              setDraftMetrics((prev) =>
-                                prev.map((x, i) =>
-                                  i === idx
-                                    ? {
-                                        ...x,
-                                        targetLow:
-                                          e.target.value !== "" ? Number(e.target.value) : undefined,
-                                      }
-                                    : x
-                                )
-                              )
-                            }
-                            placeholder="下限(選填)"
-                            className="col-span-6 sm:col-span-1 rounded border border-slate-200 bg-white px-2 py-1.5 tabular-nums min-w-0"
-                          />
-                          <input
-                            type="number"
-                            step="0.1"
-                            value={m.targetHigh ?? ""}
-                            onChange={(e) =>
-                              setDraftMetrics((prev) =>
-                                prev.map((x, i) =>
-                                  i === idx
-                                    ? {
-                                        ...x,
-                                        targetHigh:
-                                          e.target.value !== "" ? Number(e.target.value) : undefined,
-                                      }
-                                    : x
-                                )
-                              )
-                            }
-                            placeholder="上限(選填)"
-                            className="col-span-6 sm:col-span-1 rounded border border-slate-200 bg-white px-2 py-1.5 tabular-nums min-w-0"
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setDraftMetrics((prev) => prev.filter((_, i) => i !== idx))
-                            }
-                            title="刪除此指標"
-                            className="hidden sm:flex justify-center text-slate-400 hover:text-rose-600"
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                )}
-
-                {draftModules.treatment && (
-                  <div className="space-y-2.5 rounded-xl bg-slate-50 border border-slate-200/80 p-3.5">
-                    <span className="font-semibold text-slate-900 block">處置／治療設定</span>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <div>
-                        <label className="block text-[10px] text-slate-500 mb-1">處置名稱</label>
-                        <input
-                          value={draftTreatLabel}
-                          onChange={(e) => setDraftTreatLabel(e.target.value)}
-                          placeholder="如：長效胰島素注射、皮下輸液、口服藥"
-                          className="w-full rounded border border-slate-200 bg-white px-2.5 py-1.5"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] text-slate-500 mb-1">處置規格</label>
-                        <select
-                          value={draftSyringeSpec}
-                          onChange={(e) =>
-                            setDraftSyringeSpec(e.target.value as typeof draftSyringeSpec)
-                          }
-                          className="w-full rounded border border-slate-200 bg-white px-2.5 py-1.5"
-                        >
-                          <option value="不適用（口服／外用）">不適用（口服／外用）</option>
-                          <option value="U-40 專用針筒">U-40 專用針筒</option>
-                          <option value="U-100 專用針筒">U-100 專用針筒</option>
-                          <option value="皮下輸液套">皮下輸液套</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-[10px] text-slate-500 mb-1">預設藥品／輸液名稱</label>
-                        <input
-                          value={draftTreatSubstance}
-                          onChange={(e) => setDraftTreatSubstance(e.target.value)}
-                          placeholder="依院所處方填寫（選填）"
-                          className="w-full rounded border border-slate-200 bg-white px-2.5 py-1.5"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] text-slate-500 mb-1">預設處方劑量／量</label>
-                        <input
-                          value={draftTreatDose}
-                          onChange={(e) => setDraftTreatDose(e.target.value)}
-                          placeholder="依醫囑填寫（選填）"
-                          className="w-full rounded border border-slate-200 bg-white px-2.5 py-1.5"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] text-slate-500 mb-1">給藥／執行時段（逗號分隔）</label>
-                        <input
-                          value={draftTreatSlots}
-                          onChange={(e) => setDraftTreatSlots(e.target.value)}
-                          placeholder="例：08:00 早, 20:00 晚"
-                          className="w-full rounded border border-slate-200 bg-white px-2.5 py-1.5"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] text-slate-500 mb-1">部位輪替（逗號分隔，口服可留空）</label>
-                        <input
-                          value={draftTreatSites}
-                          onChange={(e) => setDraftTreatSites(e.target.value)}
-                          placeholder="例：左肩胛, 右肩胛, 左側腹, 右側腹"
-                          className="w-full rounded border border-slate-200 bg-white px-2.5 py-1.5"
-                        />
-                      </div>
-                    </div>
-                    <label className="inline-flex items-center gap-2 text-slate-700 cursor-pointer pt-1">
-                      <input
-                        type="checkbox"
-                        checked={draftAskFed}
-                        onChange={(e) => setDraftAskFed(e.target.checked)}
-                        className="rounded border-slate-300"
-                      />
-                      執行處置前詢問是否已進食（適用於胰島素或須飯後給藥之處置）
-                    </label>
-                  </div>
-                )}
-
-                <div>
-                  <label className="block font-medium text-slate-700 mb-1">
-                    自訂紅燈警戒清單（每行一項，勾選時將提醒改走急診，選填）
+                {/* Owner-selectable time picker to append slot */}
+                <div className="space-y-1.5">
+                  <label className="block text-[10px] text-slate-500">
+                    給藥／執行時間點（可用下方時間選擇器自訂加入，或逗號分隔編輯）
                   </label>
-                  <textarea
-                    rows={3}
-                    value={draftRedFlags}
-                    onChange={(e) => setDraftRedFlags(e.target.value)}
-                    placeholder="每行輸入一項獸醫師交代須立即就醫之警訊..."
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 focus:bg-white focus:border-brand-700 focus:outline-none"
+                  <div className="flex gap-2">
+                    <input
+                      type="time"
+                      value={draftCustomSlotTime}
+                      onChange={(e) => setDraftCustomSlotTime(e.target.value)}
+                      className="rounded border border-slate-200 bg-white px-2 py-1.5 font-semibold tabular-nums"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!draftCustomSlotTime) return;
+                        setDraftTreatSlots((prev) =>
+                          prev.trim()
+                            ? `${prev.trim()}, ${draftCustomSlotTime}`
+                            : draftCustomSlotTime
+                        );
+                      }}
+                      className="rounded bg-brand-700 px-3 py-1.5 font-semibold text-white"
+                    >
+                      ＋ 加入此時間點
+                    </button>
+                  </div>
+                  <input
+                    value={draftTreatSlots}
+                    onChange={(e) => setDraftTreatSlots(e.target.value)}
+                    placeholder="例：08:00 早, 20:00 晚"
+                    className="w-full rounded border border-slate-200 bg-white px-2.5 py-1.5 tabular-nums"
                   />
                 </div>
+
+                <div>
+                  <label className="block text-[10px] text-slate-500 mb-1">部位輪替（口服可留空）</label>
+                  <input
+                    value={draftTreatSites}
+                    onChange={(e) => setDraftTreatSites(e.target.value)}
+                    placeholder="例：左肩胛, 右肩胛, 左側腹, 右側腹"
+                    className="w-full rounded border border-slate-200 bg-white px-2.5 py-1.5"
+                  />
+                </div>
+
+                <label className="inline-flex items-center gap-2 text-slate-700 cursor-pointer pt-1">
+                  <input
+                    type="checkbox"
+                    checked={draftAskFed}
+                    onChange={(e) => setDraftAskFed(e.target.checked)}
+                    className="rounded border-slate-300"
+                  />
+                  執行處置前詢問是否已進食
+                </label>
+              </div>
+            )}
+
+            <div>
+              <label className="block font-medium text-slate-700 mb-1">
+                自訂紅燈警戒清單（每行一項，選填）
+              </label>
+              <textarea
+                rows={3}
+                value={draftRedFlags}
+                onChange={(e) => setDraftRedFlags(e.target.value)}
+                placeholder="每行輸入一項獸醫師交代須立即就醫之警訊..."
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 focus:bg-white focus:border-brand-700 focus:outline-none"
+              />
+            </div>
           </div>
         )}
       </Modal>
@@ -1563,7 +1752,6 @@ export function CareTrackersView() {
         )}
       </Modal>
 
-      {/* Photo Zoom Lightbox */}
       <PhotoLightbox url={zoomPhotoUrl} onClose={() => setZoomPhotoUrl(null)} />
     </div>
   );

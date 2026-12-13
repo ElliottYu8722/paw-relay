@@ -6,14 +6,23 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
+  Clock,
+  Gift,
   Info,
   ShieldCheck,
+  Ticket,
 } from "lucide-react";
-import { EDU_ARTICLES } from "@/data/demoData";
+import { EDU_ARTICLES, REWARD_VOUCHER_CATALOG } from "@/data/demoData";
 import { useAppStore } from "@/lib/store";
 
 export function PointsAndEduView() {
-  const { pointHistory, completedEduIds, completeEduQuiz } = useAppStore();
+  const {
+    pointHistory,
+    completedEduIds,
+    redeemedVouchers,
+    completeEduQuiz,
+    redeemVoucher,
+  } = useAppStore();
 
   const [selectedArticleId, setSelectedArticleId] = useState<string>(EDU_ARTICLES[0].id);
   const [selectedAnswers, setSelectedAnswers] = useState<Record<string, number>>({});
@@ -23,8 +32,13 @@ export function PointsAndEduView() {
     message: string;
   } | null>(null);
 
-  const totalPoints = useMemo(
-    () => pointHistory.reduce((sum, item) => sum + item.points, 0),
+  const earnedPoints = useMemo(
+    () => pointHistory.filter((i) => i.points > 0).reduce((sum, item) => sum + item.points, 0),
+    [pointHistory]
+  );
+
+  const availablePoints = useMemo(
+    () => Math.max(0, pointHistory.reduce((sum, item) => sum + item.points, 0)),
     [pointHistory]
   );
 
@@ -61,33 +75,153 @@ export function PointsAndEduView() {
 
   return (
     <div className="space-y-5 animate-fade">
-      {/* Points Summary Card */}
+      {/* Points Summary Card (Updated Concept: Points -> Vouchers / Health Gifts [TBD]) */}
       <section className="rounded-2xl bg-zinc-950 border border-zinc-800 p-5 sm:p-6 text-white shadow-elevated space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-              Co-Wellbeing Health Points
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                Co-Wellbeing Health Points & Vouchers
+              </p>
+              <span className="rounded-full bg-amber-500/20 border border-amber-400/40 px-2.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                兌換門檻與品項有待確認
+              </span>
+            </div>
             <div className="mt-2 flex items-baseline gap-2.5">
               <span className="text-4xl font-semibold tracking-tight tabular-nums">
-                {totalPoints}
+                {availablePoints}
               </span>
-              <span className="text-xs text-zinc-400 font-medium">已核實共好點數</span>
+              <span className="text-xs text-zinc-300 font-medium">
+                目前可用點數（歷史累積 {earnedPoints} 點）
+              </span>
             </div>
           </div>
           <div className="rounded-xl bg-zinc-900 border border-zinc-800 px-4 py-3 text-[11px] text-zinc-300 space-y-1 max-w-xs">
-            <p className="font-semibold text-white">制度核心原則</p>
-            <p>・準時回診、按時給藥、居家監測與衛教學習累點</p>
-            <p>・明確排除捐款換點，不要求院所調降專業診療費</p>
+            <p className="font-semibold text-white">共好點數核心機制</p>
+            <p>・準時回診、依時給藥、疫苗驅蟲登錄與衛教學習累點</p>
+            <p>・集滿指定點數可兌換「兌換券／健康照護贈品」</p>
+            <p className="text-amber-300">・實際合作品牌贈品與點數門檻尚有待確認</p>
           </div>
         </div>
 
-        <div className="rounded-xl bg-zinc-900/90 border border-zinc-800 px-3.5 py-2.5 text-[11px] text-zinc-400 flex items-start gap-2">
-          <Info className="h-3.5 w-3.5 shrink-0 mt-0.5 text-zinc-500" />
+        <div className="rounded-xl bg-zinc-900/90 border border-zinc-800 px-3.5 py-2.5 text-[11px] text-zinc-300 flex items-start gap-2">
+          <Info className="h-3.5 w-3.5 shrink-0 mt-0.5 text-amber-400" />
           <span>
-            提案構想（待驗證）：醫療自付額折抵兌換金擬由合作夥伴、贊助者或保險提撥；相關資金流與法規尚待檢視，目前僅為核實規則示意。
+            <strong>制度規劃說明（有待確認）：</strong>
+            共好點數採「集滿多少點數兌換一張兌換券或照護贈品」之正向健康激勵概念，不影響院所既有專業診療收費；實際兌換點數門檻、合作品牌贈品與核銷流程目前尚待最終確認。
           </span>
         </div>
+      </section>
+
+      {/* Voucher & Gift Catalog (Points -> Voucher / Gift, marked TBD) */}
+      <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-700">
+              Reward Vouchers & Care Gifts (Planning / TBD)
+            </p>
+            <h3 className="text-base font-semibold text-slate-950 mt-0.5 flex items-center gap-2">
+              <Gift className="h-4 w-4 text-brand-700" strokeWidth={1.75} />
+              點數兌換券與健康贈品專區（合作細節有待確認）
+            </h3>
+          </div>
+          <span className="rounded-md bg-amber-50 border border-amber-200 px-2.5 py-1 text-[11px] font-semibold text-amber-900">
+            合作品項與點數門檻待確認
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {REWARD_VOUCHER_CATALOG.map((item) => {
+            const progress = Math.min(
+              100,
+              Math.round((availablePoints / item.pointsRequired) * 100)
+            );
+            const canRedeem = availablePoints >= item.pointsRequired;
+            return (
+              <div
+                key={item.id}
+                className="rounded-xl border border-slate-200/90 bg-slate-50/45 p-4 flex flex-col justify-between gap-3 text-xs"
+              >
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1 rounded-md bg-brand-50 border border-brand-200 px-2 py-0.5 text-[10px] font-semibold text-brand-800">
+                      <Ticket className="h-3 w-3" />
+                      {item.category}
+                    </span>
+                    <span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
+                      有待確認
+                    </span>
+                  </div>
+
+                  <h4 className="text-sm font-semibold text-slate-950 leading-snug">
+                    {item.title}
+                  </h4>
+                  <p className="text-[11px] text-slate-600 leading-relaxed">{item.subtitle}</p>
+
+                  <div className="space-y-1 pt-1">
+                    <div className="flex items-center justify-between text-[11px] tabular-nums">
+                      <span className="font-semibold text-slate-900">
+                        {item.pointsRequired} 點換 1 張兌換券
+                      </span>
+                      <span className="text-slate-500">
+                        {availablePoints} / {item.pointsRequired} 點
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
+                      <div
+                        className="h-full bg-brand-700 transition-all"
+                        style={{ width: `${progress}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  <p className="text-[10px] text-amber-800 leading-relaxed">{item.tbdNotice}</p>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={!canRedeem}
+                  onClick={() => redeemVoucher(item)}
+                  className="w-full rounded-lg bg-slate-900 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition"
+                >
+                  {canRedeem
+                    ? `以 ${item.pointsRequired} 點申請兌換券（待確認）`
+                    : `尚差 ${item.pointsRequired - availablePoints} 點可申請`}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Redeemed Vouchers Wallet */}
+        {redeemedVouchers.length > 0 && (
+          <div className="pt-3 border-t border-slate-100 space-y-2.5">
+            <h4 className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
+              <Ticket className="h-3.5 w-3.5 text-brand-700" />
+              我的兌換券／贈品預約憑證匣
+            </h4>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {redeemedVouchers.map((v) => (
+                <div
+                  key={v.id}
+                  className="rounded-xl border border-dashed border-brand-400 bg-brand-50/40 p-3.5 text-xs space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-950">{v.title}</span>
+                    <span className="inline-flex items-center gap-1 rounded bg-amber-100 border border-amber-300 px-2 py-0.5 text-[10px] font-semibold text-amber-950 shrink-0">
+                      <Clock className="h-2.5 w-2.5" />
+                      {v.status}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-slate-500 tabular-nums">
+                    <span>憑證代碼：{v.voucherCode}</span>
+                    <span>已扣抵 {v.pointsSpent} 點 ・ {v.redeemedAt}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Vet-Reviewed Education + Quiz */}
@@ -98,7 +232,7 @@ export function PointsAndEduView() {
           </p>
           <h3 className="text-base font-semibold text-slate-950 mt-0.5 flex items-center gap-2">
             <BookOpen className="h-4 w-4 text-brand-700" strokeWidth={1.75} />
-            零門檻衛教閱讀與理解小測驗
+            零門檻衛教閱讀與理解小測驗（答對累點）
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
             題目嚴格取材自經獸醫師審閱之原文，不新增醫療建議；每篇限領一次。
@@ -235,7 +369,7 @@ export function PointsAndEduView() {
       <section className="rounded-2xl bg-white border border-slate-200/80 p-5 shadow-hairline space-y-3">
         <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
           <ShieldCheck className="h-3.5 w-3.5" />
-          可稽核點數明細
+          可稽核點數與兌換明細
         </h4>
         <div className="divide-y divide-slate-100">
           {pointHistory.length === 0 && (
@@ -249,19 +383,29 @@ export function PointsAndEduView() {
               className="py-3 flex items-center justify-between gap-3 text-xs"
             >
               <div className="min-w-0">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
                     {item.category}
                   </span>
                   <span className="text-[11px] text-slate-400 tabular-nums">{item.date}</span>
-                  <span className="text-[10px] text-emerald-700 font-medium">
+                  <span
+                    className={`text-[10px] font-medium ${
+                      item.verificationStatus.includes("待確認")
+                        ? "text-amber-700"
+                        : "text-emerald-700"
+                    }`}
+                  >
                     {item.verificationStatus}
                   </span>
                 </div>
                 <p className="mt-1 font-medium text-slate-800 truncate">{item.title}</p>
               </div>
-              <span className="shrink-0 text-sm font-semibold text-brand-700 tabular-nums">
-                +{item.points}
+              <span
+                className={`shrink-0 text-sm font-semibold tabular-nums ${
+                  item.points < 0 ? "text-amber-700" : "text-brand-700"
+                }`}
+              >
+                {item.points > 0 ? `+${item.points}` : item.points}
               </span>
             </div>
           ))}

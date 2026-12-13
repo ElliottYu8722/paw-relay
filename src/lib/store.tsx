@@ -1,22 +1,36 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   FAMILY_MEMBERS as DEMO_FAMILY_MEMBERS,
   INITIAL_AUDIT_LOGS,
   INITIAL_BLOOD_TESTS,
   INITIAL_CARE_TRACKERS,
   INITIAL_DIARIES,
+  INITIAL_FRIEND_CONNECTIONS,
   INITIAL_HANDOVERS,
   INITIAL_MEDS,
   INITIAL_PETS,
   INITIAL_POINT_HISTORY,
+  INITIAL_PREVENTION,
   INITIAL_TRACKER_ENTRIES,
   INITIAL_VISITS,
 } from "@/data/demoData";
+import { clearDemoDaily, clearStaleDemo, DEMO_FLAG, demoBootAction } from "@/lib/daily/store";
 import { clearAllImagesFromDb } from "@/lib/imageDb";
-import { MALE_CAT_URINARY_REMINDER, sanitizePetHighRiskFactors } from "@/lib/petUtils";
+import { formatLocalDate } from "@/lib/localDate";
 import {
+  generatePetFriendCode,
+  MALE_CAT_URINARY_REMINDER,
+  sanitizePetHighRiskFactors,
+} from "@/lib/petUtils";
+import {
+  decodeVetSyncPacket,
+  encodeVetSyncPacket,
+  type VetToOwnerSyncPacket,
+} from "@/lib/syncPacket";
+import type {
+  AnonStat,
   AuditLogEntry,
   BloodTestReport,
   CareTracker,
@@ -26,22 +40,30 @@ import {
   DoseStatus,
   FamilyMember,
   FamilyRole,
+  FriendConnection,
   Medication,
   PetProfile,
   PointHistoryItem,
+  PreventionRecord,
+  RedeemedVoucher,
+  RewardVoucherCatalogItem,
   SoapHandover,
 } from "@/types/pet";
 
 const REAL_STORAGE_KEY = "paw_relay_real_workspace_v3";
+const REALTIME_CHANNEL_NAME = "paw_relay_realtime_v1";
 
 export type AppMode = "owner" | "vet";
-export type OwnerTab = "triage" | "diary" | "meds" | "trackers" | "points";
+export type OwnerTab =
+  | "triage"
+  | "diary"
+  | "meds"
+  | "trackers"
+  | "connect"
+  | "points";
 
 export function getLocalToday(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
-    d.getDate()
-  ).padStart(2, "0")}`;
+  return formatLocalDate(new Date());
 }
 
 export function getLocalTime(): string {
@@ -62,6 +84,12 @@ export interface WorkspaceState {
   auditLogs: AuditLogEntry[];
   pointHistory: PointHistoryItem[];
   completedEduIds: string[];
+  redeemedVouchers: RedeemedVoucher[];
+  prevention: PreventionRecord[];
+  friendConnections: FriendConnection[];
+  shareInbox: string[];
+  statsOptIn: boolean;
+  anonStats: AnonStat[];
 }
 
 const CLEAN_PRODUCTION_STATE: WorkspaceState = {
@@ -85,6 +113,12 @@ const CLEAN_PRODUCTION_STATE: WorkspaceState = {
   auditLogs: [],
   pointHistory: [],
   completedEduIds: [],
+  redeemedVouchers: [],
+  prevention: [],
+  friendConnections: [],
+  shareInbox: [],
+  statsOptIn: false,
+  anonStats: [],
 };
 
 const DEMO_SANDBOX_STATE: WorkspaceState = {
@@ -100,6 +134,12 @@ const DEMO_SANDBOX_STATE: WorkspaceState = {
   auditLogs: INITIAL_AUDIT_LOGS,
   pointHistory: INITIAL_POINT_HISTORY,
   completedEduIds: [],
+  redeemedVouchers: [],
+  prevention: INITIAL_PREVENTION,
+  friendConnections: INITIAL_FRIEND_CONNECTIONS,
+  shareInbox: [],
+  statsOptIn: false,
+  anonStats: [],
 };
 
 interface ToastNotification {
@@ -131,8 +171,11 @@ interface AppContextValue extends WorkspaceState {
   triggerDemoScenario: (scenarioId: string, petId: string) => void;
   clearPendingDemoScenario: () => void;
 
+  unreadOwnerCount: number;
+  markOwnerItemsRead: () => void;
+
   toast: ToastNotification | null;
-  showToast: (title: string, body: string, tone?: ToastNotification["tone"]) => void;
+  showToast: (title: string, body: string, tone?: ToastNotification["tone"], ms?: number) => void;
   dismissToast: () => void;
 
   // Pet CRUD
@@ -151,14 +194,34 @@ interface AppContextValue extends WorkspaceState {
   deleteDiaryEntry: (diaryId: string) => void;
   addDiaryMessage: (diaryId: string, content: string, senderRole?: "owner" | "vet" | "assistant") => void;
 
-  // Blood Test & Visit CRUD
+  // Prevention (Parasites & Vaccines) CRUD
+  addPrevention: (record: Omit<PreventionRecord, "id">) => void;
+  updatePrevention: (recordId: string, updates: Partial<Omit<PreventionRecord, "id" | "petId">>) => void;
+  deletePrevention: (recordId: string) => void;
+
+  // Friend Connections (Vet <-> Owner) & Portable Sync
+  addFriendConnection: (conn: Omit<FriendConnection, "id" | "connectedAt">) => void;
+  removeFriendConnection: (connId: string) => void;
+  updateFriendPermissions: (
+    connId: string,
+    permissions: FriendConnection["permissions"]
+  ) => void;
+  importVetSyncCode: (rawCode: string) => { ok: boolean; summary: string };
+
+  // Blood Test & Visit CRUD (including Vet -> Owner Push!)
   addBloodTest: (report: Omit<BloodTestReport, "id">) => void;
+  sendVetBloodTestToOwner: (report: Omit<BloodTestReport, "id">) => string;
   updateBloodTest: (reportId: string, updates: Partial<Omit<BloodTestReport, "id" | "petId">>) => void;
   deleteBloodTest: (reportId: string) => void;
   addClinicVisit: (visit: Omit<ClinicVisit, "id">) => void;
+  sendVetVisitToOwner: (visit: Omit<ClinicVisit, "id">, alsoWriteDiarySummary?: boolean) => string;
   toggleVisitAuth: (visitId: string) => void;
 
-  // Medication CRUD + 3-state Dose + Vet Confirm
+  pushShareInbox: (text: string) => void;
+  setStatsOptIn: (on: boolean) => void;
+  recordAnonStat: (stat: AnonStat) => void;
+
+  // Medication CRUD + Owner-Selectable Dose Time + 3-state Dose + Vet Confirm
   addMedication: (med: Omit<Medication, "id" | "logs">) => void;
   updateMedication: (medId: string, updates: Partial<Omit<Medication, "id" | "petId" | "logs">>) => void;
   deleteMedication: (medId: string) => void;
@@ -167,7 +230,9 @@ interface AppContextValue extends WorkspaceState {
     medId: string,
     slotLabel: string,
     status?: DoseStatus,
-    forceDuplicate?: boolean
+    forceDuplicate?: boolean,
+    customTime?: string,
+    customDate?: string
   ) => { duplicate: boolean; existingBy?: string; existingAt?: string };
   updateMedStatus: (medId: string, status: Medication["status"]) => void;
 
@@ -181,8 +246,9 @@ interface AppContextValue extends WorkspaceState {
   ) => { duplicate: boolean; existingBy?: string; existingAt?: string };
   deleteTrackerEntry: (entryId: string) => void;
 
-  // Education & Points
+  // Education, Points & Vouchers (TBD concept)
   completeEduQuiz: (articleId: string, title: string, points: number) => void;
+  redeemVoucher: (item: RewardVoucherCatalogItem) => { ok: boolean; voucher?: RedeemedVoucher };
 
   // Backup / Restore / Privacy Clear
   exportWorkspaceJson: () => string;
@@ -196,6 +262,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [realState, setRealState] = useState<WorkspaceState>(CLEAN_PRODUCTION_STATE);
   const [demoState, setDemoState] = useState<WorkspaceState>(DEMO_SANDBOX_STATE);
   const [isDemoActive, setIsDemoActive] = useState<boolean>(false);
+  const [demoHydrated, setDemoHydrated] = useState(false);
   const [hydrated, setHydrated] = useState(false);
 
   const [mode, setMode] = useState<AppMode>("owner");
@@ -207,16 +274,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
   const [pendingDemoScenarioId, setPendingDemoScenarioId] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastNotification | null>(null);
+  const channelRef = useRef<BroadcastChannel | null>(null);
 
-  const showToast = (title: string, body: string, tone: ToastNotification["tone"] = "teal") => {
+  const showToast = (
+    title: string,
+    body: string,
+    tone: ToastNotification["tone"] = "teal",
+    ms = 4800
+  ) => {
     const id = `toast-${Date.now()}`;
     setToast({ id, title, body, tone });
     setTimeout(() => {
       setToast((prev) => (prev?.id === id ? null : prev));
-    }, 4800);
+    }, ms);
   };
 
-  // Load real workspace safely (also migrate gracefully if needed)
+  useEffect(() => {
+    const flag = typeof localStorage === "undefined" ? null : localStorage.getItem(DEMO_FLAG);
+    if (demoBootAction(flag) === "keep") setIsDemoActive(true);
+    else clearStaleDemo(false);
+    setDemoHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!demoHydrated || isDemoActive) return;
+    clearStaleDemo(false);
+  }, [demoHydrated, isDemoActive]);
+
+  // Load real workspace safely
   useEffect(() => {
     try {
       const saved = localStorage.getItem(REAL_STORAGE_KEY);
@@ -232,6 +317,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             parsed.familyMembers && parsed.familyMembers.length > 0
               ? parsed.familyMembers
               : CLEAN_PRODUCTION_STATE.familyMembers,
+          prevention: Array.isArray(parsed.prevention) ? parsed.prevention : [],
+          friendConnections: Array.isArray(parsed.friendConnections) ? parsed.friendConnections : [],
+          redeemedVouchers: Array.isArray(parsed.redeemedVouchers) ? parsed.redeemedVouchers : [],
         };
         setRealState(merged);
         if (merged.pets[0]) setActivePetId(merged.pets[0].id);
@@ -243,7 +331,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setHydrated(true);
   }, []);
 
-  // Persist real workspace with explicit QuotaExceeded surfacing (NEVER silently swallow errors!)
+  // Cross-tab BroadcastChannel for live Owner <-> Vet multi-tab demos
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof BroadcastChannel === "undefined") return;
+    const ch = new BroadcastChannel(REALTIME_CHANNEL_NAME);
+    channelRef.current = ch;
+    ch.onmessage = (ev) => {
+      const msg = ev.data as { kind?: string; isDemo?: boolean; state?: WorkspaceState; notice?: string };
+      if (msg?.kind === "sync_state" && msg.state) {
+        if (msg.isDemo) setDemoState(msg.state);
+        else setRealState(msg.state);
+        if (msg.notice) {
+          showToast("已同步最新醫病資料", msg.notice, "teal", 3800);
+        }
+      }
+    };
+    return () => {
+      ch.close();
+      channelRef.current = null;
+    };
+  }, []);
+
+  // Persist real workspace
   useEffect(() => {
     if (!hydrated) return;
     try {
@@ -260,19 +369,47 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [realState, hydrated]);
 
-  // Register Service Worker for offline PWA resilience
+  // Register Service Worker
   useEffect(() => {
     if (typeof window !== "undefined" && "serviceWorker" in navigator) {
       navigator.serviceWorker.register("./sw.js").catch(() => {
-        // Silent in dev or restricted frames
+        // Silent in dev
       });
     }
   }, []);
 
   const currentState = isDemoActive ? demoState : realState;
-  const setCurrentState = (updater: (prev: WorkspaceState) => WorkspaceState) => {
-    if (isDemoActive) setDemoState(updater);
-    else setRealState(updater);
+
+  const broadcastNext = (nextState: WorkspaceState, notice?: string) => {
+    try {
+      channelRef.current?.postMessage({
+        kind: "sync_state",
+        isDemo: isDemoActive,
+        state: nextState,
+        notice,
+      });
+    } catch {
+      // Ignore broadcast errors
+    }
+  };
+
+  const setCurrentState = (
+    updater: (prev: WorkspaceState) => WorkspaceState,
+    broadcastNotice?: string
+  ) => {
+    if (isDemoActive) {
+      setDemoState((prev) => {
+        const next = updater(prev);
+        if (broadcastNotice) broadcastNext(next, broadcastNotice);
+        return next;
+      });
+    } else {
+      setRealState((prev) => {
+        const next = updater(prev);
+        if (broadcastNotice) broadcastNext(next, broadcastNotice);
+        return next;
+      });
+    }
   };
 
   const activePet = useMemo(() => {
@@ -287,6 +424,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [currentState.familyMembers, activeMemberId]
   );
 
+  const unreadOwnerCount = useMemo(() => {
+    if (!activePet) return 0;
+    const unreadVisits = currentState.visits.filter(
+      (v) => v.petId === activePet.id && v.unreadByOwner
+    ).length;
+    const unreadLabs = currentState.bloodTests.filter(
+      (b) => b.petId === activePet.id && b.unreadByOwner
+    ).length;
+    return unreadVisits + unreadLabs;
+  }, [currentState.visits, currentState.bloodTests, activePet]);
+
+  const markOwnerItemsRead = () => {
+    if (!activePet) return;
+    setCurrentState((prev) => ({
+      ...prev,
+      visits: prev.visits.map((v) =>
+        v.petId === activePet.id && v.unreadByOwner ? { ...v, unreadByOwner: false } : v
+      ),
+      bloodTests: prev.bloodTests.map((b) =>
+        b.petId === activePet.id && b.unreadByOwner ? { ...b, unreadByOwner: false } : b
+      ),
+    }));
+  };
+
   const appendAudit = (actor: string, action: string, detail: string): AuditLogEntry => ({
     id: `al-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     timestamp: `${getLocalToday()} ${getLocalTime()}`,
@@ -295,16 +456,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     detail,
   });
 
+  // Auto-import URL ?vet_sync=... packet when Owner clicks a Vet's LINE/QR link!
+  useEffect(() => {
+    if (!hydrated || typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const syncParam = params.get("vet_sync");
+    if (!syncParam) return;
+    const res = importVetSyncCode(syncParam);
+    if (res.ok) {
+      const cleanUrl = `${window.location.pathname}${window.location.hash}`;
+      window.history.replaceState({}, "", cleanUrl);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hydrated]);
+
   // === DEMO ISOLATION ===
   const enterDemoMode = () => {
+    if (typeof localStorage !== "undefined") localStorage.setItem(DEMO_FLAG, "1");
     setIsDemoActive(true);
     setDemoState(DEMO_SANDBOX_STATE);
     setActivePetId(DEMO_SANDBOX_STATE.pets[0].id);
     setActiveMemberId(DEMO_SANDBOX_STATE.familyMembers[0].id);
-    showToast("已進入 Demo 展示沙盒", "已載入模擬毛孩與示範追蹤資料（不影響您的真實檔案）。");
+    showToast("已進入 Demo 展示沙盒", "已載入 3 隻模擬毛孩、IDEXX 血檢、好友院所與完整追蹤資料。", "teal", 2400);
   };
 
   const exitDemoMode = () => {
+    clearDemoDaily();
     setIsDemoActive(false);
     setActivePetId(realState.pets[0]?.id || "");
     setActiveMemberId(realState.familyMembers[0]?.id || "self-owner");
@@ -312,6 +489,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
 
   const resetDemoData = () => {
+    if (typeof localStorage !== "undefined") localStorage.setItem(DEMO_FLAG, "1");
     setDemoState(DEMO_SANDBOX_STATE);
     setIsDemoActive(true);
     setActivePetId(DEMO_SANDBOX_STATE.pets[0].id);
@@ -320,6 +498,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
 
   const triggerDemoScenario = (scenarioId: string, petId: string) => {
+    if (typeof localStorage !== "undefined") localStorage.setItem(DEMO_FLAG, "1");
     setIsDemoActive(true);
     setDemoState(DEMO_SANDBOX_STATE);
     setMode("owner");
@@ -332,21 +511,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // === PET CRUD ===
   const addPet = (petData: Omit<PetProfile, "id">) => {
     const today = getLocalToday();
+    const id = `pet-${Date.now()}`;
     const newPet: PetProfile = sanitizePetHighRiskFactors({
       ...petData,
-      id: `pet-${Date.now()}`,
+      id,
+      friendCode: petData.friendCode || generatePetFriendCode(id, petData.name),
       weightHistory: [{ date: today, weightKg: petData.weightKg }],
     });
     setCurrentState((prev) => ({
       ...prev,
       pets: [...prev.pets, newPet],
       auditLogs: [
-        appendAudit(activeMember.name, "建立寵物健康檔", `${newPet.name}（${newPet.breed}）`),
+        appendAudit(activeMember.name, "建立寵物健康檔", `${newPet.name}（${newPet.breed || "品種未填"}・好友碼 ${newPet.friendCode}）`),
         ...prev.auditLogs,
       ],
     }));
     setActivePetId(newPet.id);
-    showToast("已建立寵物健康檔", `${newPet.name} 已加入您的健康管理空間。`);
+    showToast("已建立寵物健康檔", `${newPet.name} 已建立（專屬好友碼：${newPet.friendCode}）。`);
   };
 
   const updatePet = (petId: string, updates: Partial<Omit<PetProfile, "id">>) => {
@@ -382,7 +563,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ...prev.auditLogs,
       ],
     }));
-    showToast("已更新寵物健康檔", "最新體重、病史與過敏資訊已同步。");
+    showToast("已更新寵物健康檔", "最新體重、體態、病史與過敏資訊已同步。");
   };
 
   const deletePet = (petId: string) => {
@@ -397,6 +578,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       meds: prev.meds.filter((m) => m.petId !== petId),
       careTrackers: prev.careTrackers.filter((t) => t.petId !== petId),
       trackerEntries: prev.trackerEntries.filter((e) => e.petId !== petId),
+      prevention: prev.prevention.filter((pr) => pr.petId !== petId),
+      friendConnections: prev.friendConnections.filter((fc) => fc.petId !== petId),
     }));
     setActivePetId(remaining[0]?.id || "");
     showToast("已刪除寵物檔案", "該寵物所有相關紀錄已自目前空間移除。");
@@ -439,62 +622,65 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const saveHandover = (handover: SoapHandover, syncToDiary: boolean) => {
     const finalized: SoapHandover = { ...handover, syncedToDiary: syncToDiary };
     const petName = activePet?.name || "毛孩";
-    setCurrentState((prev) => {
-      const nextDiaries = syncToDiary
-        ? [
-            {
-              id: `d-${Date.now()}`,
-              petId: handover.petId,
-              date: getLocalToday(),
-              time: getLocalTime(),
-              mood: handover.level === "red" ? "焦躁" : handover.level === "amber" ? "偏低" : "良好",
-              appetite: handover.level === "red" ? "減少" : "正常",
-              waterIntake: "正常",
-              urinationStatus: "其他",
-              urinationNote: "詳見連結之 30 秒急診交接單",
-              defecationStatus: "其他",
-              defecationNote: "詳見連結之 30 秒急診交接單",
-              summary: `【急診交接回寫】${handover.actionTitle}｜${handover.chiefComplaintTimeline}`,
-              tags: [
-                "急診交接回寫",
-                handover.level === "red" ? "紅燈行動" : handover.level === "amber" ? "黃燈觀察" : "綠燈追蹤",
-              ],
-              linkedHandoverId: handover.id,
-              messages: [],
-            } as DiaryEntry,
-            ...prev.diaries,
-          ]
-        : prev.diaries;
+    setCurrentState(
+      (prev) => {
+        const nextDiaries = syncToDiary
+          ? [
+              {
+                id: `d-${Date.now()}`,
+                petId: handover.petId,
+                date: getLocalToday(),
+                time: getLocalTime(),
+                mood: handover.level === "red" ? "焦躁" : handover.level === "amber" ? "偏低" : "良好",
+                appetite: handover.level === "red" ? "減少" : "正常",
+                waterIntake: "正常",
+                urinationStatus: "其他",
+                urinationNote: "詳見連結之 30 秒急診交接單",
+                defecationStatus: "其他",
+                defecationNote: "詳見連結之 30 秒急診交接單",
+                summary: `【急診交接回寫】${handover.actionTitle}｜${handover.chiefComplaintTimeline}`,
+                tags: [
+                  "急診交接回寫",
+                  handover.level === "red" ? "紅燈行動" : handover.level === "amber" ? "黃燈觀察" : "綠燈追蹤",
+                ],
+                linkedHandoverId: handover.id,
+                messages: [],
+              } as DiaryEntry,
+              ...prev.diaries,
+            ]
+          : prev.diaries;
 
-      const nextVisits = syncToDiary
-        ? [
-            {
-              id: `v-${Date.now()}`,
-              petId: handover.petId,
-              date: getLocalToday(),
-              clinicName: handover.recommendedClinics[0]?.name || "急診預先交接（待院所接診）",
-              vetName: "值班急診團隊",
-              chiefComplaint: handover.chiefComplaintTimeline,
-              clinicalNotes: `事前檢傷交接單（非診斷）：${handover.actionTitle}`,
-              careInstructions: handover.reevalWindow,
-              attachments: handover.multimodalNote ? [handover.multimodalNote] : ["30 秒急診預先交接單"],
-              authorizedForEmergency: true,
-            },
-            ...prev.visits,
-          ]
-        : prev.visits;
+        const nextVisits = syncToDiary
+          ? [
+              {
+                id: `v-${Date.now()}`,
+                petId: handover.petId,
+                date: getLocalToday(),
+                clinicName: handover.recommendedClinics[0]?.name || "急診預先交接（待院所接診）",
+                vetName: "值班急診團隊",
+                chiefComplaint: handover.chiefComplaintTimeline,
+                clinicalNotes: `事前檢傷交接單（非診斷）：${handover.actionTitle}`,
+                careInstructions: handover.reevalWindow,
+                attachments: handover.multimodalNote ? [handover.multimodalNote] : ["30 秒急診預先交接單"],
+                authorizedForEmergency: true,
+              },
+              ...prev.visits,
+            ]
+          : prev.visits;
 
-      return {
-        ...prev,
-        handovers: [finalized, ...prev.handovers],
-        diaries: nextDiaries,
-        visits: nextVisits,
-        auditLogs: [
-          appendAudit("系統記錄", "產出 30 秒急診交接單", `${petName}｜${handover.actionTitle}`),
-          ...prev.auditLogs,
-        ],
-      };
-    });
+        return {
+          ...prev,
+          handovers: [finalized, ...prev.handovers],
+          diaries: nextDiaries,
+          visits: nextVisits,
+          auditLogs: [
+            appendAudit("系統記錄", "產出 30 秒急診交接單", `${petName}｜${handover.actionTitle}`),
+            ...prev.auditLogs,
+          ],
+        };
+      },
+      `${petName} 已上傳最新 30 秒急診交接單`
+    );
 
     showToast(
       "30 秒交接單已儲存",
@@ -509,15 +695,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       id: `d-${Date.now()}`,
       messages: [],
     };
-    setCurrentState((prev) => ({
-      ...prev,
-      diaries: [newEntry, ...prev.diaries],
-      auditLogs: [
-        appendAudit(activeMember.name, "新增健康日記", `${activePet?.name || ""}｜${entry.date}`),
-        ...prev.auditLogs,
-      ],
-    }));
-    showToast("健康日記已儲存", "觀察紀錄與影像已加入時間軸。");
+    setCurrentState((prev) => {
+      const nextPets =
+        entry.weightKg || entry.bcsScore
+          ? prev.pets.map((p) => {
+              if (p.id !== entry.petId) return p;
+              const updatedWeight = entry.weightKg ?? p.weightKg;
+              const prevHist = p.weightHistory || [];
+              return {
+                ...p,
+                weightKg: updatedWeight,
+                bcsScore: entry.bcsScore ?? p.bcsScore,
+                weightHistory: entry.weightKg
+                  ? [...prevHist, { date: entry.date, weightKg: entry.weightKg }]
+                  : prevHist,
+              };
+            })
+          : prev.pets;
+      return {
+        ...prev,
+        pets: nextPets,
+        diaries: [newEntry, ...prev.diaries],
+        auditLogs: [
+          appendAudit(activeMember.name, "新增健康日記", `${activePet?.name || ""}｜${entry.date}`),
+          ...prev.auditLogs,
+        ],
+      };
+    });
+    showToast("健康日記已儲存", "排便 Fecal Score、尿量與觀察紀錄已加入時間軸。");
   };
 
   const updateDiaryEntry = (
@@ -550,29 +755,143 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         : senderRole === "assistant"
         ? "獸醫助理"
         : activeMember.name;
-    setCurrentState((prev) => ({
-      ...prev,
-      diaries: prev.diaries.map((d) =>
-        d.id === diaryId
-          ? {
-              ...d,
-              messages: [
-                ...d.messages,
-                {
-                  id: `msg-${Date.now()}`,
-                  senderName,
-                  senderRole,
-                  content: content.trim(),
-                  timestamp: getLocalTime(),
-                },
-              ],
-            }
-          : d
-      ),
-    }));
+    setCurrentState(
+      (prev) => ({
+        ...prev,
+        diaries: prev.diaries.map((d) =>
+          d.id === diaryId
+            ? {
+                ...d,
+                messages: [
+                  ...d.messages,
+                  {
+                    id: `msg-${Date.now()}`,
+                    senderName,
+                    senderRole,
+                    content: content.trim(),
+                    timestamp: getLocalTime(),
+                  },
+                ],
+              }
+            : d
+        ),
+      }),
+      `${senderName} 回覆了健康日記留言`
+    );
   };
 
-  // === BLOOD TESTS & VISITS ===
+  // === PREVENTION (PARASITES & VACCINES) ===
+  const addPrevention = (record: Omit<PreventionRecord, "id">) => {
+    const newRecord: PreventionRecord = { ...record, id: `prev-${Date.now()}` };
+    const today = getLocalToday();
+    setCurrentState(
+      (prev) => ({
+        ...prev,
+        prevention: [newRecord, ...prev.prevention],
+        pointHistory: [
+          {
+            id: `pt-${Date.now()}`,
+            date: today,
+            category: "延伸：預防保健",
+            title: `${activePet?.name || ""}｜完成「${record.label}」預防針／寄生蟲登錄`,
+            points: 10,
+            verificationStatus: record.sentByVet ? "院所已核實" : "系統已核實",
+          },
+          ...prev.pointHistory,
+        ],
+        auditLogs: [
+          appendAudit(
+            record.sentByVet ? `${record.clinicName || "院所"}（${record.vetName || "獸醫師"}）` : activeMember.name,
+            "新增預防針／寄生蟲紀錄",
+            `${activePet?.name || ""}｜${record.label}（下次到期：${record.nextDue || "未設定"}）`
+          ),
+          ...prev.auditLogs,
+        ],
+      }),
+      `已同步新增預防保健紀錄：${record.label}`
+    );
+    showToast("已儲存預防針／驅蟲紀錄", `「${record.label}」已加入到期提醒，並獲得共好點數 +10 點。`);
+  };
+
+  const updatePrevention = (
+    recordId: string,
+    updates: Partial<Omit<PreventionRecord, "id" | "petId">>
+  ) => {
+    setCurrentState((prev) => ({
+      ...prev,
+      prevention: prev.prevention.map((p) => (p.id === recordId ? { ...p, ...updates } : p)),
+    }));
+    showToast("已更新預防保健紀錄", "施打／投藥日期與下次到期提醒已同步。");
+  };
+
+  const deletePrevention = (recordId: string) => {
+    setCurrentState((prev) => ({
+      ...prev,
+      prevention: prev.prevention.filter((p) => p.id !== recordId),
+    }));
+    showToast("已刪除預防紀錄", "該筆預防針／驅蟲紀錄已移除。");
+  };
+
+  // === VET <-> OWNER FRIEND CONNECTIONS & PORTABLE SYNC ===
+  const addFriendConnection = (conn: Omit<FriendConnection, "id" | "connectedAt">) => {
+    const exists = currentState.friendConnections.some(
+      (c) => c.petId === conn.petId && c.clinicCode.toUpperCase() === conn.clinicCode.toUpperCase()
+    );
+    if (exists) {
+      showToast("已在好友名單中", `${conn.clinicName} 已與 ${conn.petName} 建立醫病好友綁定。`, "amber");
+      return;
+    }
+    const newConn: FriendConnection = {
+      ...conn,
+      clinicCode: conn.clinicCode.toUpperCase(),
+      id: `fc-${Date.now()}`,
+      connectedAt: `${getLocalToday()} ${getLocalTime()}`,
+    };
+    setCurrentState(
+      (prev) => ({
+        ...prev,
+        friendConnections: [newConn, ...prev.friendConnections],
+        pets: prev.pets.map((p) =>
+          p.id === conn.petId && (!p.primaryClinic || p.primaryClinic === "待設定常用院所")
+            ? { ...p, primaryClinic: conn.clinicName }
+            : p
+        ),
+        auditLogs: [
+          appendAudit(
+            conn.initiatedBy === "vet" ? `${conn.clinicName}・${conn.vetName}` : activeMember.name,
+            "建立醫病好友連結",
+            `${conn.petName} ↔ ${conn.clinicName}（${conn.vetName}）`
+          ),
+          ...prev.auditLogs,
+        ],
+      }),
+      `${conn.petName} 與 ${conn.clinicName}（${conn.vetName}）已成為醫病好友`
+    );
+    showToast("醫病好友綁定成功！", `${conn.clinicName}（${conn.vetName}）現可直接傳送診後摘要、就診紀錄與 IDEXX 血檢給飼主。`);
+  };
+
+  const removeFriendConnection = (connId: string) => {
+    setCurrentState((prev) => ({
+      ...prev,
+      friendConnections: prev.friendConnections.filter((c) => c.id !== connId),
+    }));
+    showToast("已解除好友綁定", "已停止對該院所的病歷與傳送連結。");
+  };
+
+  const updateFriendPermissions = (
+    connId: string,
+    permissions: FriendConnection["permissions"]
+  ) => {
+    setCurrentState((prev) => ({
+      ...prev,
+      friendConnections: prev.friendConnections.map((c) =>
+        c.id === connId ? { ...c, permissions } : c
+      ),
+    }));
+    showToast("已更新授權權限", "院所端可見之病歷範圍已即時更新。");
+  };
+
+  // === BLOOD TESTS & VISITS (INCLUDING VET -> OWNER PUSH!) ===
   const addBloodTest = (report: Omit<BloodTestReport, "id">) => {
     const newReport: BloodTestReport = { ...report, id: `bt-${Date.now()}` };
     setCurrentState((prev) => ({
@@ -582,12 +901,71 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         appendAudit(
           activeMember.name,
           "新增血檢紀錄",
-          `${activePet?.name || ""}｜${report.date}（${report.metrics.length} 項）`
+          `${activePet?.name || ""}｜${report.date}（${report.metrics.length} 項・IDEXX 標準）`
         ),
         ...prev.auditLogs,
       ],
     }));
-    showToast("已新增血檢紀錄", `已將 ${report.metrics.length} 項數值更新至趨勢圖與報告總表。`);
+    showToast("已儲存血檢表格", `已將 ${report.metrics.length} 項數值存入本地血檢表格與趨勢圖。`);
+  };
+
+  const sendVetBloodTestToOwner = (report: Omit<BloodTestReport, "id">): string => {
+    const targetPet =
+      currentState.pets.find((p) => p.id === report.petId) || activePet;
+    const finalized: BloodTestReport = {
+      ...report,
+      id: `bt-${Date.now()}`,
+      sentByVet: true,
+      unreadByOwner: true,
+      referenceStandard: report.referenceStandard || "IDEXX",
+    };
+
+    setCurrentState(
+      (prev) => ({
+        ...prev,
+        bloodTests: [...prev.bloodTests, finalized],
+        auditLogs: [
+          appendAudit(
+            `${report.clinicName || "合作院所"}・${report.vetName || "執業獸醫師"}`,
+            "獸醫端上傳血檢給飼主",
+            `${targetPet?.name || ""}｜${report.date}（共 ${report.metrics.length} 項 IDEXX 指標）`
+          ),
+          ...prev.auditLogs,
+        ],
+      }),
+      `收到來自 ${report.clinicName || "獸醫院"} 傳送的最新 IDEXX 血檢報告（${report.metrics.length} 項）！`
+    );
+
+    const packet: VetToOwnerSyncPacket = {
+      v: 1,
+      kind: "vet_push",
+      sentAt: `${getLocalToday()} ${getLocalTime()}`,
+      clinicName: report.clinicName || "合作動物醫院",
+      vetName: report.vetName || "主治獸醫師",
+      clinicCode: "VET-SYNC",
+      targetPetName: targetPet?.name,
+      targetPetFriendCode: targetPet?.friendCode,
+      bloodTest: {
+        date: finalized.date,
+        labName: finalized.labName,
+        sourceType: finalized.sourceType,
+        verifiedBy: finalized.verifiedBy,
+        referenceStandard: "IDEXX",
+        sentByVet: true,
+        unreadByOwner: true,
+        clinicName: finalized.clinicName,
+        vetName: finalized.vetName,
+        vetComment: finalized.vetComment,
+        pdfFileName: finalized.pdfFileName,
+        metrics: finalized.metrics,
+      },
+    };
+    const syncCode = encodeVetSyncPacket(packet);
+    showToast(
+      "已存成本地表格並傳送給飼主端！",
+      `飼主端「日記・血檢 → 血檢趨勢」已即時收到此份 ${report.metrics.length} 項 IDEXX 血檢報告。`
+    );
+    return syncCode;
   };
 
   const updateBloodTest = (
@@ -622,6 +1000,229 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     showToast("已新增就診紀錄", "已加入可搜尋就診時間軸。");
   };
 
+  const sendVetVisitToOwner = (
+    visit: Omit<ClinicVisit, "id">,
+    alsoWriteDiarySummary = true
+  ): string => {
+    const targetPet =
+      currentState.pets.find((p) => p.id === visit.petId) || activePet;
+    const finalized: ClinicVisit = {
+      ...visit,
+      id: `v-${Date.now()}`,
+      sentByVet: true,
+      unreadByOwner: true,
+    };
+
+    setCurrentState(
+      (prev) => {
+        const nextDiaries =
+          alsoWriteDiarySummary && visit.postVisitSummary
+            ? [
+                {
+                  id: `d-vet-${Date.now()}`,
+                  petId: visit.petId,
+                  date: visit.date,
+                  time: getLocalTime(),
+                  mood: "良好" as const,
+                  appetite: "正常" as const,
+                  waterIntake: "正常" as const,
+                  urinationStatus: "正常" as const,
+                  defecationStatus: "正常成型" as const,
+                  summary: `【${visit.clinicName}・${visit.vetName} 傳送診後摘要】\n${visit.postVisitSummary}`,
+                  tags: ["診後摘要", "院所傳送"],
+                  messages: [],
+                },
+                ...prev.diaries,
+              ]
+            : prev.diaries;
+
+        return {
+          ...prev,
+          visits: [finalized, ...prev.visits],
+          diaries: nextDiaries,
+          pointHistory: [
+            {
+              id: `pt-visit-${Date.now()}`,
+              date: visit.date,
+              category: "準時回診",
+              title: `${targetPet?.name || ""}｜${visit.clinicName} 完成看診並簽收診後摘要`,
+              points: 30,
+              verificationStatus: "院所已核實",
+            },
+            ...prev.pointHistory,
+          ],
+          auditLogs: [
+            appendAudit(
+              `${visit.clinicName}・${visit.vetName}`,
+              "獸醫端傳送就診紀錄與診後摘要",
+              `${targetPet?.name || ""}｜${visit.date} ${visit.chiefComplaint}`
+            ),
+            ...prev.auditLogs,
+          ],
+        };
+      },
+      `收到來自 ${visit.clinicName}（${visit.vetName}）傳送的就診紀錄與診後摘要！`
+    );
+
+    const packet: VetToOwnerSyncPacket = {
+      v: 1,
+      kind: "vet_push",
+      sentAt: `${getLocalToday()} ${getLocalTime()}`,
+      clinicName: visit.clinicName,
+      vetName: visit.vetName,
+      clinicCode: "VET-SYNC",
+      targetPetName: targetPet?.name,
+      targetPetFriendCode: targetPet?.friendCode,
+      visit: {
+        date: finalized.date,
+        time: finalized.time,
+        clinicName: finalized.clinicName,
+        vetName: finalized.vetName,
+        chiefComplaint: finalized.chiefComplaint,
+        clinicalNotes: finalized.clinicalNotes,
+        careInstructions: finalized.careInstructions,
+        postVisitSummary: finalized.postVisitSummary,
+        costTier: finalized.costTier,
+        nextFollowUpDate: finalized.nextFollowUpDate,
+        attachments: finalized.attachments,
+        authorizedForEmergency: true,
+        sentByVet: true,
+        unreadByOwner: true,
+      },
+    };
+    const syncCode = encodeVetSyncPacket(packet);
+    showToast(
+      "已傳送就診紀錄與診後摘要給飼主！",
+      "飼主端已即時收到未讀通知、結構化就診紀錄、診後白話摘要與回診提醒（共好點數 +30）。"
+    );
+    return syncCode;
+  };
+
+  const importVetSyncCode = (rawCode: string): { ok: boolean; summary: string } => {
+    const packet = decodeVetSyncPacket(rawCode);
+    if (!packet) {
+      showToast("同步碼格式無效", "請確認貼上的是獸醫師端產生的 PAWSYNC1. 傳送碼或連結。", "red");
+      return { ok: false, summary: "同步碼格式無效" };
+    }
+
+    const matchedPet =
+      currentState.pets.find(
+        (p) =>
+          (packet.targetPetFriendCode && p.friendCode === packet.targetPetFriendCode) ||
+          (packet.targetPetName && p.name === packet.targetPetName)
+      ) || activePet;
+
+    if (!matchedPet) {
+      showToast("請先建立毛孩檔案", "建立毛孩基本資料後即可匯入院所傳送的紀錄。", "amber");
+      return { ok: false, summary: "尚未建立毛孩檔案" };
+    }
+
+    const parts: string[] = [];
+    setCurrentState((prev) => {
+      let nextFriends = prev.friendConnections;
+      let nextVisits = prev.visits;
+      let nextLabs = prev.bloodTests;
+      let nextPrev = prev.prevention;
+      let nextDiaries = prev.diaries;
+
+      if (packet.friendConnection) {
+        const exists = nextFriends.some(
+          (c) => c.petId === matchedPet.id && c.clinicCode === packet.friendConnection!.clinicCode
+        );
+        if (!exists) {
+          nextFriends = [
+            {
+              ...packet.friendConnection,
+              id: `fc-sync-${Date.now()}`,
+              petId: matchedPet.id,
+            },
+            ...nextFriends,
+          ];
+        }
+        parts.push("院所好友綁定");
+      }
+
+      if (packet.visit) {
+        const v: ClinicVisit = {
+          ...packet.visit,
+          id: `v-sync-${Date.now()}`,
+          petId: matchedPet.id,
+          sentByVet: true,
+          unreadByOwner: true,
+        };
+        nextVisits = [v, ...nextVisits];
+        if (v.postVisitSummary) {
+          nextDiaries = [
+            {
+              id: `d-sync-${Date.now()}`,
+              petId: matchedPet.id,
+              date: v.date,
+              time: getLocalTime(),
+              mood: "良好",
+              appetite: "正常",
+              waterIntake: "正常",
+              urinationStatus: "正常",
+              defecationStatus: "正常成型",
+              summary: `【${v.clinicName}・${v.vetName} 診後摘要】\n${v.postVisitSummary}`,
+              tags: ["診後摘要", "院所傳送"],
+              messages: [],
+            },
+            ...nextDiaries,
+          ];
+        }
+        parts.push("就診紀錄與診後摘要");
+      }
+
+      if (packet.bloodTest) {
+        nextLabs = [
+          ...nextLabs,
+          {
+            ...packet.bloodTest,
+            id: `bt-sync-${Date.now()}`,
+            petId: matchedPet.id,
+            sentByVet: true,
+            unreadByOwner: true,
+          },
+        ];
+        parts.push(`IDEXX 血檢報告 (${packet.bloodTest.metrics.length} 項)`);
+      }
+
+      if (packet.prevention) {
+        nextPrev = [
+          {
+            ...packet.prevention,
+            id: `prev-sync-${Date.now()}`,
+            petId: matchedPet.id,
+            sentByVet: true,
+          },
+          ...nextPrev,
+        ];
+        parts.push("預防針／驅蟲紀錄");
+      }
+
+      return {
+        ...prev,
+        friendConnections: nextFriends,
+        visits: nextVisits,
+        bloodTests: nextLabs,
+        prevention: nextPrev,
+        diaries: nextDiaries,
+        auditLogs: [
+          appendAudit(
+            `${packet.clinicName}・${packet.vetName}`,
+            "跨裝置接收院所傳送資料",
+            `${matchedPet.name}｜已匯入：${parts.join("、")}`
+          ),
+          ...prev.auditLogs,
+        ],
+      };
+    });
+
+    const summary = `已成功接收來自 ${packet.clinicName}（${packet.vetName}）的${parts.join("、")}！`;
+    showToast("已接收獸醫師傳送資料", summary);
+    return { ok: true, summary };
+  };
+
   const toggleVisitAuth = (visitId: string) => {
     setCurrentState((prev) => ({
       ...prev,
@@ -631,7 +1232,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }));
   };
 
-  // === MEDICATIONS ===
+  const pushShareInbox = (text: string) => {
+    setCurrentState((prev) => ({ ...prev, shareInbox: [text, ...prev.shareInbox].slice(0, 20) }));
+  };
+
+  const setStatsOptIn = (on: boolean) => {
+    setCurrentState((prev) => ({ ...prev, statsOptIn: on }));
+  };
+
+  const recordAnonStat = (stat: AnonStat) => {
+    setCurrentState((prev) =>
+      prev.statsOptIn ? { ...prev, anonStats: [stat, ...prev.anonStats].slice(0, 200) } : prev
+    );
+  };
+
+  // === MEDICATIONS (WITH OWNER-SELECTABLE DOSE TIME!) ===
   const addMedication = (med: Omit<Medication, "id" | "logs">) => {
     const newMed: Medication = { ...med, id: `med-${Date.now()}`, logs: [] };
     setCurrentState((prev) => ({
@@ -642,7 +1257,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ...prev.auditLogs,
       ],
     }));
-    showToast("已新增處方用藥", `${med.name} 已加入每日給藥排程。`);
+    showToast("已新增處方用藥", `${med.name} 已加入自選給藥時間排程。`);
   };
 
   const updateMedication = (
@@ -653,11 +1268,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ...prev,
       meds: prev.meds.map((m) => (m.id === medId ? { ...m, ...updates } : m)),
       auditLogs: [
-        appendAudit(activeMember.name, "調整處方資訊", `已保留既有給藥紀錄並更新處方欄位`),
+        appendAudit(activeMember.name, "調整處方資訊與給藥時間點", "已保留既有給藥紀錄並更新處方時段"),
         ...prev.auditLogs,
       ],
     }));
-    showToast("已更新處方資訊", "既有給藥歷史已完整保留。");
+    showToast("已更新處方與給藥時間點", "既有給藥歷史已完整保留。");
   };
 
   const deleteMedication = (medId: string) => {
@@ -668,12 +1283,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
 
   const toggleVetMedConfirm = (medId: string) => {
-    setCurrentState((prev) => ({
-      ...prev,
-      meds: prev.meds.map((m) =>
-        m.id === medId ? { ...m, vetConfirmed: !m.vetConfirmed } : m
-      ),
-    }));
+    setCurrentState(
+      (prev) => ({
+        ...prev,
+        meds: prev.meds.map((m) =>
+          m.id === medId ? { ...m, vetConfirmed: !m.vetConfirmed } : m
+        ),
+      }),
+      "獸醫師已更新處方用藥核對標記"
+    );
     showToast("已更新院所核對狀態", "飼主端用藥清單將同步顯示最新核對標記。");
   };
 
@@ -681,22 +1299,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     medId: string,
     slotLabel: string,
     status: DoseStatus = "given",
-    forceDuplicate = false
+    forceDuplicate = false,
+    customTime?: string,
+    customDate?: string
   ) => {
-    const today = getLocalToday();
+    const targetDate = customDate?.trim() || getLocalToday();
+    const targetTime = customTime?.trim() || getLocalTime();
     const target = currentState.meds.find((m) => m.id === medId);
     if (!target) return { duplicate: false };
 
     if (status === "given") {
       const existing = target.logs.find(
-        (l) => l.slotLabel === slotLabel && l.date === today && l.status === "given"
+        (l) => l.slotLabel === slotLabel && l.date === targetDate && l.status === "given"
       );
       if (existing && !forceDuplicate) {
         return { duplicate: true, existingBy: existing.takenBy, existingAt: existing.takenAt };
       }
     }
 
-    const time = getLocalTime();
     const statusLabel =
       status === "given" ? "已給藥" : status === "missed" ? "標記漏給" : "餵後吐出未吸收";
 
@@ -714,8 +1334,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 {
                   id: `dl-${Date.now()}`,
                   slotLabel,
-                  date: today,
-                  takenAt: time,
+                  date: targetDate,
+                  takenAt: targetTime,
                   takenBy: activeMember.name,
                   status,
                 },
@@ -729,9 +1349,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ? [
               {
                 id: `pt-${Date.now()}`,
-                date: today,
+                date: targetDate,
                 category: "依排程給藥",
-                title: `${activePet?.name || ""}｜${target.name}（${slotLabel}）按時登錄給藥`,
+                title: `${activePet?.name || ""}｜${target.name}（排程 ${slotLabel}・實際給藥 ${targetTime}）`,
                 points: 5,
                 verificationStatus: "系統已核實",
               },
@@ -742,19 +1362,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         appendAudit(
           activeMember.name,
           statusLabel,
-          `${activePet?.name || ""}｜${target.name}${target.eyeSide ? ` (${target.eyeSide})` : ""} ${slotLabel}`
+          `${activePet?.name || ""}｜${target.name}${target.eyeSide ? ` (${target.eyeSide})` : ""} 排程 ${slotLabel}（給藥時間點 ${targetDate} ${targetTime}）`
         ),
         ...prev.auditLogs,
       ],
     }));
 
     showToast(
-      status === "given" ? "已完成給藥登錄" : `已記錄「${statusLabel}」`,
+      status === "given" ? "已完成給藥時間登錄" : `已記錄「${statusLabel}」`,
       status === "vomited"
         ? "已記錄餵藥後吐出，切勿自行立即補餵，建議先洽詢原開立獸醫師。"
         : status === "missed"
         ? "已登錄漏給紀錄，回診時可供獸醫師對照；切勿自行補雙倍劑量。"
-        : `${activeMember.name} 已於 ${time} 完成「${target.name}（${slotLabel}）」，共好點數 +5。`,
+        : `${activeMember.name} 已記錄於 ${targetTime} 完成「${target.name}（${slotLabel}）」，共好點數 +5。`,
       status === "given" ? "teal" : "amber"
     );
     return { duplicate: false };
@@ -783,7 +1403,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ...prev.auditLogs,
       ],
     }));
-    showToast("已建立照護追蹤計畫", `「${newTracker.title}」已可開始記錄數據、事件或照片。`);
+    showToast("已建立照護追蹤計畫", `「${newTracker.title}」已可開始記錄數據、事件時間或照片。`);
     return id;
   };
 
@@ -797,7 +1417,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         t.id === trackerId ? { ...t, ...updates } : t
       ),
     }));
-    showToast("已更新追蹤計畫設定", "指標與目標區間已同步更新。");
+    showToast("已更新追蹤計畫設定", "指標、給藥時間點與目標區間已同步更新。");
   };
 
   const deleteCareTracker = (trackerId: string) => {
@@ -806,37 +1426,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       careTrackers: prev.careTrackers.filter((t) => t.id !== trackerId),
       trackerEntries: prev.trackerEntries.filter((e) => e.trackerId !== trackerId),
     }));
-    showToast("已刪除追蹤計畫", "該追蹤計畫及其紀錄已移除。");
+    showToast("已刪除追蹤計畫", "該追蹤計畫與其下紀錄已移除。");
   };
 
   const addTrackerEntry = (
-    entry: Omit<CareTrackerEntry, "id" | "recordedBy">,
+    entryData: Omit<CareTrackerEntry, "id" | "recordedBy">,
     forceDuplicate = false
   ) => {
-    if (entry.entryType === "treatment" && entry.treatmentSlot && !forceDuplicate) {
-      const tracker = currentState.careTrackers.find((t) => t.id === entry.trackerId);
-      if (tracker?.treatmentDef?.preventDuplicate) {
-        const existing = currentState.trackerEntries.find(
-          (e) =>
-            e.trackerId === entry.trackerId &&
-            e.entryType === "treatment" &&
-            e.date === entry.date &&
-            e.treatmentSlot === entry.treatmentSlot
-        );
-        if (existing) {
-          return { duplicate: true, existingBy: existing.recordedBy, existingAt: existing.time };
-        }
+    const parentTracker = currentState.careTrackers.find((t) => t.id === entryData.trackerId);
+
+    if (
+      entryData.entryType === "treatment" &&
+      entryData.treatmentSlot &&
+      parentTracker?.treatmentDef?.preventDuplicate
+    ) {
+      const dup = currentState.trackerEntries.find(
+        (e) =>
+          e.trackerId === entryData.trackerId &&
+          e.entryType === "treatment" &&
+          e.date === entryData.date &&
+          e.treatmentSlot === entryData.treatmentSlot
+      );
+      if (dup && !forceDuplicate) {
+        return { duplicate: true, existingBy: dup.recordedBy, existingAt: dup.time };
       }
     }
 
     const newEntry: CareTrackerEntry = {
-      ...entry,
+      ...entryData,
       id: `te-${Date.now()}`,
       recordedBy: activeMember.name,
     };
-
-    const trackerTitle =
-      currentState.careTrackers.find((t) => t.id === entry.trackerId)?.title || "照護追蹤";
 
     setCurrentState((prev) => ({
       ...prev,
@@ -844,9 +1464,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       pointHistory: [
         {
           id: `pt-${Date.now()}`,
-          date: getLocalToday(),
+          date: entryData.date,
           category: "提交居家監測",
-          title: `${activePet?.name || ""}｜${trackerTitle}新增追蹤紀錄`,
+          title: `${activePet?.name || ""}｜登錄「${parentTracker?.title || "照護追蹤"}」紀錄`,
           points: 10,
           verificationStatus: "系統已核實",
         },
@@ -855,22 +1475,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       auditLogs: [
         appendAudit(
           activeMember.name,
-          "新增照護追蹤紀錄",
-          `${activePet?.name || ""}｜${trackerTitle}（${entry.entryType}）`
+          `登錄${parentTracker?.title || "追蹤"}紀錄`,
+          `${activePet?.name || ""}｜${entryData.timestamp}`
         ),
         ...prev.auditLogs,
       ],
     }));
 
-    if (entry.entryType === "event" && ((entry.durationSec ?? 0) >= 300 || entry.cluster24h)) {
-      showToast(
-        "紅燈警戒：發作超過 5 分鐘或 24h 叢集發作",
-        "請立即聯絡獸醫師或切換至急診分級模式。",
-        "red"
-      );
-    } else {
-      showToast("已新增追蹤紀錄", `已同步至「${trackerTitle}」，共好點數 +10。`);
-    }
+    showToast("追蹤紀錄已儲存", `已寫入「${parentTracker?.title || "追蹤計畫"}」（共好點數 +10）。`);
     return { duplicate: false };
   };
 
@@ -881,7 +1493,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }));
   };
 
-  // === EDUCATION & POINTS ===
+  // === EDUCATION, POINTS & VOUCHER REDEMPTION (TBD) ===
   const completeEduQuiz = (articleId: string, title: string, points: number) => {
     if (currentState.completedEduIds.includes(articleId)) return;
     setCurrentState((prev) => ({
@@ -892,24 +1504,82 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           id: `pt-${Date.now()}`,
           date: getLocalToday(),
           category: "衛教學習測驗",
-          title: `完成獸醫審閱衛教小測驗：${title}`,
+          title: `通過衛教理解測驗：${title}`,
           points,
           verificationStatus: "系統已核實",
         },
         ...prev.pointHistory,
       ],
     }));
-    showToast("衛教小測驗全數答對", `已核實發放共好健康點數 +${points} 點。`);
+    showToast("已完成衛教測驗", `獲得共好健康點數 +${points} 點。`);
+  };
+
+  const redeemVoucher = (
+    item: RewardVoucherCatalogItem
+  ): { ok: boolean; voucher?: RedeemedVoucher } => {
+    const currentPoints = currentState.pointHistory.reduce((sum, x) => sum + x.points, 0);
+    if (currentPoints < item.pointsRequired) {
+      showToast(
+        "目前點數尚未達標",
+        `還差 ${item.pointsRequired - currentPoints} 點即可申請「${item.title}」。`,
+        "amber"
+      );
+      return { ok: false };
+    }
+
+    const voucher: RedeemedVoucher = {
+      id: `rv-${Date.now()}`,
+      catalogId: item.id,
+      title: item.title,
+      pointsSpent: item.pointsRequired,
+      redeemedAt: `${getLocalToday()} ${getLocalTime()}`,
+      voucherCode: `PR-GIFT-${Math.random().toString(36).slice(2, 8).toUpperCase()}`,
+      status: "待確認（合作品項核實中）",
+    };
+
+    setCurrentState((prev) => ({
+      ...prev,
+      redeemedVouchers: [voucher, ...prev.redeemedVouchers],
+      pointHistory: [
+        {
+          id: `pt-redeem-${Date.now()}`,
+          date: getLocalToday(),
+          category: "點數兌換申請",
+          title: `申請兌換：${item.title}（憑證碼 ${voucher.voucherCode}・合作品項待確認）`,
+          points: -item.pointsRequired,
+          verificationStatus: "兌換待確認",
+        },
+        ...prev.pointHistory,
+      ],
+      auditLogs: [
+        appendAudit(
+          activeMember.name,
+          "申請共好點數兌換券／贈品",
+          `${item.title}（扣除 ${item.pointsRequired} 點・狀態：待確認）`
+        ),
+        ...prev.auditLogs,
+      ],
+    }));
+
+    showToast(
+      "已產生兌換券憑證（待確認）",
+      `憑證碼 ${voucher.voucherCode} 已保留；實際合作贈品與兌換通路尚待最終確認。`
+    );
+    return { ok: true, voucher };
+  };
+
+  const jumpToVetJournal = (query: string) => {
+    setVetJournalSeedQuery(query);
+    setMode("vet");
   };
 
   // === BACKUP / RESTORE / PRIVACY CLEAR ===
-  const exportWorkspaceJson = () => {
+  const exportWorkspaceJson = (): string => {
     return JSON.stringify(
       {
-        app: "PawRelay",
-        schemaVersion: 3,
-        exportedAt: `${getLocalToday()} ${getLocalTime()}`,
-        data: realState,
+        schemaVersion: 4,
+        exportedAt: new Date().toISOString(),
+        workspace: realState,
       },
       null,
       2
@@ -919,37 +1589,40 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const importWorkspaceJson = (rawJson: string): boolean => {
     try {
       const parsed = JSON.parse(rawJson);
-      const payload = (parsed?.data || parsed) as Partial<WorkspaceState>;
-      if (!Array.isArray(payload.pets)) return false;
-      const merged: WorkspaceState = {
+      const ws = (parsed.workspace || parsed) as Partial<WorkspaceState>;
+      if (!Array.isArray(ws.pets)) {
+        showToast("匯入格式錯誤", "請選擇由 PawRelay 匯出的有效備份 JSON 檔案。", "red");
+        return false;
+      }
+      const next: WorkspaceState = {
         ...CLEAN_PRODUCTION_STATE,
-        ...payload,
-        pets: payload.pets.map(sanitizePetHighRiskFactors),
+        ...ws,
+        pets: ws.pets.map(sanitizePetHighRiskFactors),
         familyMembers:
-          payload.familyMembers && payload.familyMembers.length > 0
-            ? payload.familyMembers
+          ws.familyMembers && ws.familyMembers.length > 0
+            ? ws.familyMembers
             : CLEAN_PRODUCTION_STATE.familyMembers,
       };
       setIsDemoActive(false);
-      setRealState(merged);
-      setActivePetId(merged.pets[0]?.id || "");
-      setActiveMemberId(merged.familyMembers[0].id);
-      showToast("備份還原成功", `已匯入 ${merged.pets.length} 份寵物健康檔與所有紀錄。`);
+      setRealState(next);
+      setActivePetId(next.pets[0]?.id || "");
+      showToast("資料還原成功", `已成功匯入 ${next.pets.length} 隻毛孩的健康檔案。`);
       return true;
     } catch {
-      showToast("備份檔案格式不符", "請選擇由 PawRelay 匯出的 JSON 備份檔案。", "red");
+      showToast("匯入失敗", "JSON 檔案損毀或格式不相容。", "red");
       return false;
     }
   };
 
   const clearAllLocalData = async () => {
     localStorage.removeItem(REAL_STORAGE_KEY);
+    clearDemoDaily();
     await clearAllImagesFromDb();
     setIsDemoActive(false);
     setRealState(CLEAN_PRODUCTION_STATE);
     setActivePetId("");
     setActiveMemberId("self-owner");
-    showToast("已清除所有本機個資", "所有寵物檔案、文字紀錄與 IndexedDB 照片已完全移除。");
+    showToast("已清除所有本機資料", "所有儲存於瀏覽器與 IndexedDB 的文字與照片皆已永久移除。");
   };
 
   return (
@@ -964,19 +1637,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setMode,
         ownerTab,
         setOwnerTab,
-        activePetId,
+        activePetId: activePet?.id || "",
         setActivePetId,
         activePet,
         activeMember,
         setActiveMemberId,
         vetJournalSeedQuery,
-        jumpToVetJournal: (q) => {
-          setVetJournalSeedQuery(q);
-          setMode("vet");
-        },
+        jumpToVetJournal,
         pendingDemoScenarioId,
         triggerDemoScenario,
         clearPendingDemoScenario: () => setPendingDemoScenarioId(null),
+        unreadOwnerCount,
+        markOwnerItemsRead,
         toast,
         showToast,
         dismissToast: () => setToast(null),
@@ -990,11 +1662,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         updateDiaryEntry,
         deleteDiaryEntry,
         addDiaryMessage,
+        addPrevention,
+        updatePrevention,
+        deletePrevention,
+        addFriendConnection,
+        removeFriendConnection,
+        updateFriendPermissions,
+        importVetSyncCode,
         addBloodTest,
+        sendVetBloodTestToOwner,
         updateBloodTest,
         deleteBloodTest,
         addClinicVisit,
+        sendVetVisitToOwner,
         toggleVisitAuth,
+        pushShareInbox,
+        setStatsOptIn,
+        recordAnonStat,
         addMedication,
         updateMedication,
         deleteMedication,
@@ -1007,6 +1691,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         addTrackerEntry,
         deleteTrackerEntry,
         completeEduQuiz,
+        redeemVoucher,
         exportWorkspaceJson,
         importWorkspaceJson,
         clearAllLocalData,

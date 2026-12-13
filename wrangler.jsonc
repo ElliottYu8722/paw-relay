@@ -1,0 +1,19 @@
+{
+  // GEMINI_API_KEY 只用 Worker secret，不要寫進這個檔。
+  // npx wrangler secret put GEMINI_API_KEY
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "paw-relay-plus",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "durable_objects": {
+    "bindings": [{ "name": "CHAT", "class_name": "CommunityHub" }]
+  },
+  "migrations": [{ "tag": "v1-community-sqlite", "new_sqlite_classes": ["CommunityHub"] }],
+  "assets": {
+    "directory": "./out",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "html_handling": "auto-trailing-slash",
+    "run_worker_first": true
+  }
+}

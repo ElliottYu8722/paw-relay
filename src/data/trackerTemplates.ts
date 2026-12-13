@@ -119,11 +119,20 @@ export const TRACKER_TEMPLATES: TrackerTemplate[] = [
   },
   {
     templateId: "tpl-epilepsy",
-    title: "癲癇與發作計時日誌",
+    title: "癲癇發作時間與神經日誌",
     categoryTag: "神經科",
-    description: "內建發作計時器，記錄實際持續秒數、恢復分鐘數（選填不預設）、外觀與可能誘因。",
-    modules: { metrics: false, events: true, treatment: false, photos: true },
+    description: "發作當下無須勉強開碼錶，事後直接輸入發作時間點、持續分秒數、恢復分鐘數（選填）、外觀與誘因即可，亦可搭配給藥時段記錄。",
+    modules: { metrics: false, events: true, treatment: true, photos: true },
     metricDefs: [],
+    treatmentDef: {
+      label: "抗癲癇藥物定時給藥",
+      defaultSubstance: "依院所處方抗癲癇藥物",
+      defaultDose: "依醫囑劑量",
+      syringeSpec: "不適用（口服／外用）",
+      slots: ["08:00 早", "20:00 晚"],
+      askFedBefore: false,
+      preventDuplicate: true,
+    },
     redFlagChecklist: [
       "單次發作持續超過 5 分鐘",
       "24 小時內發生 2 次以上發作（叢集）",

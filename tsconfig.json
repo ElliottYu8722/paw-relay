@@ -12,6 +12,7 @@
     "resolveJsonModule": true,
     "isolatedModules": true,
     "jsx": "preserve",
+    "allowImportingTsExtensions": true,
     "incremental": true,
     "plugins": [
       {
@@ -23,5 +24,16 @@
     }
   },
   "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
-  "exclude": ["node_modules", "android", "ios", "server-templates"]
+  "exclude": [
+    "node_modules",
+    "_archive_versions",
+    "android",
+    "ios",
+    "server-templates",
+    "server.ts",
+    "server.test.ts",
+    "worker",
+    "src/lib/ocr.ts",
+    "**/*.test.ts"
+  ]
 }

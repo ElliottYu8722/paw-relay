@@ -1,4 +1,4 @@
-export type Species = "cat" | "dog";
+export type Species = "cat" | "dog" | "rabbit" | "bird" | "guinea_pig" | "other_exotic";
 
 export type TriageLevel = "red" | "amber" | "green";
 
@@ -21,22 +21,27 @@ export interface PetProfile {
   id: string;
   name: string;
   species: Species;
-  breed: string;
+  breed?: string;
   ageYears: number;
   weightKg: number;
   weightHistory?: WeightPoint[];
-  neutered: boolean;
+  neutered: boolean | null;
   sex: "male" | "female";
   avatarEmoji: string;
   chronicConditions: string[];
   allergies: string[];
   highRiskFactors: string[];
   primaryClinic: string;
+  friendCode?: string;
+  microchipId?: string;
+  bcsScore?: number;
 }
 
 export interface TriageQuestion {
   id: string;
   question: string;
+  multiSelect?: boolean;
+  allowOther?: boolean;
   options: { label: string; value: string; riskWeight: number }[];
 }
 
@@ -47,6 +52,7 @@ export interface ClinicRoutingOption {
   distanceKm: number;
   is24h: boolean;
   singleVetNightShift: boolean;
+  intakeStatus?: "open" | "busy" | "closed";
   capabilities: string[];
   phone: string;
   note: string;
@@ -56,10 +62,14 @@ export interface SoapHandover {
   id: string;
   petId: string;
   createdAt: string;
+  period?: "morning" | "noon" | "afternoon" | "evening" | "night";
+  exactTime?: string;
+  backfilled?: boolean;
   level: TriageLevel;
   actionTitle: string;
   actionSummary: string;
   chiefComplaintTimeline: string;
+  otherComplaintNote?: string;
   keyObservations: string[];
   multimodalNote?: string;
   authorizedHistory: {
@@ -105,13 +115,25 @@ export interface DiaryEntry {
   petId: string;
   date: string; // YYYY-MM-DD (local)
   time?: string; // HH:mm
+  recordDate?: string;
+  period?: "morning" | "noon" | "afternoon" | "evening" | "night";
+  exactTime?: string;
+  savedAt?: string;
+  backfilled?: boolean;
   mood: "良好" | "偏低" | "焦躁" | "虛弱";
   appetite: "正常" | "減少" | "拒食";
   waterIntake: "正常" | "增加" | "減少";
   urinationStatus?: UrinationStatus;
+  /** Optional measured urine volume in mL / cc */
+  urinationVolumeMl?: number;
   urinationNote?: string;
   defecationStatus?: DefecationStatus;
+  /** Purina 1–7 Fecal Score */
+  fecalScore?: number;
   defecationNote?: string;
+  /** Optional WSAVA 1–9 Body Condition Score & daily weight */
+  bcsScore?: number;
+  weightKg?: number;
   /** @deprecated Legacy combined field kept optional for backward compatibility */
   elimination?: string;
   summary: string;
@@ -122,6 +144,28 @@ export interface DiaryEntry {
   messages: DiaryMessage[];
 }
 
+export type PreventionKind = "vaccine" | "deworm" | "flea" | "heartworm";
+
+export interface PreventionRecord {
+  id: string;
+  petId: string;
+  kind: PreventionKind;
+  label: string;
+  brandOrBatch?: string;
+  clinicName?: string;
+  vetName?: string;
+  dateGiven: string;
+  nextDue: string;
+  note?: string;
+  sentByVet?: boolean;
+}
+
+export interface AnonStat {
+  at: string;
+  level: string;
+  ruleIds: string[];
+}
+
 export interface BloodMetricValue {
   code: string;
   name: string;
@@ -129,6 +173,7 @@ export interface BloodMetricValue {
   unit: string;
   refLow: number;
   refHigh: number;
+  category?: string;
   method?: string;
 }
 
@@ -136,25 +181,70 @@ export interface BloodTestReport {
   id: string;
   petId: string;
   date: string;
+  recordDate?: string;
+  period?: "morning" | "noon" | "afternoon" | "evening" | "night";
+  exactTime?: string;
+  savedAt?: string;
+  backfilled?: boolean;
   labName: string;
-  sourceType: "PDF" | "拍照OCR" | "院所匯入" | "手動建檔";
+  sourceType: "PDF" | "PDF_OCR" | "拍照OCR" | "院所上傳" | "院所匯入" | "手動建檔";
   verifiedBy: string;
+  referenceStandard?: "IDEXX" | "Custom";
+  sentByVet?: boolean;
+  unreadByOwner?: boolean;
+  clinicName?: string;
+  vetName?: string;
+  vetComment?: string;
+  pdfFileName?: string;
   photoRef?: string; // idb://... or data:image/...
   metrics: BloodMetricValue[];
 }
+
+export type TreatmentCostTier =
+  | "基礎門診與居家照護"
+  | "進階檢驗與影像診斷"
+  | "專科手術／住院重症照護";
 
 export interface ClinicVisit {
   id: string;
   petId: string;
   date: string;
+  time?: string;
   clinicName: string;
   vetName: string;
   chiefComplaint: string;
   clinicalNotes: string;
   careInstructions: string;
+  /** Plain-language post-visit summary sent from Vet to Owner */
+  postVisitSummary?: string;
+  costTier?: TreatmentCostTier;
   nextFollowUpDate?: string;
   attachments: string[];
   authorizedForEmergency: boolean;
+  sentByVet?: boolean;
+  unreadByOwner?: boolean;
+}
+
+export interface FriendConnection {
+  id: string;
+  petId: string;
+  petName: string;
+  petFriendCode: string;
+  clinicName: string;
+  vetName: string;
+  clinicCode: string;
+  clinicPhone?: string;
+  specialty?: string;
+  connectedAt: string;
+  status: "connected" | "pending";
+  initiatedBy: "owner" | "vet";
+  permissions: {
+    shareHandover: boolean;
+    shareLabs: boolean;
+    shareMeds: boolean;
+    shareDiary: boolean;
+    sharePrevention: boolean;
+  };
 }
 
 export type DoseStatus = "given" | "missed" | "vomited";
@@ -196,7 +286,7 @@ export interface AuditLogEntry {
   detail: string;
 }
 
-// === UNIVERSAL EXTENSIBLE CARE TRACKERS (Phase 1) ===
+// === UNIVERSAL EXTENSIBLE CARE TRACKERS ===
 
 export interface TrackerMetricDef {
   key: string;
@@ -245,10 +335,10 @@ export interface CareTrackerEntry {
   entryType: "metric" | "event" | "treatment" | "photo";
   // Numeric measurements
   values?: Record<string, number>;
-  contextNote?: string; // e.g., Doppler / #2 cuff / relaxed / 餐前 / 注射後4h
-  // Event & timer
+  contextNote?: string;
+  // Event & seizure duration (manual time & duration input primary)
   durationSec?: number;
-  recoveryMin?: number; // Only stored when actually provided!
+  recoveryMin?: number;
   cluster24h?: boolean;
   triggerNote?: string;
   // Treatment execution
@@ -284,13 +374,39 @@ export interface EduArticle {
   quiz: EduQuizQuestion[];
 }
 
+export interface RewardVoucherCatalogItem {
+  id: string;
+  title: string;
+  subtitle: string;
+  pointsRequired: number;
+  category: "兌換券" | "照護贈品" | "預防保健好禮";
+  sponsorNote: string;
+  tbdNotice: string;
+}
+
+export interface RedeemedVoucher {
+  id: string;
+  catalogId: string;
+  title: string;
+  pointsSpent: number;
+  redeemedAt: string;
+  voucherCode: string;
+  status: "待確認（合作品項核實中）";
+}
+
 export interface PointHistoryItem {
   id: string;
   date: string;
-  category: "準時回診" | "依排程給藥" | "提交居家監測" | "衛教學習測驗" | "延伸：預防保健";
+  category:
+    | "準時回診"
+    | "依排程給藥"
+    | "提交居家監測"
+    | "衛教學習測驗"
+    | "延伸：預防保健"
+    | "點數兌換申請";
   title: string;
-  points: number;
-  verificationStatus: "院所已核實" | "系統已核實" | "待抽核";
+  points: number; // positive for earned, negative for redeemed
+  verificationStatus: "院所已核實" | "系統已核實" | "待抽核" | "兌換待確認";
 }
 
 export interface JournalArticle {

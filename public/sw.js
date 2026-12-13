@@ -1,4 +1,4 @@
-const CACHE_NAME = "paw-relay-offline-v1";
+const CACHE_NAME = "paw-relay-offline-v4";
 const PRECACHE_URLS = ["./", "./manifest.json", "./icon.svg"];
 
 self.addEventListener("install", (event) => {

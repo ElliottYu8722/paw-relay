@@ -31,3 +31,9 @@ next-env.d.ts
 # Mobile native builds
 /android/app/build/
 /ios/App/Pods/
+
+# Local dev & reference archives
+/_archive_versions/
+/.wrangler/
+.chat-dev.json
+.dev.vars

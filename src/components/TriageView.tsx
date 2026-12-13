@@ -1,12 +1,13 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   AlertOctagon,
   ArrowRight,
   BookOpenCheck,
   Camera,
+  Car,
   Check,
   ChevronRight,
   Clock,
@@ -16,12 +17,18 @@ import {
   MapPin,
   Paperclip,
   Phone,
+  Plus,
+  QrCode,
   RotateCcw,
   Send,
   ShieldCheck,
 } from "lucide-react";
 import { DisclaimerBanner } from "@/components/DisclaimerBanner";
+import { Modal } from "@/components/Modal";
 import { NoPetOnboarding } from "@/components/NoPetOnboarding";
+import { QrMark } from "@/components/QrMark";
+import { VoiceButton } from "@/components/VoiceButton";
+import { encodeShare } from "@/lib/share";
 import { useAppStore } from "@/lib/store";
 import {
   ATOMIC_VITAL_QUESTIONS,
@@ -30,6 +37,8 @@ import {
   EMPTY_VITALS,
   evaluateTriageRuleEngine,
   getMultiCategoryQuestions,
+  QUICK_SYMPTOM_CHIPS,
+  toggleQuickSymptomChip,
   TRIAGE_PRESET_SCENARIOS,
   TriageCategory,
   VitalSignsSelection,
@@ -63,22 +72,12 @@ const LEVEL_META: Record<
   },
 };
 
-const QUICK_SYMPTOM_CHIPS = [
-  { label: "排尿異常／無尿", template: "頻繁進出貓砂盆或廁所，排尿困難或沒有尿液排出。" },
-  { label: "後肢癱瘓／走路異常", template: "突然後腳無力、拖行或無法站立。" },
-  { label: "呼吸急促／張口呼吸", template: "呼吸明顯變快費力，或出現張口呼吸。" },
-  { label: "吐血／血便", template: "嘔吐物帶有血色、咖啡渣樣，或排便帶血。" },
-  { label: "誤食毒物／藥物", template: "疑似誤食巧克力、百合花或人類藥物。" },
-  { label: "眼部突發紅腫", template: "眼睛突然緊閉睜不開、明顯紅腫或流淚。" },
-  { label: "抽搐／意識改變", template: "出現肢體抽搐、倒地或突然意識呆滯。" },
-  { label: "反覆嘔吐／腹瀉", template: "短時間內多次嘔吐或軟便腹瀉。" },
-];
-
 export function TriageView() {
   const {
     isDemoActive,
     activePet,
     meds,
+    bloodTests,
     careTrackers,
     trackerEntries,
     handovers,
@@ -91,17 +90,37 @@ export function TriageView() {
 
   const [step, setStep] = useState<"input" | "questions" | "result">("input");
   const [symptomText, setSymptomText] = useState("");
+  const [selectedChipIds, setSelectedChipIds] = useState<string[]>([]);
+  const [otherComplaintNote, setOtherComplaintNote] = useState("");
+  const [showOtherInput, setShowOtherInput] = useState(false);
+
   const [selectedCategories, setSelectedCategories] = useState<TriageCategory[]>([]);
   const [mediaPreview, setMediaPreview] = useState<string | null>(null);
   const [mediaNote, setMediaNote] = useState<string>("");
-  const [answers, setAnswers] = useState<Record<string, string>>({});
+
+  // Multi-select answers + per-question "Other" notes
+  const [answers, setAnswers] = useState<Record<string, string[]>>({});
+  const [otherSectionNotes, setOtherSectionNotes] = useState<Record<string, string>>({});
+  const [expandedOtherIds, setExpandedOtherIds] = useState<Record<string, boolean>>({});
+
   const [vitals, setVitals] = useState<VitalSignsSelection>(EMPTY_VITALS);
   const [tempInput, setTempInput] = useState("");
   const [rrInput, setRrInput] = useState("");
   const [currentResult, setCurrentResult] = useState<SoapHandover | null>(null);
   const [copiedSoap, setCopiedSoap] = useState(false);
+  const [showQrModal, setShowQrModal] = useState(false);
+  const [copiedDjCode, setCopiedDjCode] = useState(false);
+  const symptomRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const autoCategories = useMemo(() => detectCategories(symptomText), [symptomText]);
+  const autoCategories = useMemo(() => {
+    const combinedText = `${symptomText} ${otherComplaintNote}`.trim();
+    const detected = detectCategories(combinedText);
+    if (selectedChipIds.includes("chip-other") && !detected.includes("other")) {
+      return [...detected, "other" as TriageCategory];
+    }
+    return detected;
+  }, [symptomText, otherComplaintNote, selectedChipIds]);
+
   const activeCategories = selectedCategories.length > 0 ? selectedCategories : autoCategories;
 
   const questions = useMemo(
@@ -116,6 +135,15 @@ export function TriageView() {
         : [],
     [meds, activePet]
   );
+
+  const latestLabValues = useMemo(() => {
+    if (!activePet) return undefined;
+    const reports = bloodTests
+      .filter((b) => b.petId === activePet.id)
+      .sort((a, b) => b.date.localeCompare(a.date));
+    if (!reports[0]) return undefined;
+    return reports[0].metrics.map((m) => ({ code: m.code, value: m.value, unit: m.unit }));
+  }, [bloodTests, activePet]);
 
   const recentChronicSnapshot = useMemo(() => {
     if (!activePet) return undefined;
@@ -157,10 +185,15 @@ export function TriageView() {
     const preset = TRIAGE_PRESET_SCENARIOS.find((s) => s.id === pendingDemoScenarioId);
     if (preset) {
       setSymptomText(preset.symptomText);
+      setSelectedChipIds([]);
+      setOtherComplaintNote("");
+      setShowOtherInput(false);
       setSelectedCategories([]);
       setMediaNote(preset.mediaNote);
       setMediaPreview("preset");
       setAnswers({});
+      setOtherSectionNotes({});
+      setExpandedOtherIds({});
       setVitals(EMPTY_VITALS);
       setTempInput("");
       setRrInput("");
@@ -174,6 +207,20 @@ export function TriageView() {
     return <NoPetOnboarding contextTitle="急診事前分級與 30 秒交接單" />;
   }
 
+  const handleChipClick = (chipId: string) => {
+    const { nextText, nextChipIds } = toggleQuickSymptomChip(
+      symptomText,
+      selectedChipIds,
+      chipId
+    );
+    setSymptomText(nextText);
+    setSelectedChipIds(nextChipIds);
+    setSelectedCategories([]);
+    if (chipId === "chip-other") {
+      setShowOtherInput(nextChipIds.includes("chip-other"));
+    }
+  };
+
   const toggleCategory = (cat: TriageCategory) => {
     const base = selectedCategories.length > 0 ? selectedCategories : autoCategories;
     if (base.includes(cat)) {
@@ -182,6 +229,28 @@ export function TriageView() {
     } else {
       setSelectedCategories([...base, cat]);
     }
+  };
+
+  const toggleQuestionOption = (qId: string, optValue: string) => {
+    setAnswers((prev) => {
+      const current = prev[qId] || [];
+      const exists = current.includes(optValue);
+      return {
+        ...prev,
+        [qId]: exists ? current.filter((v) => v !== optValue) : [...current, optValue],
+      };
+    });
+  };
+
+  const toggleVitalOption = (key: keyof VitalSignsSelection, optValue: string) => {
+    setVitals((prev) => {
+      const current = prev[key] || [];
+      const exists = current.includes(optValue);
+      return {
+        ...prev,
+        [key]: exists ? current.filter((v) => v !== optValue) : [...current, optValue],
+      };
+    });
   };
 
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -201,8 +270,10 @@ export function TriageView() {
     const result = evaluateTriageRuleEngine({
       pet: activePet,
       activeMeds,
-      symptomText,
-      category: activeCategories[0],
+      symptomText: symptomText.trim() || otherComplaintNote.trim() || "其他異常主訴",
+      otherComplaintNote: otherComplaintNote.trim() || undefined,
+      otherSectionNotes,
+      category: activeCategories[0] || "general",
       extraCategories: activeCategories.slice(1),
       answers,
       vitals,
@@ -212,6 +283,7 @@ export function TriageView() {
       mediaNote: mediaNote || undefined,
       recentChronicSnapshot,
       includeDemoClinics: isDemoActive,
+      labValues: latestLabValues,
     });
     setCurrentResult(result);
     setStep("result");
@@ -226,14 +298,40 @@ export function TriageView() {
   const buildSoapPlainText = (ho: SoapHandover) =>
     [
       `【PawRelay 30 秒急診預先交接單（供獸醫師參考，非醫療診斷）】`,
-      `毛孩：${activePet.name}（${activePet.species === "cat" ? "貓" : "犬"}／${activePet.breed}／${activePet.ageYears}歲／${activePet.weightKg}kg）`,
+      `毛孩：${activePet.name}（${activePet.species === "cat" ? "貓" : "犬"}／${activePet.breed || "米克斯"}／${activePet.ageYears}歲／${activePet.weightKg}kg）`,
       `行動分級：${ho.actionTitle}`,
       `主訴時間軸：${ho.chiefComplaintTimeline}`,
-      `臨床觀察與獨立生命徵象：\n- ${ho.keyObservations.join("\n- ")}`,
+      ho.otherComplaintNote ? `其他補充主訴：${ho.otherComplaintNote}` : "",
+      `臨床觀察與生命徵象（含複選）：\n- ${ho.keyObservations.join("\n- ")}`,
       `既有病史：${ho.authorizedHistory.chronicConditions.join("、")}`,
       `目前用藥：${ho.authorizedHistory.activeMedsSummary.join("；")}`,
       `過敏史：${ho.authorizedHistory.allergies.join("、")}`,
-    ].join("\n");
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+  const buildDjShareCode = (ho: SoapHandover) =>
+    encodeShare({
+      v: 1,
+      kind: "previsit",
+      at: ho.createdAt,
+      pet: {
+        name: activePet.name,
+        species: activePet.species === "cat" ? "貓" : "犬",
+        sex: activePet.sex,
+        neutered: activePet.neutered,
+        ageYears: activePet.ageYears,
+        weightKg: activePet.weightKg,
+        breed: activePet.breed,
+      },
+      level: ho.level === "amber" ? "yellow" : ho.level,
+      complaint: ho.chiefComplaintTimeline,
+      otherNote: ho.otherComplaintNote,
+      triggers: ho.keyObservations.slice(0, 8).map((obs, idx) => ({ id: `OBS-${idx + 1}`, text: obs })),
+      safetyTips: ho.firstAidWarnings,
+      summary: ho.actionSummary,
+      from: "owner",
+    });
 
   const handleCopySoapText = async () => {
     if (!currentResult) return;
@@ -250,8 +348,13 @@ export function TriageView() {
   const resetFlow = () => {
     setStep("input");
     setSymptomText("");
+    setSelectedChipIds([]);
+    setOtherComplaintNote("");
+    setShowOtherInput(false);
     setSelectedCategories([]);
     setAnswers({});
+    setOtherSectionNotes({});
+    setExpandedOtherIds({});
     setVitals(EMPTY_VITALS);
     setTempInput("");
     setRrInput("");
@@ -259,6 +362,9 @@ export function TriageView() {
     setMediaNote("");
     setCurrentResult(null);
   };
+
+  const canProceedToQuestions =
+    symptomText.trim().length > 0 || otherComplaintNote.trim().length > 0;
 
   return (
     <div className="space-y-6 animate-fade">
@@ -273,9 +379,9 @@ export function TriageView() {
               急診事前分級與 30 秒交接摘要
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 leading-relaxed">
-              支援多系統複合症狀同時檢核，並將精神、呼吸、牙齦顏色、疼痛、食慾與體溫／呼吸次數獨立評估，結合{" "}
+              支援車禍外傷快篩、多系統複合主訴、逐題<strong>複選</strong>與<strong>其他狀況補充</strong>，結合{" "}
               <span className="font-medium text-slate-900">{activePet.name}</span>{" "}
-              病史產出交接單，不執行醫療診斷。
+              病史與用藥基線產出交接單，不執行醫療診斷。
             </p>
           </div>
           {step !== "input" && (
@@ -293,7 +399,7 @@ export function TriageView() {
           <span className="inline-flex items-center gap-1.5 rounded-md bg-slate-100 px-2.5 py-1 font-medium text-slate-700">
             <span>{activePet.name}</span>
             <span className="text-slate-400">/</span>
-            <span>{activePet.breed}</span>
+            <span>{activePet.breed || "米克斯"}</span>
             <span className="text-slate-400">/</span>
             <span className="tabular-nums">
               {activePet.ageYears} 歲・{activePet.weightKg} kg
@@ -317,9 +423,9 @@ export function TriageView() {
           <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="text-sm font-semibold text-slate-900">
-                描述目前觀察到的異常變化（支援輸入複合症狀）
+                描述目前觀察到的異常變化（支援複合症狀、複選快選鍵與語音輸入）
               </label>
-              {symptomText.trim() && (
+              {canProceedToQuestions && (
                 <div className="flex flex-wrap items-center gap-1">
                   {activeCategories.map((c) => (
                     <span
@@ -334,59 +440,121 @@ export function TriageView() {
             </div>
 
             <textarea
+              ref={symptomRef}
               value={symptomText}
               onChange={(e) => {
-                setSymptomText(e.target.value);
+                const val = e.target.value;
+                setSymptomText(val);
+                // Keep chip active states aligned with edited text so re-clicking never duplicates!
+                setSelectedChipIds((prev) =>
+                  prev.filter((id) => {
+                    const chip = QUICK_SYMPTOM_CHIPS.find((c) => c.id === id);
+                    if (!chip) return false;
+                    if (!chip.template) return true;
+                    return val.includes(chip.template);
+                  })
+                );
                 setSelectedCategories([]);
               }}
               rows={3}
-              placeholder={`例如：${activePet.name} 頻繁進出貓砂盆卻排不出尿、突然後腳無力又很喘、或是剛嘔吐兩次...`}
+              placeholder={`例如：${activePet.name} 剛發生車禍擦撞、頻繁進出貓砂盆排不出尿、突然後腳無力、或多次嘔吐...`}
               className="w-full rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-brand-700 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-700/10 transition"
             />
 
-            <div className="space-y-1.5">
-              <p className="text-[11px] font-medium text-slate-400">常見狀況快速帶入</p>
+            {/* Quick Symptom Toggle Chips (No duplicate input on repeated clicks + Car Accident!) */}
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[11px] font-medium text-slate-500">
+                  常見急診狀況快速複選（點選帶入，再點一次即取消移除，不會重複輸入）
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setShowOtherInput((v) => !v)}
+                  className="text-[11px] font-semibold text-brand-700 hover:underline inline-flex items-center gap-1"
+                >
+                  <Plus className="h-3 w-3" />
+                  {showOtherInput ? "收合其他主訴欄位" : "填寫其他主訴／特殊狀況"}
+                </button>
+              </div>
+
               <div className="flex flex-wrap gap-1.5">
-                {QUICK_SYMPTOM_CHIPS.map((chip) => (
-                  <button
-                    key={chip.label}
-                    type="button"
-                    onClick={() => {
-                      setSymptomText((prev) =>
-                        prev.trim() ? `${prev.trim()} ${chip.template}` : chip.template
-                      );
-                      setSelectedCategories([]);
-                    }}
-                    className="rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:border-slate-300 hover:bg-white hover:text-slate-900 transition"
-                  >
-                    + {chip.label}
-                  </button>
-                ))}
+                {QUICK_SYMPTOM_CHIPS.map((chip) => {
+                  const active =
+                    selectedChipIds.includes(chip.id) ||
+                    (Boolean(chip.template) && symptomText.includes(chip.template));
+                  const isCar = chip.id === "chip-car-accident";
+
+                  return (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => handleChipClick(chip.id)}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                        active
+                          ? isCar
+                            ? "border-rose-600 bg-rose-600 text-white shadow-hairline"
+                            : "border-slate-900 bg-slate-900 text-white shadow-hairline"
+                          : isCar
+                          ? "border-rose-300 bg-rose-50/80 text-rose-800 hover:bg-rose-100"
+                          : "border-slate-200 bg-slate-50/70 text-slate-700 hover:border-slate-300 hover:bg-white"
+                      }`}
+                    >
+                      {isCar && <Car className="h-3.5 w-3.5 shrink-0" />}
+                      {active ? <Check className="h-3 w-3 shrink-0" /> : <span>+</span>}
+                      <span>{chip.label}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition">
-                <Camera className="h-4 w-4 text-slate-500" strokeWidth={1.75} />
-                <span>附加現場照片或短片</span>
+            {/* Dedicated "Other Chief Complaint" Free-Text Field */}
+            {(showOtherInput || selectedChipIds.includes("chip-other") || otherComplaintNote.trim()) && (
+              <div className="rounded-xl border border-brand-200 bg-brand-50/35 p-3.5 space-y-1.5 animate-fade">
+                <label className="block text-xs font-semibold text-slate-800">
+                  其他主訴／未列於上方之特殊狀況補充
+                </label>
                 <input
-                  type="file"
-                  accept="image/*,video/*"
-                  onChange={handlePhotoUpload}
-                  className="hidden"
+                  value={otherComplaintNote}
+                  onChange={(e) => setOtherComplaintNote(e.target.value)}
+                  placeholder="請輸入其他觀察到的異常表現、發生經過或特殊環境暴露..."
+                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs focus:border-brand-700 focus:outline-none"
                 />
-              </label>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <VoiceButton
+                  inputRef={symptomRef}
+                  onText={(heard) =>
+                    setSymptomText((prev) => (prev.trim() ? `${prev.trim()} ${heard}` : heard))
+                  }
+                />
+                <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition">
+                  <Camera className="h-4 w-4 text-slate-500" strokeWidth={1.75} />
+                  <span>附加現場照片或短片</span>
+                  <input
+                    type="file"
+                    accept="image/*,video/*"
+                    onChange={handlePhotoUpload}
+                    className="hidden"
+                  />
+                </label>
+              </div>
 
               <button
-                disabled={!symptomText.trim()}
+                disabled={!canProceedToQuestions}
                 onClick={() => {
                   setAnswers({});
+                  setOtherSectionNotes({});
                   setVitals(EMPTY_VITALS);
                   setStep("questions");
                 }}
                 className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-5 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-35 disabled:cursor-not-allowed transition"
               >
-                進入逐項臨床檢核
+                進入逐項臨床檢核（可複選）
                 <ArrowRight className="h-3.5 w-3.5" strokeWidth={2} />
               </button>
             </div>
@@ -442,7 +610,7 @@ export function TriageView() {
         </div>
       )}
 
-      {/* STEP 2: MULTI-SYSTEM + ATOMIC VITAL SIGNS */}
+      {/* STEP 2: MULTI-SYSTEM + MULTI-SELECT + OTHER NOTES + ATOMIC VITAL SIGNS */}
       {step === "questions" && (
         <div className="space-y-5 animate-fade">
           <section className="rounded-2xl bg-white border border-slate-200/80 p-5 shadow-hairline space-y-3">
@@ -450,11 +618,18 @@ export function TriageView() {
               <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                 主訴紀錄
               </p>
-              <p className="text-sm font-medium text-slate-900 leading-relaxed mt-0.5">{symptomText}</p>
+              <p className="text-sm font-medium text-slate-900 leading-relaxed mt-0.5">
+                {symptomText || otherComplaintNote}
+              </p>
+              {symptomText && otherComplaintNote.trim() && (
+                <p className="text-xs text-brand-800 mt-1">
+                  其他補充主訴：{otherComplaintNote}
+                </p>
+              )}
             </div>
             <div className="space-y-1.5 pt-2 border-t border-slate-100">
               <p className="text-[11px] text-slate-500">
-                已納入檢核之臨床系統（若同時有其他複合症狀，可直接多選追加）：
+                已納入檢核之臨床系統（可複選多個系統，包含車禍外傷與其他主訴）：
               </p>
               <div className="flex flex-wrap gap-1.5">
                 {(Object.keys(CATEGORY_LABELS) as TriageCategory[])
@@ -479,128 +654,189 @@ export function TriageView() {
                   })}
               </div>
             </div>
+
+            <div className="pt-1">
+              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                其他主訴補充（選填，將一併寫入 30 秒急診交接單）
+              </label>
+              <input
+                value={otherComplaintNote}
+                onChange={(e) => setOtherComplaintNote(e.target.value)}
+                placeholder="若有上方未涵蓋的複合狀況或細節，可在此自由補充..."
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs focus:bg-white focus:border-brand-700 focus:outline-none"
+              />
+            </div>
           </section>
 
-          {/* Part A: Syndrome-Specific Single-Axis Questions */}
+          {/* Part A: Syndrome-Specific Multi-Select Questions + "Other" Option */}
           <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-5">
             <div>
               <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-700">
-                Part A / 主訴專屬檢核
+                Part A / 主訴專屬檢核（支援複選與其他狀況）
               </p>
               <h3 className="text-sm font-semibold text-slate-950 mt-0.5">
-                {activeCategories.map((c) => CATEGORY_LABELS[c]).join(" ＋ ")}（每題僅問單一維度）
+                {activeCategories.map((c) => CATEGORY_LABELS[c]).join(" ＋ ")}
               </h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                若毛孩同時出現多種表現，每一題皆可<strong>複選多個選項</strong>，也可點擊「＋其他狀況」補充。
+              </p>
             </div>
 
             <div className="space-y-5">
-              {questions.map((q, idx) => (
-                <div key={q.id} className="space-y-2">
-                  <p className="text-xs sm:text-sm font-semibold text-slate-900">
-                    <span className="text-slate-400 mr-1.5 tabular-nums">
-                      {String(idx + 1).padStart(2, "0")}
-                    </span>
-                    {q.question}
-                  </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {q.options.map((opt) => {
-                      const selected = answers[q.id] === opt.value;
-                      return (
-                        <button
-                          key={opt.value}
-                          onClick={() =>
-                            setAnswers((prev) => ({ ...prev, [q.id]: opt.value }))
-                          }
-                          className={`rounded-xl border px-3.5 py-2.5 text-left text-xs font-medium transition flex items-center justify-between gap-2 ${
-                            selected
-                              ? "border-brand-700 bg-brand-50/70 text-brand-900 ring-1 ring-brand-700"
-                              : "border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50/60"
-                          }`}
-                        >
-                          <span>{opt.label}</span>
-                          {selected && <Check className="h-3.5 w-3.5 text-brand-700 shrink-0" />}
-                        </button>
-                      );
-                    })}
+              {questions.map((q, idx) => {
+                const pickedList = answers[q.id] || [];
+                const otherOpen = Boolean(expandedOtherIds[q.id] || otherSectionNotes[q.id]);
+                return (
+                  <div key={q.id} className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs sm:text-sm font-semibold text-slate-900">
+                        <span className="text-slate-400 mr-1.5 tabular-nums">
+                          {String(idx + 1).padStart(2, "0")}
+                        </span>
+                        {q.question}
+                        <span className="ml-1.5 text-[11px] font-normal text-slate-400">（可複選）</span>
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedOtherIds((prev) => ({ ...prev, [q.id]: !otherOpen }))
+                        }
+                        className="text-[11px] font-medium text-brand-700 hover:underline"
+                      >
+                        {otherOpen ? "收合其他補充" : "＋ 其他狀況補充"}
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {q.options.map((opt) => {
+                        const selected = pickedList.includes(opt.value);
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => toggleQuestionOption(q.id, opt.value)}
+                            className={`rounded-xl border px-3.5 py-2.5 text-left text-xs font-medium transition flex items-center justify-between gap-2 ${
+                              selected
+                                ? "border-brand-700 bg-brand-50/70 text-brand-900 ring-1 ring-brand-700"
+                                : "border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50/60"
+                            }`}
+                          >
+                            <span>{opt.label}</span>
+                            {selected && <Check className="h-3.5 w-3.5 text-brand-700 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {otherOpen && (
+                      <input
+                        value={otherSectionNotes[q.id] || ""}
+                        onChange={(e) =>
+                          setOtherSectionNotes((prev) => ({ ...prev, [q.id]: e.target.value }))
+                        }
+                        placeholder="請輸入此題的其他具體狀況補充..."
+                        className="w-full rounded-lg border border-brand-200 bg-brand-50/30 px-3 py-2 text-xs focus:bg-white focus:border-brand-700 focus:outline-none"
+                      />
+                    )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </section>
 
-          {/* Part B: Independent Atomic Vital Signs Matrix + Objective Measurements */}
+          {/* Part B: Independent Atomic Vital Signs Matrix (Multi-Select) + Objective Measurements */}
           <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-5">
             <div>
               <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-700">
-                Part B / 基礎生命徵象獨立檢核（ABCDE）
+                Part B / 基礎生命徵象獨立檢核（ABCDE・可複選）
               </p>
               <h3 className="text-sm font-semibold text-slate-950 mt-0.5">
-                各項指標彼此獨立分開勾選，並可選填客觀體溫與呼吸次數
+                各項指標彼此獨立且支援複選，並可選填客觀體溫與休息呼吸次數
               </h3>
             </div>
 
             <div className="divide-y divide-slate-100">
-              {ATOMIC_VITAL_QUESTIONS.map((vq) => (
-                <div key={vq.key} className="py-3.5 first:pt-0 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-semibold text-slate-900">{vq.label}</p>
-                    {vq.key === "breathing" && activePet.species === "cat" && (
-                      <span className="text-[10px] font-medium text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded">
-                        貓咪張口呼吸屬獨立紅燈警訊
-                      </span>
-                    )}
+              {ATOMIC_VITAL_QUESTIONS.map((vq) => {
+                const picked = vitals[vq.key] || [];
+                return (
+                  <div key={vq.key} className="py-3.5 first:pt-0 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-slate-900">{vq.label}</p>
+                      {vq.key === "breathing" && activePet.species === "cat" && (
+                        <span className="text-[10px] font-medium text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded">
+                          貓咪張口呼吸屬獨立紅燈警訊
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {vq.options.map((opt) => {
+                        const selected = picked.includes(opt.value);
+                        const isDangerOpt =
+                          opt.redFlag || (opt.catOnlyRedFlag && activePet.species === "cat");
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => toggleVitalOption(vq.key, opt.value)}
+                            className={`inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                              selected
+                                ? isDangerOpt
+                                  ? "border-rose-600 bg-rose-600 text-white"
+                                  : "border-slate-900 bg-slate-900 text-white"
+                                : "border-slate-200 bg-slate-50/70 text-slate-700 hover:border-slate-300 hover:bg-white"
+                            }`}
+                          >
+                            {selected && <Check className="h-3 w-3" />}
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {vq.options.map((opt) => {
-                      const selected = vitals[vq.key] === opt.value;
-                      const isDangerOpt =
-                        opt.redFlag || (opt.catOnlyRedFlag && activePet.species === "cat");
-                      return (
-                        <button
-                          key={opt.value}
-                          onClick={() =>
-                            setVitals((prev) => ({ ...prev, [vq.key]: opt.value }))
-                          }
-                          className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
-                            selected
-                              ? isDangerOpt
-                                ? "border-rose-600 bg-rose-600 text-white"
-                                : "border-slate-900 bg-slate-900 text-white"
-                              : "border-slate-200 bg-slate-50/70 text-slate-700 hover:border-slate-300 hover:bg-white"
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
 
-              {/* Optional Objective Measurements */}
-              <div className="pt-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <div>
-                  <label className="block font-semibold text-slate-800 mb-1">
-                    客觀體溫（℃，選填）
-                  </label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    value={tempInput}
-                    onChange={(e) => setTempInput(e.target.value)}
-                    placeholder="若有量測請填（犬貓正常約 38.0–39.2）"
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 tabular-nums"
-                  />
+              {/* Optional Objective Measurements + Other Vital Observation */}
+              <div className="pt-4 space-y-3 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-800 mb-1">
+                      客觀體溫（℃，選填）
+                    </label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={tempInput}
+                      onChange={(e) => setTempInput(e.target.value)}
+                      placeholder="若有量測請填（犬貓正常約 38.0–39.2）"
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-800 mb-1">
+                      休息呼吸次數（次／分，選填）
+                    </label>
+                    <input
+                      type="number"
+                      value={rrInput}
+                      onChange={(e) => setRrInput(e.target.value)}
+                      placeholder="若有計數請填（熟睡正常多 <30 次／分）"
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 tabular-nums"
+                    />
+                  </div>
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-800 mb-1">
-                    休息呼吸次數（次／分，選填）
+                    其他生命徵象或外觀補充（選填）
                   </label>
                   <input
-                    type="number"
-                    value={rrInput}
-                    onChange={(e) => setRrInput(e.target.value)}
-                    placeholder="若有計數請填（熟睡正常多 <30 次／分）"
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 tabular-nums"
+                    value={otherSectionNotes["vitals_other"] || ""}
+                    onChange={(e) =>
+                      setOtherSectionNotes((prev) => ({
+                        ...prev,
+                        vitals_other: e.target.value,
+                      }))
+                    }
+                    placeholder="例如：耳朵四肢冰冷、流口水、瞳孔大小不一..."
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
                   />
                 </div>
               </div>
@@ -663,7 +899,7 @@ export function TriageView() {
               <div className="rounded-xl bg-rose-50 border border-rose-200 p-4 space-y-1.5">
                 <p className="text-xs font-semibold text-rose-900 flex items-center gap-1.5">
                   <AlertOctagon className="h-4 w-4 text-rose-600 shrink-0" />
-                  出發前安全注意事項（避免二度傷害）
+                  出發前安全注意事項（避免搬運與處置二度傷害）
                 </p>
                 <ul className="space-y-1 text-xs text-rose-900 list-disc pl-4 leading-relaxed">
                   {currentResult.firstAidWarnings.map((w) => (
@@ -698,7 +934,15 @@ export function TriageView() {
                   {activePet.sex === "male" ? "公" : "母"} / {activePet.weightKg} kg
                 </h4>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowQrModal(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 hover:bg-brand-500 px-3 py-1.5 text-xs font-semibold text-white transition"
+                >
+                  <QrCode className="h-3.5 w-3.5" />
+                  診間掃碼交接
+                </button>
                 <a
                   href={`https://line.me/R/msg/text/?${encodeURIComponent(
                     buildSoapPlainText(currentResult)
@@ -708,7 +952,7 @@ export function TriageView() {
                   className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-white transition"
                 >
                   <Send className="h-3.5 w-3.5" />
-                  直接用 LINE 傳送
+                  LINE 傳送
                 </a>
                 <button
                   onClick={handleCopySoapText}
@@ -729,11 +973,16 @@ export function TriageView() {
                   <p className="text-slate-800 leading-relaxed text-xs sm:text-[13px]">
                     {currentResult.chiefComplaintTimeline}
                   </p>
+                  {currentResult.otherComplaintNote && (
+                    <p className="text-brand-800 font-medium pt-1">
+                      其他補充主訴：{currentResult.otherComplaintNote}
+                    </p>
+                  )}
                 </div>
 
                 <div className="rounded-xl bg-slate-50/80 border border-slate-200/70 p-4 space-y-1.5">
                   <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                    02 / 逐項觀察與獨立生命徵象 (Objective)
+                    02 / 逐項觀察與生命徵象 (Objective)
                   </p>
                   <ul className="space-y-1 text-slate-700 list-disc pl-4">
                     {currentResult.keyObservations.map((o) => (
@@ -806,7 +1055,7 @@ export function TriageView() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h4 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
                 <MapPin className="h-4 w-4 text-brand-700" strokeWidth={1.75} />
-                {isDemoActive ? "桃園急診／專科導流方向（Demo 示範院所）" : "尋找附近急診與出發前電聯確認"}
+                {isDemoActive ? "桃園急診／專科收治量能導流（Demo 示範院所）" : "尋找附近急診與出發前電聯確認"}
               </h4>
               <span className="text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200/80 px-2.5 py-0.5 rounded-full">
                 有營業不等於此刻可收治・出發前務必先電聯
@@ -826,54 +1075,105 @@ export function TriageView() {
 
             {isDemoActive && currentResult.recommendedClinics.length > 0 && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-                {currentResult.recommendedClinics.map((clinic) => (
-                  <div
-                    key={clinic.id}
-                    className="rounded-xl border border-slate-200/80 bg-slate-50/40 p-4 flex flex-col justify-between gap-3"
-                  >
-                    <div className="space-y-2">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <p className="text-sm font-semibold text-slate-900">{clinic.name}</p>
-                          <p className="text-[11px] text-slate-500 tabular-nums">
-                            {clinic.district}・約 {clinic.distanceKm} km
-                          </p>
-                        </div>
-                        {clinic.singleVetNightShift && (
-                          <span className="shrink-0 rounded-md bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
-                            夜間單醫值班
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex flex-wrap gap-1">
-                        {clinic.capabilities.map((cap) => (
-                          <span
-                            key={cap}
-                            className="rounded-md bg-white border border-slate-200 px-2 py-0.5 text-[10px] font-medium text-slate-600"
-                          >
-                            {cap}
-                          </span>
-                        ))}
-                      </div>
-                      <p className="text-[11px] text-slate-500 leading-relaxed">{clinic.note}</p>
-                    </div>
-                    <button
-                      onClick={() =>
-                        showToast(
-                          "先電聯確認收治",
-                          `示範院所 ${clinic.name}（${clinic.phone}），出發前請確認值班醫師可立即接診。`
-                        )
-                      }
-                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-900 hover:text-white hover:border-slate-900 transition"
+                {currentResult.recommendedClinics.map((clinic) => {
+                  const statusTone =
+                    clinic.intakeStatus === "open"
+                      ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                      : clinic.intakeStatus === "busy"
+                      ? "bg-amber-50 border-amber-200 text-amber-800"
+                      : "bg-slate-100 border-slate-200 text-slate-600";
+                  const statusLabel =
+                    clinic.intakeStatus === "open"
+                      ? "現在可收急診"
+                      : clinic.intakeStatus === "busy"
+                      ? "夜間單醫忙碌中"
+                      : "日間門診";
+
+                  return (
+                    <div
+                      key={clinic.id}
+                      className="rounded-xl border border-slate-200/80 bg-slate-50/40 p-4 flex flex-col justify-between gap-3"
                     >
-                      <Phone className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      示範電聯確認（{clinic.phone}）
-                    </button>
-                  </div>
-                ))}
+                      <div className="space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="text-sm font-semibold text-slate-900">{clinic.name}</p>
+                            <p className="text-[11px] text-slate-500 tabular-nums">
+                              {clinic.district}・約 {clinic.distanceKm} km
+                            </p>
+                          </div>
+                          <span className={`shrink-0 rounded-md border px-2 py-0.5 text-[10px] font-semibold ${statusTone}`}>
+                            {statusLabel}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {clinic.capabilities.map((cap) => (
+                            <span
+                              key={cap}
+                              className="rounded-md bg-white border border-slate-200 px-2 py-0.5 text-[10px] font-medium text-slate-600"
+                            >
+                              {cap}
+                            </span>
+                          ))}
+                        </div>
+                        <p className="text-[11px] text-slate-500 leading-relaxed">{clinic.note}</p>
+                      </div>
+                      <button
+                        onClick={() =>
+                          showToast(
+                            "先電聯確認收治",
+                            `示範院所 ${clinic.name}（${clinic.phone}），出發前請確認值班醫師可立即接診。`
+                          )
+                        }
+                        className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-900 hover:text-white hover:border-slate-900 transition"
+                      >
+                        <Phone className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        示範電聯確認（{clinic.phone}）
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </section>
+
+          {/* QR / DJ1 Share Code Modal for Clinic Desk */}
+          <Modal
+            open={showQrModal}
+            onClose={() => setShowQrModal(false)}
+            title="出示給急診櫃檯／獸醫師端掃碼交接"
+            eyebrow="Clinic Desk Handover Code"
+          >
+            {(() => {
+              const djCode = buildDjShareCode(currentResult);
+              return (
+                <div className="space-y-4 text-xs">
+                  <div className="flex flex-col items-center justify-center gap-2 py-2">
+                    <QrMark text={djCode} sizeClass="h-44 w-44" label="急診交接 QR" />
+                    <p className="text-[11px] text-slate-500 text-center">
+                      獸醫師端可掃描或貼上下方 <code className="font-mono">DJ1.*</code> 交接碼，3 秒展開結構化病歷摘要
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2">
+                    <span className="flex-1 truncate font-mono text-[11px] text-slate-700 px-1">
+                      {djCode}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await navigator.clipboard.writeText(djCode);
+                        setCopiedDjCode(true);
+                        setTimeout(() => setCopiedDjCode(false), 2000);
+                      }}
+                      className="rounded-lg bg-slate-900 px-3 py-1.5 font-semibold text-white hover:bg-slate-800 shrink-0"
+                    >
+                      {copiedDjCode ? "已複製" : "複製交接碼"}
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
+          </Modal>
         </div>
       )}
     </div>

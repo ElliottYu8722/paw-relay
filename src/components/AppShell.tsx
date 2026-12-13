@@ -1,20 +1,25 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Activity,
   Award,
   BookOpen,
+  Building2,
   Cat,
   Check,
   ChevronRight,
   Copy,
+  Crown,
   Database,
   Dog,
   Download,
   FlaskConical,
+  Handshake,
   HeartPulse,
+  KeyRound,
   LogOut,
+  Moon,
   Pencil,
   Pill,
   PlayCircle,
@@ -23,21 +28,27 @@ import {
   RotateCcw,
   ShieldAlert,
   Smartphone,
+  Sparkles,
   Stethoscope,
+  Sun,
   Trash2,
   Upload,
   X,
 } from "lucide-react";
+import { BreedPicker } from "@/components/BreedPicker";
 import { CareTrackersView } from "@/components/CareTrackersView";
+import { ConnectAndChatView } from "@/components/ConnectAndChatView";
 import { DiaryAndLabsView } from "@/components/DiaryAndLabsView";
 import { MedsAndFamilyView } from "@/components/MedsAndFamilyView";
 import { Modal } from "@/components/Modal";
 import { PointsAndEduView } from "@/components/PointsAndEduView";
 import { TriageView } from "@/components/TriageView";
 import { VetWorkspaceView } from "@/components/VetWorkspaceView";
+import { getStoredGeminiKey, setStoredGeminiKey } from "@/lib/ai/smartClient";
 import { DEMO_MODE_ENABLED } from "@/lib/config";
 import { computeHighRiskFactors, inferSpeciesFromBreed } from "@/lib/petUtils";
 import { OwnerTab, useAppStore } from "@/lib/store";
+import { applyTheme, THEME_KEY, ThemeChoice } from "@/lib/theme";
 import { TRIAGE_PRESET_SCENARIOS } from "@/lib/triageEngine";
 
 const PUBLIC_APP_URL = "https://elliottyu8722.github.io/paw-relay/";
@@ -50,8 +61,9 @@ const OWNER_TABS: {
 }[] = [
   { id: "triage", label: "急診分級", shortLabel: "急診", icon: ShieldAlert },
   { id: "diary", label: "日記・血檢", shortLabel: "日記", icon: BookOpen },
-  { id: "meds", label: "用藥・共享", shortLabel: "用藥", icon: Pill },
+  { id: "meds", label: "用藥・預防", shortLabel: "用藥", icon: Pill },
   { id: "trackers", label: "照護追蹤", shortLabel: "追蹤", icon: HeartPulse },
+  { id: "connect", label: "醫病好友", shortLabel: "好友", icon: Handshake },
   { id: "points", label: "共好點數", shortLabel: "點數", icon: Award },
 ];
 
@@ -67,14 +79,17 @@ export function AppShell() {
     pets,
     activePet,
     setActivePetId,
+    unreadOwnerCount,
     addPet,
     updatePet,
     deletePet,
     resetDemoData,
     triggerDemoScenario,
+    importVetSyncCode,
     exportWorkspaceJson,
     importWorkspaceJson,
     clearAllLocalData,
+    showToast,
     toast,
     dismissToast,
   } = useAppStore();
@@ -84,15 +99,23 @@ export function AppShell() {
   const [showInstallModal, setShowInstallModal] = useState(false);
   const [showDemoMenu, setShowDemoMenu] = useState(false);
   const [showDataModal, setShowDataModal] = useState(false);
+  const [showBusinessModal, setShowBusinessModal] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
+
+  // Dark / Light Theme State
+  const [themeChoice, setThemeChoice] = useState<ThemeChoice>("light");
+
+  // Optional Gemini API Key for live AI demos on GitHub Pages
+  const [geminiKeyDraft, setGeminiKeyDraft] = useState("");
 
   const [petSpeciesAutoHint, setPetSpeciesAutoHint] = useState<string | null>(null);
   const [petForm, setPetForm] = useState({
     name: "",
     species: "cat" as "cat" | "dog",
-    breed: "米克斯",
+    breed: "米克斯貓",
     age: "4",
     weight: "4.8",
+    bcsScore: 5,
     sex: "male" as "male" | "female",
     neutered: true,
     chronicText: "",
@@ -100,15 +123,58 @@ export function AppShell() {
     primaryClinic: "",
   });
 
+  useEffect(() => {
+    try {
+      const savedTheme = (localStorage.getItem(THEME_KEY) as ThemeChoice | null) || "light";
+      setThemeChoice(savedTheme);
+      const prefersDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+      applyTheme(savedTheme, prefersDark);
+    } catch {
+      // ignore
+    }
+    setGeminiKeyDraft(getStoredGeminiKey());
+  }, []);
+
+  // Automatically ingest `?vet_sync=PAWSYNC1.*` when Owner clicks a Vet's LINE share link!
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const syncParam = params.get("vet_sync");
+    if (syncParam && syncParam.includes("PAWSYNC1.")) {
+      const timer = setTimeout(() => {
+        const res = importVetSyncCode(syncParam);
+        if (res.ok) {
+          setMode("owner");
+          setOwnerTab("diary");
+          const cleanUrl = `${window.location.origin}${window.location.pathname}${window.location.hash}`;
+          window.history.replaceState({}, "", cleanUrl);
+        }
+      }, 350);
+      return () => clearTimeout(timer);
+    }
+  }, [importVetSyncCode, setMode, setOwnerTab]);
+
+  const handleToggleTheme = () => {
+    const next: ThemeChoice = themeChoice === "dark" ? "light" : "dark";
+    setThemeChoice(next);
+    try {
+      localStorage.setItem(THEME_KEY, next);
+    } catch {
+      // ignore
+    }
+    applyTheme(next, false);
+  };
+
   const openAddPet = () => {
     setEditingPetId(null);
     setPetSpeciesAutoHint(null);
     setPetForm({
       name: "",
       species: "cat",
-      breed: "米克斯",
+      breed: "米克斯貓",
       age: "3",
       weight: "4.5",
+      bcsScore: 5,
       sex: "male",
       neutered: true,
       chronicText: "",
@@ -124,12 +190,13 @@ export function AppShell() {
     setPetSpeciesAutoHint(null);
     setPetForm({
       name: activePet.name,
-      species: activePet.species,
-      breed: activePet.breed,
+      species: activePet.species === "dog" ? "dog" : "cat",
+      breed: activePet.breed || "米克斯",
       age: String(activePet.ageYears),
       weight: String(activePet.weightKg),
+      bcsScore: activePet.bcsScore || 5,
       sex: activePet.sex,
-      neutered: activePet.neutered,
+      neutered: Boolean(activePet.neutered),
       chronicText: activePet.chronicConditions.join("、"),
       allergyText: activePet.allergies.join("、"),
       primaryClinic: activePet.primaryClinic,
@@ -140,7 +207,7 @@ export function AppShell() {
   const handlePetBreedChange = (value: string) => {
     const inferred = inferSpeciesFromBreed(value);
     setPetForm((prev) => {
-      if (inferred && inferred !== prev.species) {
+      if ((inferred === "cat" || inferred === "dog") && inferred !== prev.species) {
         setPetSpeciesAutoHint(
           inferred === "dog"
             ? "已依品種關鍵字自動切換為「犬」"
@@ -178,6 +245,7 @@ export function AppShell() {
       breed: petForm.breed.trim() || "米克斯",
       ageYears: ageNum,
       weightKg: Number(petForm.weight) || 4.0,
+      bcsScore: petForm.bcsScore,
       neutered: petForm.neutered,
       sex: petForm.sex,
       avatarEmoji: petForm.name.trim().slice(0, 1),
@@ -241,7 +309,7 @@ export function AppShell() {
             <span className="inline-flex items-center gap-2 text-zinc-200 leading-snug">
               <span className="h-2 w-2 rounded-full bg-amber-400 shrink-0" />
               <span>
-                目前位於 <strong className="text-white">Demo 展示沙盒</strong>（模擬資料不影響您的真實檔案）
+                目前位於 <strong className="text-white">Demo 展示沙盒</strong>（3 隻模擬毛孩＋完整醫病連線假資料，不影響您的真實檔案）
               </span>
             </span>
             <button
@@ -269,23 +337,28 @@ export function AppShell() {
                 <span className="text-[11px] font-medium text-slate-400">毛護接力</span>
               </div>
               <p className="text-[10px] text-slate-400 hidden sm:block">
-                Veterinary Care Continuum & Clinical Evidence
+                Veterinary Care Continuum & Clinic-Owner SaaS
               </p>
             </div>
           </div>
 
           {/* Right Controls */}
-          <div className="flex items-center gap-1.5 sm:gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
             <div className="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200/70">
               <button
                 onClick={() => setMode("owner")}
-                className={`rounded-md px-2.5 sm:px-3 py-1.5 text-xs font-semibold transition ${
+                className={`relative rounded-md px-2.5 sm:px-3 py-1.5 text-xs font-semibold transition ${
                   mode === "owner"
                     ? "bg-white text-slate-950 shadow-hairline"
                     : "text-slate-500 hover:text-slate-900"
                 }`}
               >
                 飼主端
+                {unreadOwnerCount > 0 && (
+                  <span className="ml-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
+                    {unreadOwnerCount}
+                  </span>
+                )}
               </button>
               <button
                 onClick={() => setMode("vet")}
@@ -301,12 +374,34 @@ export function AppShell() {
             </div>
 
             <button
+              onClick={() => setShowBusinessModal(true)}
+              title="商業訂閱與動物醫院 SaaS 合作方案"
+              className="inline-flex items-center gap-1 rounded-lg border border-brand-200 bg-brand-50/70 px-2.5 py-1.5 text-xs font-semibold text-brand-800 hover:bg-brand-100 transition"
+            >
+              <Crown className="h-3.5 w-3.5 text-brand-700" strokeWidth={1.75} />
+              <span className="hidden lg:inline">方案與院所合作</span>
+            </button>
+
+            <button
+              onClick={handleToggleTheme}
+              title={themeChoice === "dark" ? "切換淺色模式" : "切換深色護眼模式"}
+              aria-label="切換深淺色外觀"
+              className="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white p-1.5 text-slate-700 hover:bg-slate-50 transition"
+            >
+              {themeChoice === "dark" ? (
+                <Sun className="h-3.5 w-3.5 text-amber-400" />
+              ) : (
+                <Moon className="h-3.5 w-3.5 text-slate-600" />
+              )}
+            </button>
+
+            <button
               onClick={() => setShowDataModal(true)}
-              title="資料備份、還原與列印病歷"
+              title="資料備份、AI 金鑰與列印病歷"
               className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 transition"
             >
               <Database className="h-3.5 w-3.5 text-slate-500" strokeWidth={1.75} />
-              <span className="hidden md:inline">資料與備份</span>
+              <span className="hidden md:inline">資料與設定</span>
             </button>
 
             <button
@@ -325,7 +420,7 @@ export function AppShell() {
                     ? "border-amber-400 bg-amber-50 text-amber-900"
                     : "border-dashed border-slate-300 bg-slate-50 text-slate-600 hover:border-slate-400 hover:text-slate-900"
                 }`}
-                title="競賽與簡報用 Demo 工具（正式上架可一鍵關閉）"
+                title="競賽與簡報用 Demo 沙盒工具"
               >
                 <FlaskConical className="h-3.5 w-3.5" strokeWidth={1.75} />
                 <span>Demo</span>
@@ -365,7 +460,7 @@ export function AppShell() {
           {activePet && (
             <button
               onClick={openEditPet}
-              title="編輯目前寵物資料、體重與病史"
+              title="編輯目前寵物資料、品種、體重與病史"
               className="shrink-0 inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:border-slate-400 hover:text-slate-900 transition"
             >
               <Pencil className="h-3 w-3" />
@@ -388,6 +483,7 @@ export function AppShell() {
               {OWNER_TABS.map((tab) => {
                 const Icon = tab.icon;
                 const active = ownerTab === tab.id;
+                const showUnread = tab.id === "diary" && unreadOwnerCount > 0;
                 return (
                   <button
                     key={tab.id}
@@ -402,7 +498,12 @@ export function AppShell() {
                       className={`h-3.5 w-3.5 ${active ? "text-brand-700" : "text-slate-400"}`}
                       strokeWidth={1.75}
                     />
-                    {tab.label}
+                    <span>{tab.label}</span>
+                    {showUnread && (
+                      <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
+                        {unreadOwnerCount}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -413,7 +514,11 @@ export function AppShell() {
 
       {/* Toast Notification */}
       {toast && (
-        <div className="fixed top-20 right-4 left-4 sm:left-auto sm:w-96 z-[90] animate-fade print:hidden">
+        <div
+          role="status"
+          aria-live="polite"
+          className="toast-fixed fixed top-20 right-4 left-4 sm:left-auto sm:w-96 z-[90] animate-fade print:hidden"
+        >
           <div
             className={`rounded-xl p-4 shadow-xl border flex items-start justify-between gap-3 ${
               toast.tone === "red"
@@ -444,28 +549,33 @@ export function AppShell() {
             {ownerTab === "diary" && <DiaryAndLabsView />}
             {ownerTab === "meds" && <MedsAndFamilyView />}
             {ownerTab === "trackers" && <CareTrackersView />}
+            {ownerTab === "connect" && <ConnectAndChatView />}
             {ownerTab === "points" && <PointsAndEduView />}
           </>
         )}
       </main>
 
-      {/* Mobile Bottom Tab Bar */}
+      {/* Mobile Bottom Tab Bar (6 Balanced Columns) */}
       {mode === "owner" && (
         <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-slate-200/80 bg-white/90 backdrop-blur-md pb-[env(safe-area-inset-bottom)] print:hidden">
-          <div className="grid grid-cols-5 px-2 py-1.5">
+          <div className="grid grid-cols-6 px-1 py-1.5">
             {OWNER_TABS.map((tab) => {
               const Icon = tab.icon;
               const active = ownerTab === tab.id;
+              const showUnread = tab.id === "diary" && unreadOwnerCount > 0;
               return (
                 <button
                   key={tab.id}
                   onClick={() => setOwnerTab(tab.id)}
-                  className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-lg transition ${
+                  className={`relative flex flex-col items-center justify-center gap-1 py-1.5 rounded-lg transition ${
                     active ? "text-brand-700" : "text-slate-400"
                   }`}
                 >
                   <Icon className="h-4 w-4" strokeWidth={active ? 2.2 : 1.75} />
                   <span className="text-[10px] font-semibold">{tab.shortLabel}</span>
+                  {showUnread && (
+                    <span className="absolute top-1 right-2 h-2 w-2 rounded-full bg-rose-600" />
+                  )}
                 </button>
               );
             })}
@@ -473,17 +583,140 @@ export function AppShell() {
         </nav>
       )}
 
-      {/* Data Backup / Restore / Print / Privacy Modal */}
+      {/* Commercial SaaS & O2O Business Model Modal */}
+      <Modal
+        open={showBusinessModal}
+        onClose={() => setShowBusinessModal(false)}
+        maxWidthClass="max-w-2xl"
+        headerIcon={<Crown className="h-4 w-4 text-brand-700" />}
+        eyebrow="Commercial SaaS & B2B2C Ecosystem"
+        title="PawRelay 毛護接力｜商業化訂閱與動物醫院 SaaS 合作方案"
+      >
+        <div className="space-y-4 text-xs">
+          <p className="text-slate-600 leading-relaxed">
+            PawRelay 以「免費急診事前分級＋居家用藥護照」快速獲取高黏著度飼主，並透過<strong>飼主進階家庭雲端訂閱</strong>與<strong>動物醫院診間自動化 SaaS（血檢 PDF 轉表格、一鍵診後白話摘要推送、24H 急診量能導流）</strong>建立雙引擎永續營收。
+          </p>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-2.5 flex flex-col justify-between">
+              <div className="space-y-2">
+                <span className="rounded bg-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                  飼主基礎版
+                </span>
+                <h4 className="text-sm font-bold text-slate-950">PawRelay Free</h4>
+                <p className="text-lg font-bold text-slate-900 tabular-nums">NT$ 0 / 永久免費</p>
+                <ul className="space-y-1 text-[11px] text-slate-600 list-disc pl-4">
+                  <li>急診事前分級與 30 秒交接單</li>
+                  <li>Fecal Score 1–7 與尿量健康日記</li>
+                  <li>用藥時間點排程、預防針驅蟲護照</li>
+                  <li>接收合作獸醫院傳送之血檢與診後摘要</li>
+                </ul>
+              </div>
+              <span className="block text-center rounded-lg bg-slate-200/80 py-1.5 text-[11px] font-semibold text-slate-700">
+                目前啟用中
+              </span>
+            </div>
+
+            <div className="rounded-xl border-2 border-brand-600 bg-brand-50/30 p-4 space-y-2.5 flex flex-col justify-between">
+              <div className="space-y-2">
+                <span className="rounded bg-brand-700 px-2 py-0.5 text-[10px] font-semibold text-white">
+                  多寵家庭進階訂閱
+                </span>
+                <h4 className="text-sm font-bold text-slate-950">PawRelay Care+</h4>
+                <p className="text-lg font-bold text-brand-800 tabular-nums">NT$ 99 / 月</p>
+                <ul className="space-y-1 text-[11px] text-slate-700 list-disc pl-4">
+                  <li>跨裝置即時家庭雲端同步（不限成員）</li>
+                  <li>無限次數血檢報告 OCR 與長期趨勢匯出</li>
+                  <li>慢性病（腎病／糖尿病／癲癇）專科月報 PDF</li>
+                  <li>共好點數兌換合作品牌營養品優先資格</li>
+                </ul>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  showToast("已登記 Care+ 早鳥體驗意願", "正式金流開通時將第一時間發送早鳥優惠碼！");
+                  setShowBusinessModal(false);
+                }}
+                className="w-full rounded-lg bg-brand-700 py-2 text-[11px] font-semibold text-white hover:bg-brand-800 transition"
+              >
+                預約 Care+ 早鳥方案
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-zinc-800 bg-zinc-950 text-white p-4 space-y-2.5 flex flex-col justify-between">
+              <div className="space-y-2">
+                <span className="inline-flex items-center gap-1 rounded bg-emerald-500/20 border border-emerald-400/40 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                  <Building2 className="h-3 w-3" /> B2B 動物醫院 SaaS
+                </span>
+                <h4 className="text-sm font-bold">Clinic Pro 診間協作版</h4>
+                <p className="text-lg font-bold text-emerald-400 tabular-nums">NT$ 1,980 / 月 / 院</p>
+                <ul className="space-y-1 text-[11px] text-zinc-300 list-disc pl-4">
+                  <li>IDEXX 血檢 PDF／掃描件秒轉結構化表格並直傳飼主</li>
+                  <li>AI 一鍵生成白話診後衛教摘要＋自動回診提醒（提升回診率 30%+）</li>
+                  <li>24H 急診即時收治燈號曝光與精準事前交接（省下櫃檯 10 分鐘問診）</li>
+                  <li>JAVMA / JVIM 最新實證文獻診間快速檢索</li>
+                </ul>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode("vet");
+                  setShowBusinessModal(false);
+                  showToast("已切換至 Clinic Pro 獸醫師端工作台", "可直接體驗 PDF 血檢轉表格與傳送診後摘要！");
+                }}
+                className="w-full rounded-lg bg-white py-2 text-[11px] font-semibold text-zinc-950 hover:bg-zinc-200 transition"
+              >
+                立即體驗獸醫師端 SaaS
+              </button>
+            </div>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Data Backup / Restore / Print / Optional Gemini Key / Privacy Modal */}
       <Modal
         open={showDataModal}
         onClose={() => setShowDataModal(false)}
         headerIcon={<Database className="h-4 w-4 text-brand-700" />}
-        title="資料備份、列印與隱私管理"
+        title="資料備份、AI 設定與隱私管理"
       >
         <div className="space-y-4">
           <p className="text-xs text-slate-500 leading-relaxed">
             您的真實資料儲存於本機裝置（文字存於 LocalStorage、照片存於 IndexedDB），不上傳至第三方伺服器。換手機前建議匯出 JSON 備份。
           </p>
+
+          {/* Optional Gemini Key for Live AI on Static GitHub Pages */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2 text-xs">
+            <p className="font-semibold text-slate-900 flex items-center gap-1.5">
+              <KeyRound className="h-3.5 w-3.5 text-brand-700" />
+              選填：本機 Gemini API Key（比賽現場展示即時 AI 診後摘要用）
+            </p>
+            <p className="text-[11px] text-slate-500">
+              未填寫時系統會自動使用內建臨床結構化白話摘要引擎（離線 100% 可用）；若填入您自己的 Gemini API Key，將僅存於此瀏覽器本機並啟用即時 LLM 生成。
+            </p>
+            <div className="flex gap-2">
+              <input
+                type="password"
+                value={geminiKeyDraft}
+                onChange={(e) => setGeminiKeyDraft(e.target.value)}
+                placeholder="AIzaSy...（可留空，預設使用內建離線引擎）"
+                className="flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setStoredGeminiKey(geminiKeyDraft);
+                  showToast(
+                    geminiKeyDraft.trim() ? "已儲存本機 Gemini 金鑰" : "已切換為內建離線臨床引擎",
+                    "設定僅保存於您目前的瀏覽器中。"
+                  );
+                }}
+                className="rounded-lg bg-slate-900 px-3 py-1.5 font-semibold text-white hover:bg-slate-800 shrink-0"
+              >
+                儲存
+              </button>
+            </div>
+          </div>
 
           <div className="space-y-2.5 text-xs">
             <button
@@ -553,7 +786,7 @@ export function AppShell() {
                   className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 py-3 text-xs font-semibold text-white hover:bg-slate-800 transition"
                 >
                   <PlayCircle className="h-4 w-4" />
-                  載入完整 Demo 情境（3 隻模擬毛孩＋完整假資料）
+                  載入完整 Demo 情境（3 隻模擬毛孩＋IDEXX 血檢＋醫病好友）
                 </button>
               ) : (
                 <div className="grid grid-cols-2 gap-2">
@@ -580,7 +813,7 @@ export function AppShell() {
                 </div>
               )}
               <p className="text-[11px] text-slate-500 leading-relaxed">
-                Demo 模式完全獨立於您的真實資料之外；所有模擬毛孩、假家庭成員、假血檢與桃園示範院所皆僅於此模式顯示。
+                Demo 模式完全獨立於您的真實資料之外；包含車禍急診、公貓無尿、IDEXX 血檢、癲癇時間紀錄、預防針與獸醫師傳送診後摘要完整體驗。
               </p>
             </div>
 
@@ -707,159 +940,190 @@ export function AppShell() {
         }
       >
         <div className="space-y-3 text-xs">
-              {/* Prominent Species Segmented Toggle */}
-              <div className="space-y-1.5">
-                <div className="flex flex-wrap items-center justify-between gap-1.5">
-                  <label className="font-semibold text-slate-800">物種（請確認貓／犬） *</label>
-                  {petSpeciesAutoHint && (
-                    <span className="rounded-md bg-brand-50 border border-brand-200 px-2 py-0.5 text-[10px] font-semibold text-brand-800">
-                      {petSpeciesAutoHint}
-                    </span>
-                  )}
-                </div>
-                <div className="grid grid-cols-2 gap-2.5" role="radiogroup" aria-label="寵物物種">
-                  {[
-                    { id: "cat" as const, label: "貓", sub: "Feline", icon: Cat },
-                    { id: "dog" as const, label: "犬", sub: "Canine", icon: Dog },
-                  ].map((opt) => {
-                    const Icon = opt.icon;
-                    const active = petForm.species === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={active}
-                        onClick={() => {
-                          setPetForm((prev) => ({ ...prev, species: opt.id }));
-                          setPetSpeciesAutoHint(null);
-                        }}
-                        className={`flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-left transition ${
+          {/* Prominent Species Segmented Toggle */}
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <label className="font-semibold text-slate-800">物種（請確認貓／犬） *</label>
+              {petSpeciesAutoHint && (
+                <span className="rounded-md bg-brand-50 border border-brand-200 px-2 py-0.5 text-[10px] font-semibold text-brand-800">
+                  {petSpeciesAutoHint}
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-2.5" role="radiogroup" aria-label="寵物物種">
+              {[
+                { id: "cat" as const, label: "貓", sub: "Feline (IDEXX 貓參考區間)", icon: Cat },
+                { id: "dog" as const, label: "犬", sub: "Canine (IDEXX 犬參考區間)", icon: Dog },
+              ].map((opt) => {
+                const Icon = opt.icon;
+                const active = petForm.species === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => {
+                      setPetForm((prev) => ({ ...prev, species: opt.id }));
+                      setPetSpeciesAutoHint(null);
+                    }}
+                    className={`flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-left transition ${
+                      active
+                        ? "bg-slate-950 text-white border-slate-950 shadow-hairline"
+                        : "bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-300 hover:bg-white"
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <div
+                        className={`h-7 w-7 rounded-lg flex items-center justify-center ${
                           active
-                            ? "bg-slate-950 text-white border-slate-950 shadow-hairline"
-                            : "bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-300 hover:bg-white"
+                            ? "bg-white/15 text-white"
+                            : "bg-white text-slate-500 border border-slate-200/80"
                         }`}
                       >
-                        <div className="flex items-center gap-2.5">
-                          <div
-                            className={`h-7 w-7 rounded-lg flex items-center justify-center ${
-                              active ? "bg-white/15 text-white" : "bg-white text-slate-500 border border-slate-200/80"
-                            }`}
-                          >
-                            <Icon className="h-4 w-4" strokeWidth={1.75} />
-                          </div>
-                          <div>
-                            <div className="text-sm font-semibold leading-tight">{opt.label}</div>
-                            <div className={`text-[10px] ${active ? "text-slate-300" : "text-slate-400"}`}>
-                              {opt.sub}
-                            </div>
-                          </div>
+                        <Icon className="h-4 w-4" strokeWidth={1.75} />
+                      </div>
+                      <div>
+                        <div className="text-sm font-semibold leading-tight">{opt.label}</div>
+                        <div className={`text-[10px] ${active ? "text-slate-300" : "text-slate-400"}`}>
+                          {opt.sub}
                         </div>
-                        <span
-                          className={`h-4 w-4 rounded-full flex items-center justify-center border ${
-                            active
-                              ? "bg-brand-600 border-brand-500 text-white"
-                              : "border-slate-300 bg-white text-transparent"
-                          }`}
-                        >
-                          <Check className="h-2.5 w-2.5" strokeWidth={2.5} />
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-medium text-slate-700 mb-1">寵物名稱 *</label>
-                <input
-                  required
-                  value={petForm.name}
-                  onChange={(e) => setPetForm({ ...petForm, name: e.target.value })}
-                  placeholder="例如：豆漿"
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 focus:bg-white focus:border-brand-700 focus:outline-none"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block font-medium text-slate-700 mb-1">品種</label>
-                  <input
-                    value={petForm.breed}
-                    onChange={(e) => handlePetBreedChange(e.target.value)}
-                    placeholder="例：台灣土狗、柴犬、美短"
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 focus:bg-white focus:border-brand-700 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block font-medium text-slate-700 mb-1">性別</label>
-                  <select
-                    value={petForm.sex}
-                    onChange={(e) => setPetForm({ ...petForm, sex: e.target.value as "male" | "female" })}
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5"
-                  >
-                    <option value="male">公</option>
-                    <option value="female">母</option>
-                  </select>
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block font-medium text-slate-700 mb-1">年齡（歲）</label>
-                  <input
-                    type="number"
-                    step="0.5"
-                    value={petForm.age}
-                    onChange={(e) => setPetForm({ ...petForm, age: e.target.value })}
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 tabular-nums"
-                  />
-                </div>
-                <div>
-                  <label className="block font-medium text-slate-700 mb-1">最新體重（kg）</label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    value={petForm.weight}
-                    onChange={(e) => setPetForm({ ...petForm, weight: e.target.value })}
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 tabular-nums"
-                  />
-                </div>
-              </div>
-              <label className="inline-flex items-center gap-2 text-slate-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={petForm.neutered}
-                  onChange={(e) => setPetForm({ ...petForm, neutered: e.target.checked })}
-                />
-                已絕育
-              </label>
-              <div>
-                <label className="block font-medium text-slate-700 mb-1">既有病史／診斷（頓號分隔，選填）</label>
-                <input
-                  value={petForm.chronicText}
-                  onChange={(e) => setPetForm({ ...petForm, chronicText: e.target.value })}
-                  placeholder="例：糖尿病、慢性腎病、心臟病"
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5"
-                />
-              </div>
-              <div>
-                <label className="block font-medium text-slate-700 mb-1">藥物過敏史（頓號分隔，選填）</label>
-                <input
-                  value={petForm.allergyText}
-                  onChange={(e) => setPetForm({ ...petForm, allergyText: e.target.value })}
-                  placeholder="例：無已知過敏"
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5"
-                />
-              </div>
-              <div>
-                <label className="block font-medium text-slate-700 mb-1">常用動物醫院（選填）</label>
-                <input
-                  value={petForm.primaryClinic}
-                  onChange={(e) => setPetForm({ ...petForm, primaryClinic: e.target.value })}
-                  placeholder="例如：○○動物醫院"
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5"
-                />
-              </div>
+                      </div>
+                    </div>
+                    <span
+                      className={`h-4 w-4 rounded-full flex items-center justify-center border ${
+                        active
+                          ? "bg-brand-600 border-brand-500 text-white"
+                          : "border-slate-300 bg-white text-transparent"
+                      }`}
+                    >
+                      <Check className="h-2.5 w-2.5" strokeWidth={2.5} />
+                    </span>
+                  </button>
+                );
+              })}
             </div>
+          </div>
+
+          <div>
+            <label className="block font-medium text-slate-700 mb-1">寵物名稱 *</label>
+            <input
+              required
+              value={petForm.name}
+              onChange={(e) => setPetForm({ ...petForm, name: e.target.value })}
+              placeholder="例如：豆漿"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 focus:bg-white focus:border-brand-700 focus:outline-none"
+            />
+          </div>
+
+          <BreedPicker
+            species={petForm.species}
+            value={petForm.breed}
+            onChange={handlePetBreedChange}
+          />
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="block font-medium text-slate-700 mb-1">性別</label>
+              <select
+                value={petForm.sex}
+                onChange={(e) =>
+                  setPetForm({ ...petForm, sex: e.target.value as "male" | "female" })
+                }
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5"
+              >
+                <option value="male">公</option>
+                <option value="female">母</option>
+              </select>
+            </div>
+            <div>
+              <label className="block font-medium text-slate-700 mb-1">體態評分 (WSAVA 1–9)</label>
+              <select
+                value={petForm.bcsScore}
+                onChange={(e) => setPetForm({ ...petForm, bcsScore: Number(e.target.value) })}
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5"
+              >
+                {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => (
+                  <option key={n} value={n}>
+                    BCS {n}/9 {n === 5 ? "（理想標準）" : n < 4 ? "（偏瘦）" : n > 6 ? "（偏胖）" : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2.5">
+            <div>
+              <label className="block font-medium text-slate-700 mb-1">年齡（歲）</label>
+              <input
+                type="number"
+                step="0.5"
+                value={petForm.age}
+                onChange={(e) => setPetForm({ ...petForm, age: e.target.value })}
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block font-medium text-slate-700 mb-1">體重（kg）</label>
+              <input
+                type="number"
+                step="0.1"
+                value={petForm.weight}
+                onChange={(e) => setPetForm({ ...petForm, weight: e.target.value })}
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block font-medium text-slate-700 mb-1">絕育狀態</label>
+              <select
+                value={petForm.neutered ? "yes" : "no"}
+                onChange={(e) =>
+                  setPetForm({ ...petForm, neutered: e.target.value === "yes" })
+                }
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5"
+              >
+                <option value="yes">已絕育</option>
+                <option value="no">未絕育</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="block font-medium text-slate-700 mb-1">
+              既有病史（多項以頓號分隔，選填）
+            </label>
+            <input
+              value={petForm.chronicText}
+              onChange={(e) => setPetForm({ ...petForm, chronicText: e.target.value })}
+              placeholder="例如：糖尿病、慢性腎病、心臟病（無則留空）"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5"
+            />
+          </div>
+
+          <div>
+            <label className="block font-medium text-slate-700 mb-1">
+              藥物或食物過敏史（選填）
+            </label>
+            <input
+              value={petForm.allergyText}
+              onChange={(e) => setPetForm({ ...petForm, allergyText: e.target.value })}
+              placeholder="無則留空（預設顯示無已知過敏）"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5"
+            />
+          </div>
+
+          <div>
+            <label className="block font-medium text-slate-700 mb-1">
+              平時固定看診動物醫院（選填）
+            </label>
+            <input
+              value={petForm.primaryClinic}
+              onChange={(e) => setPetForm({ ...petForm, primaryClinic: e.target.value })}
+              placeholder="例如：○○動物醫院"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5"
+            />
+          </div>
+        </div>
       </Modal>
     </div>
   );

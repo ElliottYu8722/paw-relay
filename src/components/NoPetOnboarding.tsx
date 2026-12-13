@@ -21,7 +21,7 @@ export function NoPetOnboarding({ contextTitle }: { contextTitle: string }) {
   const handleBreedChange = (value: string) => {
     setBreed(value);
     const inferred = inferSpeciesFromBreed(value);
-    if (inferred && inferred !== species) {
+    if ((inferred === "cat" || inferred === "dog") && inferred !== species) {
       setSpecies(inferred);
       setSpeciesAutoHint(
         inferred === "dog"

@@ -7,21 +7,60 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  ClipboardCheck,
+  Copy,
+  Database,
   ExternalLink,
+  FileSpreadsheet,
   FileText,
+  FileUp,
   FlaskConical,
+  Handshake,
   Loader2,
   MessageSquare,
+  Plus,
+  QrCode,
   Search,
   Send,
+  Shield,
+  Sparkles,
   Stethoscope,
+  Trash2,
+  Upload,
+  X,
 } from "lucide-react";
+import { IdexxBloodReportTable } from "@/components/BloodRangeChartAndTable";
 import { DisclaimerBanner } from "@/components/DisclaimerBanner";
+import { Modal } from "@/components/Modal";
+import { QrMark } from "@/components/QrMark";
+import { StoolScoreArt } from "@/components/ScoreArt";
 import { StoredImage } from "@/components/StoredImage";
+import { generateSmartPostVisitSummary } from "@/lib/ai/smartClient";
+import { saveImageToDb } from "@/lib/imageDb";
+import { compressImageFile } from "@/lib/imageUtils";
 import { JournalFilterKey, searchVeterinaryJournals } from "@/lib/journalClient";
-import { resolveDefecation, resolveUrination } from "@/lib/petUtils";
-import { useAppStore } from "@/lib/store";
-import { JournalArticle } from "@/types/pet";
+import {
+  buildSampleIdexxPdfText,
+  extractPdfLabReport,
+  getLabSpecForSpecies,
+  parseLabTextToIdexxMetrics,
+  runOfflineLabOcr,
+  SPECIES_LAB_PANEL,
+} from "@/lib/labOcr";
+import {
+  generatePetFriendCode,
+  resolveDefecation,
+  resolveUrination,
+} from "@/lib/petUtils";
+import { decodeShare, type SharePayload } from "@/lib/share";
+import { getLocalToday, useAppStore } from "@/lib/store";
+import { buildVetSyncShareUrl, encodeVetSyncPacket } from "@/lib/syncPacket";
+import {
+  BloodMetricValue,
+  JournalArticle,
+  PreventionKind,
+  TreatmentCostTier,
+} from "@/types/pet";
 
 const QUICK_VET_QUERIES = [
   {
@@ -46,27 +85,121 @@ const QUICK_VET_QUERIES = [
   },
 ];
 
-type VetCaseTab = "overview" | "labs_trackers" | "diary_reply";
+type VetCaseTab =
+  | "friends_overview"
+  | "send_visit"
+  | "pdf_labs"
+  | "prevention_diary"
+  | "pubmed";
+
+interface LocalSavedVetLabTable {
+  id: string;
+  savedAt: string;
+  petName: string;
+  fileName: string;
+  method: "PDF數位擷取" | "PDF掃描OCR" | "圖片OCR" | "手動表格";
+  metrics: BloodMetricValue[];
+  vetComment: string;
+}
+
+const VET_LOCAL_TABLES_KEY = "paw_relay_vet_local_lab_tables_v1";
 
 export function VetWorkspaceView() {
   const {
+    pets,
     activePet,
+    setActivePetId,
     handovers,
     diaries,
     bloodTests,
     meds,
-    careTrackers,
-    trackerEntries,
+    prevention,
+    friendConnections,
+    addFriendConnection,
+    sendVetVisitToOwner,
+    sendVetBloodTestToOwner,
+    addPrevention,
     vetJournalSeedQuery,
     addDiaryMessage,
     toggleVetMedConfirm,
+    showToast,
   } = useAppStore();
 
-  const [caseTab, setCaseTab] = useState<VetCaseTab>("overview");
+  const [caseTab, setCaseTab] = useState<VetCaseTab>("friends_overview");
+
+  // Vet Clinic Identity (editable for realistic pitch/clinic deployment)
+  const [vetClinicName, setVetClinicName] = useState("桃園毛護動物專科醫院");
+  const [vetDoctorName, setVetDoctorName] = useState("王獸醫師");
+  const [vetClinicCode] = useState("VET-TY24H");
+
+  // 1. Friend Binding & DJ1 Share Decoder state
+  const [petFriendCodeInput, setPetFriendCodeInput] = useState("");
+  const [djCodeInput, setDjCodeInput] = useState("");
+  const [decodedDjShare, setDecodedDjShare] = useState<SharePayload | null>(null);
+
+  // Portable Sync Modal (shown whenever Vet sends Visit / Lab / Prevention to Owner!)
+  const [latestSyncPacketCode, setLatestSyncPacketCode] = useState<string | null>(null);
+  const [latestSyncTitle, setLatestSyncTitle] = useState<string>("");
+  const [copiedSyncCode, setCopiedSyncCode] = useState(false);
+
+  // 2. Vet -> Owner Visit & Post-Visit Summary Form
+  const [visitDate, setVisitDate] = useState(getLocalToday());
+  const [visitComplaint, setVisitComplaint] = useState("");
+  const [visitClinicalNotes, setVisitClinicalNotes] = useState("");
+  const [visitCareInstructions, setVisitCareInstructions] = useState("");
+  const [visitCostTier, setVisitCostTier] = useState<TreatmentCostTier>("基礎門診與居家照護");
+  const [visitNextFollowUp, setVisitNextFollowUp] = useState("");
+  const [postVisitSummary, setPostVisitSummary] = useState("");
+  const [alsoSyncDiary, setAlsoSyncDiary] = useState(true);
+  const [generatingAiSummary, setGeneratingAiSummary] = useState(false);
+
+  // 3. Vet PDF -> Structured Table + PDF OCR Local Table Save + Upload to Owner
+  const [pdfParsing, setPdfParsing] = useState(false);
+  const [pdfProgress, setPdfProgress] = useState(0);
+  const [pdfFileName, setPdfFileName] = useState<string>("");
+  const [pdfMethodTag, setPdfMethodTag] = useState<LocalSavedVetLabTable["method"]>("PDF數位擷取");
+  const [pdfRawText, setPdfRawText] = useState<string | null>(null);
+  const [pdfPreviewRef, setPdfPreviewRef] = useState<string | undefined>(undefined);
+  const [vetLabDate, setVetLabDate] = useState(getLocalToday());
+  const [vetLabComment, setVetLabComment] = useState("");
+  const [vetMetricToAdd, setVetMetricToAdd] = useState("CREA");
+  const [vetTableRows, setVetTableRows] = useState<
+    {
+      code: string;
+      name: string;
+      category?: string;
+      value: string;
+      unit: string;
+      refLow: string;
+      refHigh: string;
+    }[]
+  >([]);
+  const [localSavedTables, setLocalSavedTables] = useState<LocalSavedVetLabTable[]>(() => {
+    if (typeof localStorage === "undefined") return [];
+    try {
+      const raw = localStorage.getItem(VET_LOCAL_TABLES_KEY);
+      if (raw) return JSON.parse(raw) as LocalSavedVetLabTable[];
+    } catch {
+      // ignore
+    }
+    return [];
+  });
+
+  // 4. Vet Prevention Push & Diary Reply
+  const [vetPrevKind, setVetPrevKind] = useState<PreventionKind>("vaccine");
+  const [vetPrevLabel, setVetPrevLabel] = useState("年度核心疫苗補強");
+  const [vetPrevBatch, setVetPrevBatch] = useState("");
+  const [vetPrevDateGiven, setVetPrevDateGiven] = useState(getLocalToday());
+  const [vetPrevNextDue, setVetPrevNextDue] = useState(() => {
+    const d = new Date();
+    d.setFullYear(d.getFullYear() + 1);
+    return d.toISOString().slice(0, 10);
+  });
+  const [vetPrevNote, setVetPrevNote] = useState("");
   const [vetReplyDrafts, setVetReplyDrafts] = useState<Record<string, string>>({});
   const [composingDiaryId, setComposingDiaryId] = useState<string | null>(null);
 
-  // PubMed Search State (with debounce & Chinese translation support)
+  // 5. PubMed Search State
   const [query, setQuery] = useState(vetJournalSeedQuery);
   const [isComposingQuery, setIsComposingQuery] = useState(false);
   const [journal, setJournal] = useState<JournalFilterKey>("all");
@@ -109,9 +242,9 @@ export function VetWorkspaceView() {
     [meds, activePet]
   );
 
-  const petTrackers = useMemo(
-    () => (activePet ? careTrackers.filter((t) => t.petId === activePet.id) : []),
-    [careTrackers, activePet]
+  const petPreventions = useMemo(
+    () => (activePet ? prevention.filter((p) => p.petId === activePet.id) : []),
+    [prevention, activePet]
   );
 
   const runSearch = useCallback(
@@ -147,7 +280,6 @@ export function VetWorkspaceView() {
     setQuery(vetJournalSeedQuery);
   }, [vetJournalSeedQuery]);
 
-  // Debounced filter/query reaction (prevents NCBI 429 rate-limiting on rapid filter clicks!)
   useEffect(() => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => {
@@ -159,235 +291,1108 @@ export function VetWorkspaceView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vetJournalSeedQuery, journal, trialsOnly, consensusOnly, openAccessOnly, recentOnly, sort]);
 
+  // === HANDLER 1: VET ADDS PET FRIEND BY CODE ===
+  const handleVetAddPetFriend = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanCode = petFriendCodeInput.trim().toUpperCase();
+    if (!cleanCode) return;
+
+    const matchedPet =
+      pets.find(
+        (p) =>
+          (p.friendCode || generatePetFriendCode(p.id, p.name)).toUpperCase() ===
+          cleanCode
+      ) || activePet;
+
+    if (!matchedPet) {
+      showToast("請先建立或選擇病患檔案", "目前尚無對應毛孩檔案，可先開啟右上角 Demo 沙盒體驗完整雙向綁定。", "amber");
+      return;
+    }
+
+    setActivePetId(matchedPet.id);
+    addFriendConnection({
+      petId: matchedPet.id,
+      petName: matchedPet.name,
+      petFriendCode: cleanCode,
+      clinicName: vetClinicName.trim() || "合作動物醫院",
+      vetName: vetDoctorName.trim() || "主治獸醫師",
+      clinicCode: vetClinicCode,
+      status: "connected",
+      initiatedBy: "vet",
+      permissions: {
+        shareHandover: true,
+        shareLabs: true,
+        shareMeds: true,
+        shareDiary: true,
+        sharePrevention: true,
+      },
+    });
+    setPetFriendCodeInput("");
+  };
+
+  const handleDecodeOwnerDjCode = () => {
+    const parsed = decodeShare(djCodeInput);
+    if (!parsed) {
+      showToast("交接碼格式不符", "請貼上飼主端產生的 DJ1. 開頭交接碼。", "amber");
+      return;
+    }
+    setDecodedDjShare(parsed);
+    showToast("已解讀急診櫃檯交接碼", `成功載入 ${parsed.pet?.name || "毛孩"} 的事前交接摘要。`);
+  };
+
+  // === HANDLER 2: GENERATE & SEND POST-VISIT SUMMARY + CLINIC VISIT TO OWNER ===
+  const handleGenerateSummary = async () => {
+    if (!activePet) return;
+    setGeneratingAiSummary(true);
+    try {
+      const res = await generateSmartPostVisitSummary({
+        petName: activePet.name,
+        clinicName: vetClinicName,
+        vetName: vetDoctorName,
+        chiefComplaint: visitComplaint || "門診複查",
+        clinicalNotes: visitClinicalNotes,
+        careInstructions: visitCareInstructions,
+        nextFollowUpDate: visitNextFollowUp || undefined,
+      });
+      setPostVisitSummary(res.summary);
+      showToast(
+        res.source === "ai" ? "Gemini AI 診後白話摘要已產生" : "智慧診後白話摘要已產生",
+        "請獸醫師審閱確認文字後，即可一鍵傳送給飼主端。"
+      );
+    } finally {
+      setGeneratingAiSummary(false);
+    }
+  };
+
+  const handleSendVisitAndSummaryToOwner = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activePet) return;
+    if (!visitComplaint.trim()) {
+      showToast("請填寫本次看診主訴", "填寫主訴與醫囑後即可傳送給飼主端。", "amber");
+      return;
+    }
+
+    const finalSummary =
+      postVisitSummary.trim() ||
+      `【${activePet.name} 診後重點摘要】今日因「${visitComplaint.trim()}」完成看診。返家照護提醒：${
+        visitCareInstructions.trim() || "請依處方按時給藥並觀察精神食慾"
+      }。`;
+
+    const syncCode = sendVetVisitToOwner(
+      {
+        petId: activePet.id,
+        date: visitDate,
+        clinicName: vetClinicName.trim() || "合作動物醫院",
+        vetName: vetDoctorName.trim() || "主治獸醫師",
+        chiefComplaint: visitComplaint.trim(),
+        clinicalNotes: visitClinicalNotes.trim() || "完成門診理學檢查與處置",
+        careInstructions: visitCareInstructions.trim() || "依醫囑按時給藥並持續觀察",
+        postVisitSummary: finalSummary,
+        costTier: visitCostTier,
+        nextFollowUpDate: visitNextFollowUp || undefined,
+        attachments: [],
+        authorizedForEmergency: true,
+      },
+      alsoSyncDiary
+    );
+
+    setLatestSyncTitle(`已傳送「${activePet.name}」就診紀錄與診後摘要給飼主端`);
+    setLatestSyncPacketCode(syncCode);
+    setVisitComplaint("");
+    setVisitClinicalNotes("");
+    setVisitCareInstructions("");
+    setPostVisitSummary("");
+  };
+
+  // === HANDLER 3: VET PDF -> TABLE + PDF OCR SAVE LOCAL TABLE + UPLOAD TO OWNER ===
+  const populateVetTableFromMetrics = (metrics: BloodMetricValue[]) => {
+    setVetTableRows(
+      metrics.map((m) => ({
+        code: m.code,
+        name: m.name,
+        category: m.category,
+        value: String(m.value),
+        unit: m.unit,
+        refLow: String(m.refLow),
+        refHigh: String(m.refHigh),
+      }))
+    );
+  };
+
+  const handleVetUploadPdfOrImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !activePet) return;
+    setPdfParsing(true);
+    setPdfProgress(10);
+    setPdfFileName(file.name);
+    try {
+      const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+      if (isPdf) {
+        const res = await extractPdfLabReport(file, activePet.species, (_stage, pct) =>
+          setPdfProgress(pct)
+        );
+        setPdfRawText(res.rawText);
+        setPdfMethodTag(res.usedOcrFallback ? "PDF掃描OCR" : "PDF數位擷取");
+        if (res.pagePreviewDataUrl) {
+          const ref = await saveImageToDb(res.pagePreviewDataUrl);
+          setPdfPreviewRef(ref);
+        }
+        if (res.detectedMetrics.length > 0) {
+          populateVetTableFromMetrics(res.detectedMetrics);
+          showToast(
+            res.usedOcrFallback ? "掃描版 PDF OCR 轉表格完成" : "PDF 自動轉血檢表格完成",
+            `已自動擷取 ${res.detectedMetrics.length} 項 IDEXX 檢驗指標，可存成院所本地表格或直接傳送給飼主！`
+          );
+        } else {
+          showToast(
+            "PDF 已載入，未匹配到標準代碼",
+            "可點擊下方「+ 加入檢驗項目」手動補齊表格並存成本地表格。",
+            "amber"
+          );
+        }
+      } else {
+        const dataUrl = await compressImageFile(file, 1500, 0.86);
+        const ref = await saveImageToDb(dataUrl);
+        setPdfPreviewRef(ref);
+        const ocrRes = await runOfflineLabOcr(dataUrl, activePet.species, setPdfProgress);
+        setPdfRawText(ocrRes.rawText);
+        setPdfMethodTag("圖片OCR");
+        if (ocrRes.detectedMetrics.length > 0) {
+          populateVetTableFromMetrics(ocrRes.detectedMetrics);
+          showToast(
+            "報告圖片 OCR 轉表格完成",
+            `已自動轉出 ${ocrRes.detectedMetrics.length} 項 IDEXX 檢驗表格。`
+          );
+        }
+      }
+    } catch {
+      showToast("檔案解析失敗", "請確認 PDF 未加密，或改用「載入 IDEXX PDF 範例」測試。", "amber");
+    } finally {
+      setPdfParsing(false);
+    }
+  };
+
+  const handleLoadSampleIdexxPdf = () => {
+    if (!activePet) return;
+    const sampleText = buildSampleIdexxPdfText(activePet.species, activePet.name);
+    const parsed = parseLabTextToIdexxMetrics(sampleText, activePet.species);
+    setPdfFileName(`IDEXX_VetConnect_${activePet.name}_${getLocalToday()}.pdf`);
+    setPdfRawText(sampleText);
+    setPdfMethodTag("PDF數位擷取");
+    populateVetTableFromMetrics(parsed);
+    setVetLabComment(
+      activePet.species === "cat"
+        ? "SDMA、CREA、BUN 微幅偏高，建議搭配腎處方濕食與充足飲水，並於 1 個月後複查腎指數。"
+        : "ALT 與 ALKP 輕微上升，其餘 CBC 血球計數皆位於 IDEXX 正常參考區間內，建議搭配護肝保健追蹤。"
+    );
+    showToast(
+      "已將 IDEXX PDF 自動轉為結構化表格",
+      `成功解析 ${parsed.length} 項檢驗數值與 IDEXX 正常／不正常底色標記！`
+    );
+  };
+
+  const handleAddVetLabRow = (code: string) => {
+    if (!activePet) return;
+    if (vetTableRows.some((r) => r.code === code)) return;
+    const spec = getLabSpecForSpecies(code, activePet.species);
+    setVetTableRows((prev) => [
+      ...prev,
+      {
+        code: spec.code,
+        name: spec.name,
+        category: spec.category,
+        value: "",
+        unit: spec.unit,
+        refLow: String(spec.refLow),
+        refHigh: String(spec.refHigh),
+      },
+    ]);
+  };
+
+  const currentStructuredMetrics: BloodMetricValue[] = useMemo(
+    () =>
+      vetTableRows
+        .filter((r) => r.value.trim() !== "" && !Number.isNaN(Number(r.value)))
+        .map((r) => ({
+          code: r.code.trim() || r.name.trim(),
+          name: r.name.trim() || r.code,
+          category: r.category,
+          value: Number(r.value),
+          unit: r.unit.trim() || "-",
+          refLow: Number(r.refLow) || 0,
+          refHigh: Number(r.refHigh) || 0,
+          method: pdfMethodTag,
+        })),
+    [vetTableRows, pdfMethodTag]
+  );
+
+  const handleSaveLocalVetTable = () => {
+    if (!activePet || currentStructuredMetrics.length === 0) {
+      showToast("表格尚無有效數值", "請先上傳 PDF 自動轉表格或填入數值。", "amber");
+      return;
+    }
+    const item: LocalSavedVetLabTable = {
+      id: `vlt-${Date.now()}`,
+      savedAt: `${getLocalToday()} ${new Date().toTimeString().slice(0, 5)}`,
+      petName: activePet.name,
+      fileName: pdfFileName || `IDEXX_Table_${getLocalToday()}.pdf`,
+      method: pdfMethodTag,
+      metrics: currentStructuredMetrics,
+      vetComment: vetLabComment.trim(),
+    };
+    const next = [item, ...localSavedTables];
+    setLocalSavedTables(next);
+    try {
+      localStorage.setItem(VET_LOCAL_TABLES_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+    showToast(
+      "已存成院所本地血檢表格",
+      `共儲存 ${currentStructuredMetrics.length} 項 IDEXX 結構化數據至本機院所表格庫。`
+    );
+  };
+
+  const handlePushBloodTestToOwner = () => {
+    if (!activePet || currentStructuredMetrics.length === 0) {
+      showToast("請先轉出或填寫至少一項血檢數值", "確認表格數值後即可一鍵上傳給飼主端。", "amber");
+      return;
+    }
+    const syncCode = sendVetBloodTestToOwner({
+      petId: activePet.id,
+      date: vetLabDate,
+      labName: `${vetClinicName}・IDEXX 檢驗報告`,
+      sourceType: pdfMethodTag === "PDF掃描OCR" ? "PDF_OCR" : pdfFileName ? "PDF" : "院所上傳",
+      verifiedBy: `${vetDoctorName} 簽核上傳（IDEXX 標準區間）`,
+      referenceStandard: "IDEXX",
+      clinicName: vetClinicName,
+      vetName: vetDoctorName,
+      vetComment: vetLabComment.trim() || undefined,
+      pdfFileName: pdfFileName || undefined,
+      photoRef: pdfPreviewRef,
+      metrics: currentStructuredMetrics,
+    });
+    setLatestSyncTitle(`已將「${activePet.name}」IDEXX 血檢報告（${currentStructuredMetrics.length} 項）上傳傳送給飼主端`);
+    setLatestSyncPacketCode(syncCode);
+  };
+
+  // === HANDLER 4: VET PUSHES VACCINE / PARASITE RECORD TO OWNER ===
+  const handleVetPushPrevention = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activePet || !vetPrevLabel.trim()) return;
+    const recPayload = {
+      petId: activePet.id,
+      kind: vetPrevKind,
+      label: vetPrevLabel.trim(),
+      brandOrBatch: vetPrevBatch.trim() || undefined,
+      clinicName: vetClinicName,
+      vetName: vetDoctorName,
+      dateGiven: vetPrevDateGiven,
+      nextDue: vetPrevNextDue,
+      note: vetPrevNote.trim() || undefined,
+      sentByVet: true,
+    };
+    addPrevention(recPayload);
+    const syncCode = encodeVetSyncPacket({
+      v: 1,
+      kind: "vet_push",
+      sentAt: getLocalToday(),
+      clinicName: vetClinicName,
+      vetName: vetDoctorName,
+      clinicCode: vetClinicCode,
+      targetPetName: activePet.name,
+      targetPetFriendCode:
+        activePet.friendCode || generatePetFriendCode(activePet.id, activePet.name),
+      prevention: {
+        kind: recPayload.kind,
+        label: recPayload.label,
+        brandOrBatch: recPayload.brandOrBatch,
+        clinicName: recPayload.clinicName,
+        vetName: recPayload.vetName,
+        dateGiven: recPayload.dateGiven,
+        nextDue: recPayload.nextDue,
+        note: recPayload.note,
+        sentByVet: true,
+      },
+    });
+    setLatestSyncTitle(`已傳送「${vetPrevLabel.trim()}」預防保健紀錄給飼主端`);
+    setLatestSyncPacketCode(syncCode);
+    setVetPrevBatch("");
+    setVetPrevNote("");
+  };
+
   return (
     <div className="space-y-6 animate-fade">
-      {/* Matte Obsidian Clinical Pro Header */}
-      <section className="rounded-2xl bg-zinc-950 border border-zinc-800 p-5 sm:p-6 text-white shadow-elevated">
+      {/* Matte Obsidian Clinical Pro Header + Vet Identity Bar */}
+      <section className="rounded-2xl bg-zinc-950 border border-zinc-800 p-5 sm:p-6 text-white shadow-elevated space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1.5 max-w-2xl">
             <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-brand-500">
               <Stethoscope className="h-3.5 w-3.5" strokeWidth={1.75} />
-              Veterinary Clinical & Evidence Workspace
+              Veterinary Clinical SaaS & Evidence Workspace
             </p>
             <h2 className="text-xl font-semibold tracking-tight">
-              診間病例協作工作台 × 最新期刊（JAVMA / JVIM）中英即時檢索
+              獸醫師端診間工作台：醫病加好友 × PDF 血檢轉表格上傳 × 傳送診後摘要
             </h2>
             <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
-              完整檢視飼主授權之交接單、血檢總表、自訂追蹤計畫與日記，可直接於此核對處方與回覆飼主留言；下方支援直接輸入中文或英文臨床關鍵字即時檢索 NCBI PubMed 期刊與臨床試驗。
+              一站式完成飼主加好友綁定、IDEXX 血檢 PDF 自動轉表格（含掃描 PDF OCR 存本地表格）並上傳飼主、一鍵傳送就診紀錄與診後白話摘要，以及 JAVMA / JVIM 即時實證檢索。
             </p>
           </div>
-          <div className="rounded-xl bg-zinc-900 border border-zinc-800 px-3.5 py-2.5 text-[11px] text-zinc-300 shrink-0">
-            <p className="font-semibold text-white">即時實證來源</p>
-            <p className="text-zinc-400 mt-0.5">NCBI PubMed / PMC</p>
-            <p className="mt-1 inline-flex items-center gap-1.5 text-emerald-400 font-medium">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-              支援中英詞彙轉換＋防限流快取
-            </p>
+          <div className="rounded-xl bg-zinc-900 border border-zinc-800 p-3 text-xs space-y-2 min-w-[230px]">
+            <div className="flex items-center justify-between text-[10px] text-zinc-400">
+              <span>目前執業院所身分</span>
+              <span className="font-mono text-emerald-400">{vetClinicCode}</span>
+            </div>
+            <input
+              value={vetClinicName}
+              onChange={(e) => setVetClinicName(e.target.value)}
+              placeholder="院所名稱"
+              className="w-full rounded bg-zinc-950 border border-zinc-800 px-2.5 py-1 text-xs text-white"
+            />
+            <input
+              value={vetDoctorName}
+              onChange={(e) => setVetDoctorName(e.target.value)}
+              placeholder="獸醫師姓名"
+              className="w-full rounded bg-zinc-950 border border-zinc-800 px-2.5 py-1 text-xs text-white"
+            />
           </div>
         </div>
       </section>
 
-      {/* REAL TWO-WAY VET PATIENT WORKSPACE */}
-      {activePet ? (
-        <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                Authorized Patient Chart
-              </p>
-              <h3 className="text-base font-semibold text-slate-950 mt-0.5">
-                {activePet.name} ・ {activePet.species === "cat" ? "貓" : "犬"} / {activePet.breed} ・{" "}
-                <span className="tabular-nums">
-                  {activePet.ageYears} 歲 / {activePet.weightKg} kg
+      {/* MAIN 5-TAB VET CLINICAL WORKSPACE */}
+      <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-5">
+        {/* Patient Header */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Active Patient Chart
+            </p>
+            {activePet ? (
+              <h3 className="text-base font-semibold text-slate-950 mt-0.5 flex flex-wrap items-center gap-2">
+                <span>
+                  {activePet.name} ・ {activePet.species === "cat" ? "貓" : "犬"} /{" "}
+                  {activePet.breed || "米克斯"}
+                </span>
+                <span className="text-xs font-normal text-slate-500 tabular-nums">
+                  ({activePet.ageYears} 歲 / {activePet.weightKg} kg)
+                </span>
+                <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700">
+                  {activePet.friendCode || generatePetFriendCode(activePet.id, activePet.name)}
                 </span>
               </h3>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {latestHandover && (
-                <button
-                  onClick={() => {
-                    setQuery(latestHandover.suggestedJournalQuery);
-                    runSearch(latestHandover.suggestedJournalQuery);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-brand-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-800 transition"
-                >
-                  <BookOpenCheck className="h-3.5 w-3.5" />
-                  帶入病例查最新文獻
-                </button>
-              )}
-            </div>
+            ) : (
+              <p className="text-sm text-slate-500 mt-0.5">
+                尚未選擇毛孩病歷（可開啟右上角 Demo 沙盒或先於飼主端建立毛孩檔案）
+              </p>
+            )}
           </div>
 
-          {/* Vet Case Sub-Tabs */}
-          <div className="inline-grid grid-cols-3 w-full sm:w-auto gap-1 rounded-xl bg-slate-100 p-1 text-xs">
-            {[
-              { id: "overview" as const, label: "交接與用藥核對" },
-              { id: "labs_trackers" as const, label: "血檢總表與追蹤" },
-              { id: "diary_reply" as const, label: `日記雙向回覆 (${petDiaries.length})` },
-            ].map((t) => (
+          {latestHandover && (
+            <button
+              onClick={() => {
+                setCaseTab("pubmed");
+                setQuery(latestHandover.suggestedJournalQuery);
+                runSearch(latestHandover.suggestedJournalQuery);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-800 transition"
+            >
+              <BookOpenCheck className="h-3.5 w-3.5" />
+              帶入主訴查最新文獻
+            </button>
+          )}
+        </div>
+
+        {/* 5 Vet Clinical Sub-Tabs */}
+        <div className="flex flex-wrap gap-1.5 rounded-xl bg-slate-100 p-1.5 text-xs">
+          {[
+            { id: "friends_overview" as const, label: "1. 加好友＆急診交接", icon: Handshake },
+            { id: "send_visit" as const, label: "2. 傳送就診紀錄＆診後摘要", icon: Send },
+            { id: "pdf_labs" as const, label: "3. 血檢 PDF 轉表格＆上傳飼主", icon: FileSpreadsheet },
+            { id: "prevention_diary" as const, label: `4. 預防針・驅蟲＆日記 (${petDiaries.length})`, icon: Shield },
+            { id: "pubmed" as const, label: "5. PubMed 期刊實證檢索", icon: FlaskConical },
+          ].map((t) => {
+            const Icon = t.icon;
+            const active = caseTab === t.id;
+            return (
               <button
                 key={t.id}
                 onClick={() => setCaseTab(t.id)}
-                className={`rounded-lg px-3 py-1.5 font-semibold transition ${
-                  caseTab === t.id ? "bg-white text-slate-950 shadow-hairline" : "text-slate-500 hover:text-slate-900"
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 font-semibold transition ${
+                  active
+                    ? "bg-white text-slate-950 shadow-hairline"
+                    : "text-slate-600 hover:text-slate-900"
                 }`}
               >
+                <Icon className="h-3.5 w-3.5 text-brand-700 shrink-0" />
                 {t.label}
               </button>
-            ))}
-          </div>
+            );
+          })}
+        </div>
 
-          {/* Sub-Tab 1: Handover + Vet Medication Confirmation */}
-          {caseTab === "overview" && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-              <div className="rounded-xl bg-slate-50/80 border border-slate-200/70 p-4 space-y-2">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                  最新 30 秒急診交接摘要
+        {/* === TAB 1: VET <-> OWNER ADD FRIEND & HANDOVER / MEDS === */}
+        {caseTab === "friends_overview" && (
+          <div className="space-y-4 text-xs animate-fade">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* Add Owner / Pet Friend by PAW-XXXXXX Code */}
+              <form
+                onSubmit={handleVetAddPetFriend}
+                className="rounded-xl border border-brand-200 bg-brand-50/40 p-4 space-y-2.5"
+              >
+                <p className="font-semibold text-slate-900 flex items-center gap-1.5">
+                  <Handshake className="h-4 w-4 text-brand-700" />
+                  輸入飼主「毛孩好友碼」加為診間病患好友
                 </p>
-                {latestHandover ? (
-                  <>
-                    <p className="font-semibold text-slate-900">{latestHandover.actionTitle}</p>
-                    <p className="text-slate-700 leading-relaxed">{latestHandover.chiefComplaintTimeline}</p>
-                    <ul className="list-disc pl-4 text-slate-600 space-y-0.5">
-                      {latestHandover.keyObservations.slice(0, 6).map((o) => (
-                        <li key={o}>{o}</li>
-                      ))}
-                    </ul>
-                  </>
-                ) : (
-                  <p className="text-slate-400">尚無急診交接紀錄。</p>
-                )}
-              </div>
+                <p className="text-[11px] text-slate-500">
+                  加好友後即可直接將血檢表格、就診紀錄與診後摘要傳送至飼主手機（已綁定{" "}
+                  <strong>{friendConnections.length}</strong> 位病患好友）。
+                </p>
+                <div className="flex gap-2">
+                  <input
+                    value={petFriendCodeInput}
+                    onChange={(e) => setPetFriendCodeInput(e.target.value)}
+                    placeholder={
+                      activePet
+                        ? `例：${activePet.friendCode || generatePetFriendCode(activePet.id, activePet.name)}`
+                        : "輸入 PAW-XXXXXX"
+                    }
+                    className="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono uppercase"
+                  />
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-slate-900 px-3.5 py-2 font-semibold text-white hover:bg-slate-800 shrink-0"
+                  >
+                    加為好友
+                  </button>
+                </div>
+              </form>
 
-              <div className="rounded-xl bg-slate-50/80 border border-slate-200/70 p-4 space-y-2.5">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                  目前用藥（點擊標記「院所已核對」同步至飼主端）
+              {/* Decode Owner DJ1 Emergency Share Code */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-2.5">
+                <p className="font-semibold text-slate-900 flex items-center gap-1.5">
+                  <QrCode className="h-4 w-4 text-brand-700" />
+                  急診櫃檯快速解讀交接碼（DJ1.*）
                 </p>
-                {petMeds.length === 0 ? (
-                  <p className="text-slate-400">尚無登錄處方用藥。</p>
-                ) : (
-                  <div className="space-y-2">
-                    {petMeds.map((m) => (
-                      <div
-                        key={m.id}
-                        className="rounded-lg bg-white border border-slate-200/80 px-3 py-2 flex items-center justify-between gap-2"
-                      >
-                        <div className="min-w-0">
-                          <p className="font-semibold text-slate-900 truncate">
-                            {m.name} {m.eyeSide ? `(${m.eyeSide})` : ""}
-                          </p>
-                          <p className="text-[11px] text-slate-500">
-                            {m.dosage}・{m.frequencyText}
-                          </p>
-                        </div>
-                        <button
-                          onClick={() => toggleVetMedConfirm(m.id)}
-                          className={`shrink-0 inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold border transition ${
-                            m.vetConfirmed
-                              ? "bg-emerald-50 border-emerald-200 text-emerald-800"
-                              : "bg-white border-slate-300 text-slate-600 hover:bg-slate-50"
-                          }`}
-                        >
-                          <Check className="h-3 w-3" />
-                          {m.vetConfirmed ? "院所已核對" : "標記核對"}
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                <p className="text-[11px] text-slate-500">
+                  飼主出示急診交接 QR 或傳送 <code className="font-mono">DJ1.*</code> 字串時，貼上即可展開摘要。
+                </p>
+                <div className="flex gap-2">
+                  <input
+                    value={djCodeInput}
+                    onChange={(e) => setDjCodeInput(e.target.value)}
+                    placeholder="貼上 DJ1. 開頭的急診交接碼..."
+                    className="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleDecodeOwnerDjCode}
+                    className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-semibold text-slate-800 hover:bg-slate-100 shrink-0"
+                  >
+                    解讀
+                  </button>
+                </div>
               </div>
             </div>
-          )}
 
-          {/* Sub-Tab 2: Full Lab Table & Care Trackers Overview */}
-          {caseTab === "labs_trackers" && (
-            <div className="space-y-4 text-xs">
-              <div>
-                <p className="font-semibold text-slate-900 mb-2">最新血檢完整數值表</p>
-                {petReports[0] ? (
-                  <div className="rounded-xl border border-slate-200/80 overflow-x-auto">
-                    <table className="w-full text-left">
-                      <thead className="bg-slate-50 text-[11px] text-slate-500 border-b border-slate-200/80">
-                        <tr>
-                          <th className="px-3 py-2">項目 ({petReports[0].date})</th>
-                          <th className="px-3 py-2">數值</th>
-                          <th className="px-3 py-2">參考區間</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 tabular-nums">
-                        {petReports[0].metrics.map((m) => {
-                          const out = m.value > m.refHigh || m.value < m.refLow;
-                          return (
-                            <tr key={m.code} className={out ? "bg-amber-50/50" : ""}>
-                              <td className="px-3 py-2 font-medium text-slate-900">{m.name}</td>
-                              <td className={`px-3 py-2 font-semibold ${out ? "text-amber-800" : ""}`}>
-                                {m.value} {m.unit}
-                              </td>
-                              <td className="px-3 py-2 text-slate-500">
-                                {m.refLow}–{m.refHigh} {m.unit}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                ) : (
-                  <p className="text-slate-400">尚無血檢報告。</p>
+            {decodedDjShare && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-4 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-rose-950">
+                    櫃檯掃碼交接病患：{decodedDjShare.pet?.name}（{decodedDjShare.pet?.species}／{decodedDjShare.pet?.weightKg}kg）
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setDecodedDjShare(null)}
+                    className="text-slate-400 hover:text-slate-700"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <p className="text-slate-800">{decodedDjShare.complaint}</p>
+                {decodedDjShare.otherNote && (
+                  <p className="text-brand-800 font-medium">補充主訴：{decodedDjShare.otherNote}</p>
                 )}
               </div>
+            )}
 
-              <div>
-                <p className="font-semibold text-slate-900 mb-2 flex items-center gap-1.5">
-                  <Activity className="h-3.5 w-3.5 text-brand-700" />
-                  進行中之照護追蹤計畫 ({petTrackers.length})
-                </p>
-                {petTrackers.length === 0 ? (
-                  <p className="text-slate-400">尚未建立照護追蹤計畫。</p>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {petTrackers.map((t) => {
-                      const recent = trackerEntries.filter((e) => e.trackerId === t.id).slice(0, 2);
-                      return (
+            {activePet && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="rounded-xl bg-slate-50/80 border border-slate-200/70 p-4 space-y-2">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    最新 30 秒急診交接摘要
+                  </p>
+                  {latestHandover ? (
+                    <>
+                      <p className="font-semibold text-slate-900">{latestHandover.actionTitle}</p>
+                      <p className="text-slate-700 leading-relaxed">{latestHandover.chiefComplaintTimeline}</p>
+                      <ul className="list-disc pl-4 text-slate-600 space-y-0.5">
+                        {latestHandover.keyObservations.slice(0, 6).map((o) => (
+                          <li key={o}>{o}</li>
+                        ))}
+                      </ul>
+                    </>
+                  ) : (
+                    <p className="text-slate-400">尚無急診交接紀錄。</p>
+                  )}
+                </div>
+
+                <div className="rounded-xl bg-slate-50/80 border border-slate-200/70 p-4 space-y-2.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    目前處方用藥（點擊標記「院所已核對」同步至飼主端）
+                  </p>
+                  {petMeds.length === 0 ? (
+                    <p className="text-slate-400">尚無登錄處方用藥。</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {petMeds.map((m) => (
                         <div
-                          key={t.id}
-                          className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3.5 space-y-1.5"
+                          key={m.id}
+                          className="rounded-lg bg-white border border-slate-200/80 px-3 py-2 flex items-center justify-between gap-2"
                         >
-                          <div className="flex items-center justify-between">
-                            <span className="font-semibold text-slate-900">{t.title}</span>
-                            <span className="text-[10px] rounded bg-white border border-slate-200 px-1.5 py-0.5 text-slate-500">
-                              {t.categoryTag}
+                          <div className="min-w-0">
+                            <p className="font-semibold text-slate-900 truncate">
+                              {m.name} {m.eyeSide ? `(${m.eyeSide})` : ""}
+                            </p>
+                            <p className="text-[11px] text-slate-500">
+                              {m.dosage}・時段：{m.slots.join("、")}
+                            </p>
+                          </div>
+                          <button
+                            onClick={() => toggleVetMedConfirm(m.id)}
+                            className={`shrink-0 inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold border transition ${
+                              m.vetConfirmed
+                                ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                                : "bg-white border-slate-300 text-slate-600 hover:bg-slate-50"
+                            }`}
+                          >
+                            <Check className="h-3 w-3" />
+                            {m.vetConfirmed ? "院所已核對" : "標記核對"}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* === TAB 2: VET SENDS VISIT RECORD + POST-VISIT SUMMARY TO OWNER === */}
+        {caseTab === "send_visit" && (
+          <div className="space-y-4 text-xs animate-fade">
+            {!activePet ? (
+              <p className="text-slate-500 py-6 text-center">請先選擇或綁定一位毛孩病患。</p>
+            ) : (
+              <form onSubmit={handleSendVisitAndSummaryToOwner} className="space-y-4">
+                <div className="rounded-xl bg-brand-50/50 border border-brand-200 p-4 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-semibold text-slate-950">
+                      撰寫並傳送「就診紀錄 ＋ 診後白話衛教摘要」給 {activePet.name} 的飼主
+                    </h4>
+                    <p className="text-[11px] text-slate-600 mt-0.5">
+                      送出後將即時顯示於飼主端「日記・血檢 → 就診＆診後摘要」（亮起未讀紅點通知），並同時產生跨手機 QR 同步碼。
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">看診日期</label>
+                    <input
+                      type="date"
+                      required
+                      value={visitDate}
+                      onChange={(e) => setVisitDate(e.target.value)}
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      醫療處置方案分級（透明溝通）
+                    </label>
+                    <select
+                      value={visitCostTier}
+                      onChange={(e) => setVisitCostTier(e.target.value as TreatmentCostTier)}
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5"
+                    >
+                      <option value="基礎門診與居家照護">基礎門診與居家照護</option>
+                      <option value="進階檢驗與影像診斷">進階檢驗與影像診斷</option>
+                      <option value="專科手術／住院重症照護">專科手術／住院重症照護</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      下次建議回診日（選填）
+                    </label>
+                    <input
+                      type="date"
+                      value={visitNextFollowUp}
+                      onChange={(e) => setVisitNextFollowUp(e.target.value)}
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">本次就診主訴 *</label>
+                  <input
+                    required
+                    value={visitComplaint}
+                    onChange={(e) => setVisitComplaint(e.target.value)}
+                    placeholder="例如：角膜潰瘍複診染色檢查、慢性腎病定期血檢與皮下輸液評估..."
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      臨床檢查發現與診間處置（SOAP 專業紀錄）
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={visitClinicalNotes}
+                      onChange={(e) => setVisitClinicalNotes(e.target.value)}
+                      placeholder="例：體溫 38.5°C、聽診心肺音正常；螢光染色角膜上皮已癒合 80%..."
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      返家照護與用藥醫囑
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={visitCareInstructions}
+                      onChange={(e) => setVisitCareInstructions(e.target.value)}
+                      placeholder="例：持續佩戴頭套、早晚點眼藥水間隔 5 分鐘，記錄每日飲水與排便 Fecal Score..."
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5"
+                    />
+                  </div>
+                </div>
+
+                {/* Plain-language Post-Visit Summary Generator */}
+                <div className="rounded-xl border border-brand-200 bg-brand-50/35 p-4 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="font-semibold text-brand-950 flex items-center gap-1.5">
+                      <Sparkles className="h-4 w-4 text-brand-700" />
+                      傳送給飼主看的「診後白話衛教摘要」（可一鍵由病歷自動轉寫後微調）
+                    </label>
+                    <button
+                      type="button"
+                      disabled={generatingAiSummary}
+                      onClick={handleGenerateSummary}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-brand-700 px-3 py-1.5 font-semibold text-white hover:bg-brand-800 disabled:opacity-50 transition"
+                    >
+                      {generatingAiSummary ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3.5 w-3.5" />
+                      )}
+                      一鍵自動轉換白話診後摘要
+                    </button>
+                  </div>
+                  <textarea
+                    rows={4}
+                    value={postVisitSummary}
+                    onChange={(e) => setPostVisitSummary(e.target.value)}
+                    placeholder="點擊右上角「一鍵自動轉換白話診後摘要」或直接輸入想叮嚀飼主的溫馨重點..."
+                    className="w-full rounded-lg border border-brand-200 bg-white p-3 leading-relaxed"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <label className="inline-flex items-center gap-2 text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={alsoSyncDiary}
+                      onChange={(e) => setAlsoSyncDiary(e.target.checked)}
+                      className="rounded border-slate-300"
+                    />
+                    同時將診後摘要釘選寫入飼主今日「健康日記」時間軸
+                  </label>
+
+                  <button
+                    type="submit"
+                    className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-3 text-xs font-semibold text-white hover:bg-slate-800 transition shadow-hairline"
+                  >
+                    <Send className="h-4 w-4" />
+                    儲存並傳送就診紀錄＆診後摘要給飼主端
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        )}
+
+        {/* === TAB 3: VET PDF -> AUTO TABLE + PDF OCR SAVE LOCAL TABLE + PUSH TO OWNER === */}
+        {caseTab === "pdf_labs" && (
+          <div className="space-y-5 text-xs animate-fade">
+            {!activePet ? (
+              <p className="text-slate-500 py-6 text-center">請先選擇或綁定一位毛孩病患。</p>
+            ) : (
+              <>
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="space-y-1 max-w-xl">
+                    <h4 className="text-sm font-semibold text-slate-950 flex items-center gap-1.5">
+                      <FileSpreadsheet className="h-4 w-4 text-brand-700" />
+                      IDEXX 血檢 PDF 自動轉表格（支援數位 PDF 秒轉 ＋ 掃描影像 PDF 自動 OCR）
+                    </h4>
+                    <p className="text-[11px] text-slate-500 leading-relaxed">
+                      上傳院內 IDEXX VetConnect / Catalyst `.pdf` 或報告圖片，系統自動擷取檢驗值與 IDEXX{" "}
+                      <strong>{activePet.species === "cat" ? "貓" : "犬"}</strong>{" "}
+                      參考區間轉成結構化表格；可先<strong>存成院所本地表格</strong>，並<strong>一鍵上傳傳送給飼主端</strong>！
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-brand-700 px-4 py-2.5 font-semibold text-white hover:bg-brand-800 transition shadow-hairline">
+                      <FileUp className="h-4 w-4" />
+                      <span>{pdfParsing ? `PDF 解析／OCR 中 ${pdfProgress}%` : "上傳血檢 PDF／圖片自動變表格"}</span>
+                      <input
+                        type="file"
+                        accept="application/pdf,.pdf,image/*"
+                        disabled={pdfParsing}
+                        onChange={handleVetUploadPdfOrImage}
+                        className="hidden"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleLoadSampleIdexxPdf}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 font-semibold text-slate-800 hover:bg-slate-100 transition"
+                    >
+                      <ClipboardCheck className="h-4 w-4 text-brand-700" />
+                      載入 IDEXX PDF 範例測試
+                    </button>
+                  </div>
+                </div>
+
+                {pdfParsing && (
+                  <div className="rounded-xl border border-brand-200 bg-brand-50/50 p-3.5 flex items-center gap-3">
+                    <Loader2 className="h-4 w-4 animate-spin text-brand-700 shrink-0" />
+                    <div className="flex-1">
+                      <p className="font-semibold text-brand-950">
+                        正在解析 PDF 報告列與座標（若為掃描影像 PDF 將自動啟動本機 Canvas OCR 辨識）...
+                      </p>
+                      <div className="mt-1.5 h-1.5 w-full rounded-full bg-white overflow-hidden">
+                        <div
+                          className="h-full bg-brand-700 transition-all"
+                          style={{ width: `${Math.max(12, pdfProgress)}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Editable Converted Lab Table */}
+                <div className="rounded-xl border border-slate-200/90 p-4 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-slate-900">
+                        轉換後結構化血檢表格（{vetTableRows.length} 列）
+                      </span>
+                      {pdfFileName && (
+                        <span className="rounded-md bg-brand-50 border border-brand-200 px-2 py-0.5 text-[11px] font-medium text-brand-800">
+                          {pdfFileName} ・ {pdfMethodTag}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="date"
+                        value={vetLabDate}
+                        onChange={(e) => setVetLabDate(e.target.value)}
+                        className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 tabular-nums"
+                      />
+                      <select
+                        value={vetMetricToAdd}
+                        onChange={(e) => setVetMetricToAdd(e.target.value)}
+                        className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5"
+                      >
+                        {SPECIES_LAB_PANEL.map((m) => (
+                          <option key={m.code} value={m.code}>
+                            {m.code} — {m.name}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => handleAddVetLabRow(vetMetricToAdd)}
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold text-slate-800 hover:bg-slate-50"
+                      >
+                        ＋ 加入列
+                      </button>
+                    </div>
+                  </div>
+
+                  {pdfRawText && (
+                    <details className="rounded-lg bg-slate-50 border border-slate-200/80 p-2.5 text-[11px]">
+                      <summary className="cursor-pointer font-semibold text-brand-700">
+                        檢視 PDF 原始擷取／OCR 文字內容
+                      </summary>
+                      <pre className="mt-2 max-h-32 overflow-y-auto whitespace-pre-wrap font-mono text-[10px] text-slate-600">
+                        {pdfRawText}
+                      </pre>
+                    </details>
+                  )}
+
+                  {vetTableRows.length === 0 ? (
+                    <div className="rounded-xl bg-slate-50 border border-dashed border-slate-200 p-8 text-center text-slate-500">
+                      請點擊上方「上傳血檢 PDF／圖片自動變表格」或「載入 IDEXX PDF 範例測試」，即可自動轉成結構化表格。
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {vetTableRows.map((row, idx) => (
+                        <div
+                          key={row.code + idx}
+                          className="grid grid-cols-12 gap-2 items-center rounded-lg bg-slate-50/70 border border-slate-200/80 p-2"
+                        >
+                          <input
+                            value={row.name}
+                            onChange={(e) =>
+                              setVetTableRows((prev) =>
+                                prev.map((r, i) => (i === idx ? { ...r, name: e.target.value } : r))
+                              )
+                            }
+                            className="col-span-5 sm:col-span-4 rounded border border-slate-200 bg-white px-2 py-1.5 font-medium"
+                          />
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={row.value}
+                            onChange={(e) =>
+                              setVetTableRows((prev) =>
+                                prev.map((r, i) => (i === idx ? { ...r, value: e.target.value } : r))
+                              )
+                            }
+                            placeholder="數值"
+                            className="col-span-3 sm:col-span-2 rounded border border-brand-400 bg-white px-2 py-1.5 font-bold tabular-nums"
+                          />
+                          <input
+                            value={row.unit}
+                            onChange={(e) =>
+                              setVetTableRows((prev) =>
+                                prev.map((r, i) => (i === idx ? { ...r, unit: e.target.value } : r))
+                              )
+                            }
+                            className="col-span-3 sm:col-span-2 rounded border border-slate-200 bg-white px-2 py-1.5"
+                          />
+                          <div className="col-span-10 sm:col-span-3 flex items-center gap-1 tabular-nums">
+                            <input
+                              value={row.refLow}
+                              onChange={(e) =>
+                                setVetTableRows((prev) =>
+                                  prev.map((r, i) =>
+                                    i === idx ? { ...r, refLow: e.target.value } : r
+                                  )
+                                )
+                              }
+                              className="w-1/2 rounded border border-slate-200 bg-white px-1.5 py-1.5 text-center"
+                              title="IDEXX 下限"
+                            />
+                            <span>–</span>
+                            <input
+                              value={row.refHigh}
+                              onChange={(e) =>
+                                setVetTableRows((prev) =>
+                                  prev.map((r, i) =>
+                                    i === idx ? { ...r, refHigh: e.target.value } : r
+                                  )
+                                )
+                              }
+                              className="w-1/2 rounded border border-slate-200 bg-white px-1.5 py-1.5 text-center"
+                              title="IDEXX 上限"
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setVetTableRows((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="col-span-2 sm:col-span-1 flex justify-center text-slate-400 hover:text-rose-600"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Live Color-Shaded IDEXX Table Preview */}
+                  {currentStructuredMetrics.length > 0 && (
+                    <div className="space-y-2 pt-2">
+                      <p className="font-semibold text-slate-900">
+                        飼主端將收到的 IDEXX 正常（綠底）／不正常（粉紅底）視覺預覽：
+                      </p>
+                      <IdexxBloodReportTable metrics={currentStructuredMetrics} />
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      獸醫師血檢判讀與衛教備註（隨報告一併傳送給飼主）
+                    </label>
+                    <input
+                      value={vetLabComment}
+                      onChange={(e) => setVetLabComment(e.target.value)}
+                      placeholder="例：肝腎功能與 CBC 紅白血球大致穩定，SDMA 微高請持續多喝水並按期複查..."
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={handleSaveLocalVetTable}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 font-semibold text-slate-800 hover:bg-slate-50 transition"
+                    >
+                      <Database className="h-4 w-4 text-brand-700" />
+                      存成院所本地表格
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handlePushBloodTestToOwner}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-5 py-2.5 font-semibold text-white hover:bg-slate-800 transition shadow-hairline"
+                    >
+                      <Upload className="h-4 w-4" />
+                      上傳並傳送血檢報告給飼主端
+                    </button>
+                  </div>
+                </div>
+
+                {/* Locally Saved PDF OCR Lab Tables Archive */}
+                {localSavedTables.length > 0 && (
+                  <div className="rounded-xl border border-slate-200/80 p-4 space-y-2.5">
+                    <h5 className="font-semibold text-slate-900 flex items-center gap-1.5">
+                      <Database className="h-3.5 w-3.5 text-brand-700" />
+                      已儲存之院所本地 PDF／OCR 血檢表格庫 ({localSavedTables.length})
+                    </h5>
+                    <div className="divide-y divide-slate-100">
+                      {localSavedTables.slice(0, 5).map((tbl) => (
+                        <div
+                          key={tbl.id}
+                          className="py-2.5 flex flex-wrap items-center justify-between gap-2"
+                        >
+                          <div>
+                            <span className="font-semibold text-slate-900">{tbl.petName}</span>
+                            <span className="mx-1.5 text-slate-300">｜</span>
+                            <span className="text-slate-700">{tbl.fileName}</span>
+                            <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
+                              {tbl.method} ・ {tbl.metrics.length} 項
                             </span>
                           </div>
-                          {recent.length === 0 ? (
-                            <p className="text-[11px] text-slate-400">尚無登錄數據</p>
-                          ) : (
-                            recent.map((e) => (
-                              <p key={e.id} className="text-[11px] text-slate-600 tabular-nums">
-                                {e.timestamp}｜
-                                {e.values
-                                  ? Object.entries(e.values)
-                                      .map(([k, v]) => {
-                                        const def = t.metricDefs.find((m) => m.key === k);
-                                        return `${def?.label || k} ${v}${def?.unit || ""}`;
-                                      })
-                                      .join("、")
-                                  : e.note || `${e.treatmentSlot || ""} ${e.substance || ""}`}
-                              </p>
-                            ))
-                          )}
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                populateVetTableFromMetrics(tbl.metrics);
+                                setVetLabComment(tbl.vetComment);
+                                setPdfFileName(tbl.fileName);
+                                showToast("已載入本地血檢表格", "可繼續編輯或直接上傳給飼主端。");
+                              }}
+                              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-brand-700 hover:bg-slate-50"
+                            >
+                              載入表格
+                            </button>
+                          </div>
                         </div>
-                      );
-                    })}
+                      ))}
+                    </div>
                   </div>
                 )}
-              </div>
-            </div>
-          )}
 
-          {/* Sub-Tab 3: REAL Vet Two-Way Diary Reply! */}
-          {caseTab === "diary_reply" && (
-            <div className="space-y-3 text-xs">
+                {/* Existing Reports for Active Pet */}
+                {petReports.length > 0 && (
+                  <div className="space-y-2">
+                    <p className="font-semibold text-slate-900">
+                      {activePet.name} 目前病歷中之最新血檢報告（{petReports[0].date}）
+                    </p>
+                    <IdexxBloodReportTable metrics={petReports[0].metrics} compact />
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
+        {/* === TAB 4: VET PUSHES VACCINE/PARASITE RECORD & TWO-WAY DIARY REPLY === */}
+        {caseTab === "prevention_diary" && (
+          <div className="space-y-5 text-xs animate-fade">
+            {activePet && (
+              <form
+                onSubmit={handleVetPushPrevention}
+                className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3"
+              >
+                <p className="font-semibold text-slate-900 flex items-center gap-1.5">
+                  <Shield className="h-4 w-4 text-brand-700" />
+                  為 {activePet.name} 登錄並傳送「預防針／內外寄生蟲驅蟲紀錄」至飼主護照（目前共{" "}
+                  {petPreventions.length} 筆）
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                  <select
+                    value={vetPrevKind}
+                    onChange={(e) => setVetPrevKind(e.target.value as PreventionKind)}
+                    className="rounded-lg border border-slate-200 bg-white p-2 font-medium"
+                  >
+                    <option value="vaccine">預防針／核心疫苗</option>
+                    <option value="heartworm">心絲蟲預防</option>
+                    <option value="flea">跳蚤／壁蝨（體外）</option>
+                    <option value="deworm">腸道驅蟲（體內）</option>
+                  </select>
+                  <input
+                    required
+                    value={vetPrevLabel}
+                    onChange={(e) => setVetPrevLabel(e.target.value)}
+                    placeholder="疫苗／驅蟲藥名稱 *"
+                    className="sm:col-span-2 rounded-lg border border-slate-200 bg-white p-2"
+                  />
+                  <input
+                    value={vetPrevBatch}
+                    onChange={(e) => setVetPrevBatch(e.target.value)}
+                    placeholder="廠牌批號（選填）"
+                    className="rounded-lg border border-slate-200 bg-white p-2"
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                  <input
+                    type="date"
+                    value={vetPrevDateGiven}
+                    onChange={(e) => setVetPrevDateGiven(e.target.value)}
+                    title="施打日期"
+                    className="rounded-lg border border-slate-200 bg-white p-2 tabular-nums"
+                  />
+                  <input
+                    type="date"
+                    value={vetPrevNextDue}
+                    onChange={(e) => setVetPrevNextDue(e.target.value)}
+                    title="下次到期日"
+                    className="rounded-lg border border-slate-200 bg-white p-2 tabular-nums"
+                  />
+                  <input
+                    value={vetPrevNote}
+                    onChange={(e) => setVetPrevNote(e.target.value)}
+                    placeholder="施打部位或院所備註"
+                    className="rounded-lg border border-slate-200 bg-white p-2"
+                  />
+                  <button
+                    type="submit"
+                    className="inline-flex items-center justify-center gap-1 rounded-lg bg-slate-900 px-3 py-2 font-semibold text-white hover:bg-slate-800"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    登錄並傳送飼主
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* Two-Way Diary Review (Showing Fecal Score 1-7 & Urine CC!) */}
+            <div className="space-y-3">
+              <h4 className="font-semibold text-slate-900">
+                飼主居家健康日記（含 Fecal Score 1–7 ＆ 尿量 cc）與雙向回覆
+              </h4>
               {petDiaries.length === 0 ? (
                 <p className="text-slate-400 py-4 text-center">尚無飼主日記紀錄。</p>
               ) : (
@@ -395,382 +1400,464 @@ export function VetWorkspaceView() {
                   const urination = resolveUrination(d);
                   const defecation = resolveDefecation(d);
                   return (
-                  <div
-                    key={d.id}
-                    className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-4 space-y-3"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-semibold text-slate-950 tabular-nums">
-                        {d.date} {d.time ? `· ${d.time}` : ""}
-                      </span>
-                      <span className="text-[11px] text-slate-500">
-                        精神：{d.mood}｜食慾：{d.appetite}｜飲水：{d.waterIntake}
-                      </span>
-                    </div>
+                    <div
+                      key={d.id}
+                      className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-4 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-950 tabular-nums">
+                          {d.date} {d.time ? `· ${d.time}` : ""}
+                        </span>
+                        <span className="text-[11px] text-slate-500">
+                          精神：{d.mood}｜食慾：{d.appetite}｜飲水：{d.waterIntake}
+                        </span>
+                      </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <div
-                        className={`rounded-lg border px-3 py-2 ${
-                          urination.isAbnormal
-                            ? "bg-amber-50/70 border-amber-200/80"
-                            : "bg-white border-slate-200/80"
-                        }`}
-                      >
-                        <span className="text-[10px] text-slate-400 block">排尿觀察</span>
-                        <span
-                          className={`font-semibold ${
-                            urination.isAbnormal ? "text-amber-900" : "text-slate-900"
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div
+                          className={`rounded-lg border px-3 py-2 ${
+                            urination.isAbnormal
+                              ? "bg-amber-50/70 border-amber-200/80"
+                              : "bg-white border-slate-200/80"
                           }`}
                         >
-                          {urination.status}
-                        </span>
-                        {urination.note && (
-                          <span className="text-[11px] text-slate-600 ml-1.5">
-                            — {urination.note}
-                          </span>
-                        )}
-                      </div>
-                      <div
-                        className={`rounded-lg border px-3 py-2 ${
-                          defecation.isAbnormal
-                            ? "bg-amber-50/70 border-amber-200/80"
-                            : "bg-white border-slate-200/80"
-                        }`}
-                      >
-                        <span className="text-[10px] text-slate-400 block">排便觀察</span>
-                        <span
-                          className={`font-semibold ${
-                            defecation.isAbnormal ? "text-amber-900" : "text-slate-900"
-                          }`}
-                        >
-                          {defecation.status}
-                        </span>
-                        {defecation.note && (
-                          <span className="text-[11px] text-slate-600 ml-1.5">
-                            — {defecation.note}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    {d.summary.trim() && (
-                      <p className="text-slate-700 leading-relaxed">{d.summary}</p>
-                    )}
-                    {d.photoRef && (
-                      <StoredImage
-                        photoRef={d.photoRef}
-                        alt="日記照片"
-                        className="h-24 w-24 rounded-lg object-cover border border-slate-200"
-                      />
-                    )}
-                    {d.messages.length > 0 && (
-                      <div className="space-y-1.5 pt-2 border-t border-slate-200/70">
-                        {d.messages.map((m) => (
-                          <div
-                            key={m.id}
-                            className={`rounded-lg px-3 py-2 ${
-                              m.senderRole === "owner"
-                                ? "bg-white border border-slate-200/70"
-                                : "bg-brand-50 border border-brand-200/70"
+                          <div className="flex items-center justify-between">
+                            <span className="text-[10px] text-slate-400">排尿觀察</span>
+                            {urination.volumeMl !== undefined && (
+                              <span className="font-semibold text-blue-700 tabular-nums">
+                                尿量 {urination.volumeMl} cc
+                              </span>
+                            )}
+                          </div>
+                          <span
+                            className={`font-semibold ${
+                              urination.isAbnormal ? "text-amber-900" : "text-slate-900"
                             }`}
                           >
-                            <span className="font-semibold text-slate-900 mr-1.5">
-                              {m.senderName} ({m.timestamp}):
+                            {urination.status}
+                          </span>
+                          {urination.note && (
+                            <span className="text-[11px] text-slate-600 ml-1.5">
+                              — {urination.note}
                             </span>
-                            <span className="text-slate-700">{m.content}</span>
+                          )}
+                        </div>
+
+                        <div
+                          className={`rounded-lg border px-3 py-2 flex items-center gap-2.5 ${
+                            defecation.isAbnormal
+                              ? "bg-amber-50/70 border-amber-200/80"
+                              : "bg-white border-slate-200/80"
+                          }`}
+                        >
+                          {defecation.fecalScore && (
+                            <StoolScoreArt score={defecation.fecalScore} className="h-9 w-9" />
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between">
+                              <span className="text-[10px] text-slate-400">排便觀察</span>
+                              {defecation.fecalScore !== undefined && (
+                                <span className="font-semibold text-brand-800 tabular-nums">
+                                  Fecal Score {defecation.fecalScore}/7
+                                </span>
+                              )}
+                            </div>
+                            <span
+                              className={`font-semibold ${
+                                defecation.isAbnormal ? "text-amber-900" : "text-slate-900"
+                              }`}
+                            >
+                              {defecation.status}
+                            </span>
+                            {defecation.note && (
+                              <span className="text-[11px] text-slate-600 ml-1.5">
+                                — {defecation.note}
+                              </span>
+                            )}
                           </div>
-                        ))}
+                        </div>
                       </div>
-                    )}
-                    <div className="flex gap-2">
-                      <input
-                        value={vetReplyDrafts[d.id] || ""}
-                        onChange={(e) =>
-                          setVetReplyDrafts((prev) => ({ ...prev, [d.id]: e.target.value }))
-                        }
-                        onCompositionStart={() => setComposingDiaryId(d.id)}
-                        onCompositionEnd={() => setComposingDiaryId(null)}
-                        onKeyDown={(e) => {
-                          if (
-                            e.key === "Enter" &&
-                            composingDiaryId !== d.id &&
-                            !e.nativeEvent.isComposing &&
-                            e.keyCode !== 229
-                          ) {
-                            e.preventDefault();
-                            const txt = (vetReplyDrafts[d.id] || "").trim();
-                            if (txt) {
-                              addDiaryMessage(d.id, txt, "vet");
-                              setVetReplyDrafts((prev) => ({ ...prev, [d.id]: "" }));
-                            }
+
+                      {d.summary.trim() && (
+                        <p className="text-slate-700 leading-relaxed whitespace-pre-line">
+                          {d.summary}
+                        </p>
+                      )}
+                      {d.photoRef && (
+                        <StoredImage
+                          photoRef={d.photoRef}
+                          alt="日記照片"
+                          className="h-24 w-24 rounded-lg object-cover border border-slate-200"
+                        />
+                      )}
+                      {d.messages.length > 0 && (
+                        <div className="space-y-1.5 pt-2 border-t border-slate-200/70">
+                          {d.messages.map((m) => (
+                            <div
+                              key={m.id}
+                              className={`rounded-lg px-3 py-2 ${
+                                m.senderRole === "owner"
+                                  ? "bg-white border border-slate-200/70"
+                                  : "bg-brand-50 border border-brand-200/70"
+                              }`}
+                            >
+                              <span className="font-semibold text-slate-900 mr-1.5">
+                                {m.senderName} ({m.timestamp}):
+                              </span>
+                              <span className="text-slate-700">{m.content}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      <div className="flex gap-2">
+                        <input
+                          value={vetReplyDrafts[d.id] || ""}
+                          onChange={(e) =>
+                            setVetReplyDrafts((prev) => ({ ...prev, [d.id]: e.target.value }))
                           }
-                        }}
-                        placeholder="以「執業獸醫師」身分回覆此則日記（即時同步至飼主端）..."
-                        className="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs focus:border-brand-700 focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const txt = (vetReplyDrafts[d.id] || "").trim();
-                          if (!txt) return;
-                          addDiaryMessage(d.id, txt, "vet");
-                          setVetReplyDrafts((prev) => ({ ...prev, [d.id]: "" }));
-                        }}
-                        className="inline-flex items-center gap-1 rounded-lg bg-brand-700 px-3.5 py-2 font-semibold text-white hover:bg-brand-800"
-                      >
-                        <MessageSquare className="h-3.5 w-3.5" />
-                        回覆飼主
-                      </button>
+                          onCompositionStart={() => setComposingDiaryId(d.id)}
+                          onCompositionEnd={() => setComposingDiaryId(null)}
+                          onKeyDown={(e) => {
+                            if (
+                              e.key === "Enter" &&
+                              composingDiaryId !== d.id &&
+                              !e.nativeEvent.isComposing &&
+                              e.keyCode !== 229
+                            ) {
+                              e.preventDefault();
+                              const txt = (vetReplyDrafts[d.id] || "").trim();
+                              if (txt) {
+                                addDiaryMessage(d.id, txt, "vet");
+                                setVetReplyDrafts((prev) => ({ ...prev, [d.id]: "" }));
+                              }
+                            }
+                          }}
+                          placeholder="以「執業獸醫師」身分回覆此則日記（即時同步至飼主端）..."
+                          className="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs focus:border-brand-700 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const txt = (vetReplyDrafts[d.id] || "").trim();
+                            if (!txt) return;
+                            addDiaryMessage(d.id, txt, "vet");
+                            setVetReplyDrafts((prev) => ({ ...prev, [d.id]: "" }));
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-brand-700 px-3.5 py-2 font-semibold text-white hover:bg-brand-800"
+                        >
+                          <MessageSquare className="h-3.5 w-3.5" />
+                          回覆飼主
+                        </button>
+                      </div>
                     </div>
-                  </div>
                   );
                 })
               )}
             </div>
-          )}
-        </section>
-      ) : (
-        <section className="rounded-2xl bg-white border border-slate-200/80 p-5 shadow-hairline text-xs text-slate-500">
-          目前尚無飼主端建立的寵物病例檔（乾淨模式）；您仍可直接於下方即時搜尋最新獸醫實證文獻。
-        </section>
-      )}
-
-      {/* LIVE PUBMED JOURNAL & CLINICAL TRIAL ENGINE */}
-      <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-slate-950 flex items-center gap-2">
-            <FlaskConical className="h-4 w-4 text-brand-700" strokeWidth={1.75} />
-            獸醫期刊與臨床試驗檢索（支援中文或英文輸入）
-          </h3>
-          <span className="text-[11px] text-slate-400 tabular-nums">
-            {loading
-              ? "檢索中..."
-              : `共 ${hitCount.toLocaleString()} 篇相符文獻（顯示前 ${articles.length} 篇）`}
-          </span>
-        </div>
-
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (isComposingQuery) return;
-            runSearch();
-          }}
-          className="flex gap-2"
-        >
-          <div className="relative flex-1">
-            <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onCompositionStart={() => setIsComposingQuery(true)}
-              onCompositionEnd={() => setIsComposingQuery(false)}
-              placeholder="輸入中文或英文臨床關鍵字（如：貓傳腹、胰臟炎、淋巴瘤、feline SGLT2、ACVIM epilepsy）..."
-              className="w-full rounded-xl border border-slate-200 bg-slate-50/60 pl-10 pr-4 py-2.5 text-xs sm:text-sm focus:border-brand-700 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-700/10"
-            />
           </div>
-          <button
-            type="submit"
-            disabled={loading}
-            className="shrink-0 rounded-xl bg-slate-900 px-5 py-2.5 text-xs sm:text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50 transition inline-flex items-center gap-1.5"
-          >
-            {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-            檢索
-          </button>
-        </form>
-
-        {translatedInfo && (
-          <p className="text-[11px] text-brand-800 bg-brand-50 border border-brand-200 rounded-lg px-3 py-1.5">
-            已自動轉換中文臨床詞彙至英文 PubMed 檢索式：<code className="font-mono font-semibold">{translatedInfo}</code>
-          </p>
         )}
 
-        <div className="flex flex-wrap gap-1.5">
-          {QUICK_VET_QUERIES.map((preset) => (
-            <button
-              key={preset.label}
-              onClick={() => {
-                setQuery(preset.query);
-                runSearch(preset.query);
+        {/* === TAB 5: LIVE PUBMED JOURNAL & CLINICAL TRIAL ENGINE === */}
+        {caseTab === "pubmed" && (
+          <div className="space-y-5 animate-fade">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-slate-950 flex items-center gap-2">
+                <FlaskConical className="h-4 w-4 text-brand-700" strokeWidth={1.75} />
+                獸醫期刊與臨床試驗即時檢索（JAVMA / JVIM / JVECC・支援中英輸入）
+              </h3>
+              <span className="text-[11px] text-slate-400 tabular-nums">
+                {loading
+                  ? "檢索中..."
+                  : `共 ${hitCount.toLocaleString()} 篇相符文獻（顯示前 ${articles.length} 篇）`}
+              </span>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (isComposingQuery) return;
+                runSearch();
               }}
-              className="rounded-lg border border-slate-200/90 bg-slate-50/70 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:border-slate-400 hover:bg-white transition"
+              className="flex gap-2"
             >
-              {preset.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="space-y-3 pt-3 border-t border-slate-100">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-semibold text-slate-400 mr-1">期刊範圍</span>
-            {[
-              { id: "all" as const, label: "全部核心期刊" },
-              { id: "JAVMA" as const, label: "JAVMA" },
-              { id: "JVIM" as const, label: "JVIM (ACVIM)" },
-              { id: "JVECC" as const, label: "JVECC" },
-              { id: "VOP" as const, label: "Vet Ophthalmol" },
-            ].map((j) => (
+              <div className="relative flex-1">
+                <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onCompositionStart={() => setIsComposingQuery(true)}
+                  onCompositionEnd={() => setIsComposingQuery(false)}
+                  placeholder="輸入中文或英文臨床關鍵字（如：貓傳腹、胰臟炎、淋巴瘤、feline SGLT2、ACVIM epilepsy）..."
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50/60 pl-10 pr-4 py-2.5 text-xs sm:text-sm focus:border-brand-700 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-700/10"
+                />
+              </div>
               <button
-                key={j.id}
-                onClick={() => setJournal(j.id)}
-                className={`rounded-lg px-3 py-1.5 text-[11px] font-semibold border transition ${
-                  journal === j.id
-                    ? "bg-slate-900 text-white border-slate-900"
-                    : "bg-white text-slate-600 border-slate-200 hover:border-slate-300"
-                }`}
+                type="submit"
+                disabled={loading}
+                className="shrink-0 rounded-xl bg-slate-900 px-5 py-2.5 text-xs sm:text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50 transition inline-flex items-center gap-1.5"
               >
-                {j.label}
+                {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+                檢索
               </button>
-            ))}
-          </div>
+            </form>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex flex-wrap gap-2">
-              {[
-                { label: "只看臨床試驗 / Clinical Trials", checked: trialsOnly, set: setTrialsOnly },
-                { label: "ACVIM 共識 / 臨床指引", checked: consensusOnly, set: setConsensusOnly },
-                { label: "僅限 PMC 免費全文", checked: openAccessOnly, set: setOpenAccessOnly },
-                { label: "近 5 年發表", checked: recentOnly, set: setRecentOnly },
-              ].map((opt) => (
-                <label
-                  key={opt.label}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-50 border border-slate-200/80 px-2.5 py-1.5 cursor-pointer text-[11px] font-medium text-slate-700"
+            {translatedInfo && (
+              <p className="text-[11px] text-brand-800 bg-brand-50 border border-brand-200 rounded-lg px-3 py-1.5">
+                已自動轉換中文臨床詞彙至英文 PubMed 檢索式：<code className="font-mono font-semibold">{translatedInfo}</code>
+              </p>
+            )}
+
+            <div className="flex flex-wrap gap-1.5">
+              {QUICK_VET_QUERIES.map((preset) => (
+                <button
+                  key={preset.label}
+                  onClick={() => {
+                    setQuery(preset.query);
+                    runSearch(preset.query);
+                  }}
+                  className="rounded-lg border border-slate-200/90 bg-slate-50/70 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:border-slate-400 hover:bg-white transition"
                 >
-                  <input
-                    type="checkbox"
-                    checked={opt.checked}
-                    onChange={(e) => opt.set(e.target.checked)}
-                    className="rounded border-slate-300"
-                  />
-                  {opt.label}
-                </label>
+                  {preset.label}
+                </button>
               ))}
             </div>
 
-            <select
-              value={sort}
-              onChange={(e) => setSort(e.target.value as "date" | "relevance")}
-              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700"
-            >
-              <option value="date">最新發表優先</option>
-              <option value="relevance">關鍵字相關度</option>
-            </select>
-          </div>
-        </div>
+            <div className="space-y-3 pt-3 border-t border-slate-100">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-semibold text-slate-400 mr-1">期刊範圍</span>
+                {[
+                  { id: "all" as const, label: "全部核心期刊" },
+                  { id: "JAVMA" as const, label: "JAVMA" },
+                  { id: "JVIM" as const, label: "JVIM (ACVIM)" },
+                  { id: "JVECC" as const, label: "JVECC" },
+                  { id: "VOP" as const, label: "Vet Ophthalmol" },
+                ].map((j) => (
+                  <button
+                    key={j.id}
+                    onClick={() => setJournal(j.id)}
+                    className={`rounded-lg px-3 py-1.5 text-[11px] font-semibold border transition ${
+                      journal === j.id
+                        ? "bg-slate-900 text-white border-slate-900"
+                        : "bg-white text-slate-600 border-slate-200 hover:border-slate-300"
+                    }`}
+                  >
+                    {j.label}
+                  </button>
+                ))}
+              </div>
 
-        {error && (
-          <div className="rounded-xl bg-rose-50 border border-rose-200 p-4 text-xs text-rose-800">
-            檢索連線異常：{error}
-          </div>
-        )}
-
-        {loading && (
-          <div className="space-y-3 py-2">
-            {[1, 2, 3].map((i) => (
-              <div key={i} className="h-28 rounded-xl bg-slate-100 animate-pulse" />
-            ))}
-          </div>
-        )}
-
-        {!loading && !error && articles.length === 0 && (
-          <div className="rounded-xl bg-slate-50 p-8 text-center text-xs text-slate-500 border border-slate-200/60">
-            此篩選條件下無相符文獻，建議放寬「臨床試驗」或切換「全部核心期刊」再搜。
-          </div>
-        )}
-
-        {!loading && articles.length > 0 && (
-          <div className="divide-y divide-slate-200/80 rounded-xl border border-slate-200/80 overflow-hidden">
-            {articles.map((art) => {
-              const isOpen = expandedPmid === art.pmid;
-              return (
-                <article
-                  key={art.pmid + art.title}
-                  className="bg-white p-4 sm:p-5 hover:bg-slate-50/40 transition space-y-2.5"
-                >
-                  <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-semibold">
-                    <span className="rounded bg-slate-900 text-white px-2 py-0.5">
-                      {art.journal}
-                    </span>
-                    <span className="rounded bg-slate-100 text-slate-600 px-2 py-0.5 tabular-nums">
-                      {art.pubDate}
-                    </span>
-                    {art.isOpenAccess && (
-                      <span className="rounded bg-emerald-50 border border-emerald-200 text-emerald-800 px-2 py-0.5">
-                        Open Access 全文
-                      </span>
-                    )}
-                    {art.isConsensus && (
-                      <span className="rounded bg-brand-50 border border-brand-200 text-brand-800 px-2 py-0.5">
-                        Consensus / Guideline
-                      </span>
-                    )}
-                    {art.isClinicalTrial && (
-                      <span className="rounded bg-amber-50 border border-amber-200 text-amber-900 px-2 py-0.5">
-                        Clinical Trial
-                      </span>
-                    )}
-                  </div>
-
-                  <h4 className="text-sm font-semibold text-slate-950 leading-snug">
-                    {art.title}
-                  </h4>
-
-                  <p className="text-[11px] text-slate-400">
-                    {art.authors.join(", ")} {art.pmid ? `・PMID ${art.pmid}` : ""}
-                  </p>
-
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    {isOpen
-                      ? art.abstract
-                      : `${art.abstract.slice(0, 220)}${art.abstract.length > 220 ? "..." : ""}`}
-                  </p>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-                    <button
-                      onClick={() => setExpandedPmid(isOpen ? null : art.pmid)}
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-brand-700 hover:text-brand-900"
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    { label: "只看臨床試驗 / Clinical Trials", checked: trialsOnly, set: setTrialsOnly },
+                    { label: "ACVIM 共識 / 臨床指引", checked: consensusOnly, set: setConsensusOnly },
+                    { label: "僅限 PMC 免費全文", checked: openAccessOnly, set: setOpenAccessOnly },
+                    { label: "近 5 年發表", checked: recentOnly, set: setRecentOnly },
+                  ].map((opt) => (
+                    <label
+                      key={opt.label}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-slate-50 border border-slate-200/80 px-2.5 py-1.5 cursor-pointer text-[11px] font-medium text-slate-700"
                     >
-                      {isOpen ? (
-                        <>
-                          收合摘要 <ChevronUp className="h-3.5 w-3.5" />
-                        </>
-                      ) : (
-                        <>
-                          展開完整摘要 <ChevronDown className="h-3.5 w-3.5" />
-                        </>
-                      )}
-                    </button>
+                      <input
+                        type="checkbox"
+                        checked={opt.checked}
+                        onChange={(e) => opt.set(e.target.checked)}
+                        className="rounded border-slate-300"
+                      />
+                      {opt.label}
+                    </label>
+                  ))}
+                </div>
 
-                    <div className="flex flex-wrap gap-2">
-                      {art.pmcUrl && (
-                        <a
-                          href={art.pmcUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 rounded-lg bg-brand-700 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-brand-800 transition"
+                <select
+                  value={sort}
+                  onChange={(e) => setSort(e.target.value as "date" | "relevance")}
+                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700"
+                >
+                  <option value="date">最新發表優先</option>
+                  <option value="relevance">關鍵字相關度</option>
+                </select>
+              </div>
+            </div>
+
+            {error && (
+              <div className="rounded-xl bg-rose-50 border border-rose-200 p-4 text-xs text-rose-800">
+                檢索連線異常：{error}
+              </div>
+            )}
+
+            {loading && (
+              <div className="space-y-3 py-2">
+                {[1, 2, 3].map((i) => (
+                  <div key={i} className="h-28 rounded-xl bg-slate-100 animate-pulse" />
+                ))}
+              </div>
+            )}
+
+            {!loading && !error && articles.length === 0 && (
+              <div className="rounded-xl bg-slate-50 p-8 text-center text-xs text-slate-500 border border-slate-200/60">
+                此篩選條件下無相符文獻，建議放寬「臨床試驗」或切換「全部核心期刊」再搜。
+              </div>
+            )}
+
+            {!loading && articles.length > 0 && (
+              <div className="divide-y divide-slate-200/80 rounded-xl border border-slate-200/80 overflow-hidden">
+                {articles.map((art) => {
+                  const isOpen = expandedPmid === art.pmid;
+                  return (
+                    <article
+                      key={art.pmid + art.title}
+                      className="bg-white p-4 sm:p-5 hover:bg-slate-50/40 transition space-y-2.5"
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-semibold">
+                        <span className="rounded bg-slate-900 text-white px-2 py-0.5">
+                          {art.journal}
+                        </span>
+                        <span className="rounded bg-slate-100 text-slate-600 px-2 py-0.5 tabular-nums">
+                          {art.pubDate}
+                        </span>
+                        {art.isOpenAccess && (
+                          <span className="rounded bg-emerald-50 border border-emerald-200 text-emerald-800 px-2 py-0.5">
+                            Open Access 全文
+                          </span>
+                        )}
+                        {art.isConsensus && (
+                          <span className="rounded bg-brand-50 border border-brand-200 text-brand-800 px-2 py-0.5">
+                            Consensus / Guideline
+                          </span>
+                        )}
+                        {art.isClinicalTrial && (
+                          <span className="rounded bg-amber-50 border border-amber-200 text-amber-900 px-2 py-0.5">
+                            Clinical Trial
+                          </span>
+                        )}
+                      </div>
+
+                      <h4 className="text-sm font-semibold text-slate-950 leading-snug">
+                        {art.title}
+                      </h4>
+
+                      <p className="text-[11px] text-slate-400">
+                        {art.authors.join(", ")} {art.pmid ? `・PMID ${art.pmid}` : ""}
+                      </p>
+
+                      <p className="text-xs text-slate-600 leading-relaxed">
+                        {isOpen
+                          ? art.abstract
+                          : `${art.abstract.slice(0, 220)}${art.abstract.length > 220 ? "..." : ""}`}
+                      </p>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                        <button
+                          onClick={() => setExpandedPmid(isOpen ? null : art.pmid)}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-brand-700 hover:text-brand-900"
                         >
-                          <FileText className="h-3 w-3" />
-                          PMC 免費全文
-                        </a>
-                      )}
-                      <a
-                        href={art.pubmedUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 transition"
-                      >
-                        PubMed 原文
-                        <ExternalLink className="h-3 w-3" />
-                      </a>
-                    </div>
-                  </div>
-                </article>
-              );
-            })}
+                          {isOpen ? (
+                            <>
+                              收合摘要 <ChevronUp className="h-3.5 w-3.5" />
+                            </>
+                          ) : (
+                            <>
+                              展開完整摘要 <ChevronDown className="h-3.5 w-3.5" />
+                            </>
+                          )}
+                        </button>
+
+                        <div className="flex flex-wrap gap-2">
+                          {art.pmcUrl && (
+                            <a
+                              href={art.pmcUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded-lg bg-brand-700 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-brand-800 transition"
+                            >
+                              <FileText className="h-3 w-3" />
+                              PMC 免費全文
+                            </a>
+                          )}
+                          <a
+                            href={art.pubmedUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 transition"
+                          >
+                            PubMed 原文
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
       </section>
 
-      <DisclaimerBanner compact label="獸醫師端實證參考" />
+      <DisclaimerBanner compact label="獸醫師端實證與醫病協作平台" />
+
+      {/* Portable Cross-Phone Sync Packet Modal (PAWSYNC1.*) */}
+      <Modal
+        open={Boolean(latestSyncPacketCode)}
+        onClose={() => setLatestSyncPacketCode(null)}
+        title="已即時傳送給飼主端！"
+        eyebrow="Real-Time & Cross-Device Delivery"
+      >
+        {latestSyncPacketCode && (
+          <div className="space-y-4 text-xs">
+            <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3.5 text-emerald-950 space-y-1">
+              <p className="font-semibold flex items-center gap-1.5">
+                <Check className="h-4 w-4 text-emerald-600" />
+                {latestSyncTitle}
+              </p>
+              <p className="text-[11px] text-emerald-800">
+                同一瀏覽器／裝置切換至右上角「飼主端」即可立即查看（附未讀紅點提醒）；若飼主使用另一支獨立手機，請讓飼主掃描下方 QR 或點擊 LINE 連結一秒接收！
+              </p>
+            </div>
+
+            <div className="flex flex-col items-center justify-center gap-2 py-1">
+              <QrMark
+                text={buildVetSyncShareUrl(latestSyncPacketCode)}
+                sizeClass="h-40 w-40"
+                label="跨手機傳送 QR"
+              />
+            </div>
+
+            <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2">
+              <span className="flex-1 truncate font-mono text-[11px] text-slate-700 px-1">
+                {latestSyncPacketCode}
+              </span>
+              <button
+                type="button"
+                onClick={async () => {
+                  await navigator.clipboard.writeText(latestSyncPacketCode);
+                  setCopiedSyncCode(true);
+                  setTimeout(() => setCopiedSyncCode(false), 2000);
+                }}
+                className="rounded-lg bg-slate-900 px-3 py-1.5 font-semibold text-white hover:bg-slate-800 shrink-0 inline-flex items-center gap-1"
+              >
+                {copiedSyncCode ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedSyncCode ? "已複製" : "複製同步碼"}
+              </button>
+            </div>
+
+            <a
+              href={`https://line.me/R/msg/text/?${encodeURIComponent(
+                `【${vetClinicName} 診後通知】${latestSyncTitle}\n點擊連結立即同步至您的 PawRelay 健康護照：\n${buildVetSyncShareUrl(
+                  latestSyncPacketCode
+                )}`
+              )}`}
+              target="_blank"
+              rel="noreferrer"
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 py-2.5 font-semibold text-white hover:bg-emerald-500 transition"
+            >
+              <Send className="h-3.5 w-3.5" />
+              透過 LINE 傳送一鍵同步連結給飼主
+            </a>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

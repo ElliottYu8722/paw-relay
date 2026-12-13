@@ -1,4 +1,4 @@
-import { Medication, PetProfile } from "@/types/pet";
+import { Medication, PetProfile, PreventionRecord } from "@/types/pet";
 
 function pad2(n: number) {
   return String(n).padStart(2, "0");
@@ -68,6 +68,48 @@ export function downloadMedicationCalendarIcs(pet: PetProfile, med: Medication) 
   const a = document.createElement("a");
   a.href = url;
   a.download = `${pet.name}-${med.name}-用藥提醒.ics`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export function downloadPreventionCalendarIcs(pet: PetProfile, rec: PreventionRecord) {
+  if (!rec.nextDue) return;
+  const cleanDate = rec.nextDue.replace(/-/g, "");
+  const now = new Date();
+  const stamp = `${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}T${pad2(
+    now.getHours()
+  )}${pad2(now.getMinutes())}00`;
+  const summary = `[${pet.name} 預防保健提醒] ${rec.label}`;
+  const desc = `上次施打／投藥日：${rec.dateGiven}\\n院所：${rec.clinicName || "居家／原院所"}\\n備註：${rec.note || "請依期安排施打或投藥"}`;
+
+  const icsContent = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//PawRelay//Prevention Reminders//ZH",
+    "CALSCALE:GREGORIAN",
+    "BEGIN:VEVENT",
+    `UID:pawrelay-prev-${rec.id}@pawrelay.app`,
+    `DTSTAMP:${stamp}`,
+    `DTSTART:${cleanDate}T093000`,
+    `DTEND:${cleanDate}T100000`,
+    `SUMMARY:${summary}`,
+    `DESCRIPTION:${desc}`,
+    "BEGIN:VALARM",
+    "TRIGGER:-P1D",
+    "ACTION:DISPLAY",
+    `DESCRIPTION:${summary}`,
+    "END:VALARM",
+    "END:VEVENT",
+    "END:VCALENDAR",
+  ].join("\r\n");
+
+  const blob = new Blob([icsContent], { type: "text/calendar;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${pet.name}-${rec.label}-到期提醒.ics`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

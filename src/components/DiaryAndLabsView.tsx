@@ -1,15 +1,16 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
+  BellRing,
   Calendar,
   Camera,
   Check,
   ClipboardList,
   Copy,
-  FileSpreadsheet,
+  Edit3,
   FileText,
   Loader2,
   MessageSquare,
@@ -20,30 +21,47 @@ import {
   Send,
   Share2,
   ShieldCheck,
+  Sparkles,
+  Stethoscope,
   Table2,
   Trash2,
-  X,
+  TrendingUp,
 } from "lucide-react";
 import {
   CartesianGrid,
   Line,
   LineChart,
-  ReferenceArea,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from "recharts";
+import {
+  BloodRangeTrendChart,
+  IdexxBloodReportTable,
+} from "@/components/BloodRangeChartAndTable";
 import { DisclaimerBanner } from "@/components/DisclaimerBanner";
 import { Modal, PhotoLightbox } from "@/components/Modal";
 import { NoPetOnboarding } from "@/components/NoPetOnboarding";
+import { BcsScoreArt, StoolScoreArt } from "@/components/ScoreArt";
 import { StoredImage } from "@/components/StoredImage";
+import { VoiceButton } from "@/components/VoiceButton";
+import { bcsIdeal, bcsLines } from "@/lib/bcs";
 import { saveImageToDb } from "@/lib/imageDb";
 import { compressImageFile } from "@/lib/imageUtils";
-import { getLabSpecForSpecies, runOfflineLabOcr, SPECIES_LAB_PANEL } from "@/lib/labOcr";
+import {
+  extractPdfLabReport,
+  getLabSpecForSpecies,
+  LAB_PANEL_CATEGORIES,
+  LabPanelCategory,
+  runOfflineLabOcr,
+  SPECIES_LAB_PANEL,
+} from "@/lib/labOcr";
 import {
   DEFECATION_STATUS_OPTIONS,
   extractEditableElimination,
+  FECAL_SCORE_META,
+  fecalScoreToStatus,
   resolveDefecation,
   resolveUrination,
   URINATION_STATUS_OPTIONS,
@@ -63,9 +81,9 @@ type SubTab = "diary" | "blood" | "visits";
 
 const DIARY_TAG_OPTIONS = [
   "居家觀察",
+  "排便Fecal追蹤",
+  "排尿量追蹤",
   "眼科追蹤",
-  "排尿觀察",
-  "排便觀察",
   "術後照護",
   "慢性病追蹤",
   "用藥反應",
@@ -78,6 +96,7 @@ export function DiaryAndLabsView() {
     handovers,
     bloodTests,
     visits,
+    markOwnerItemsRead,
     addDiaryEntry,
     updateDiaryEntry,
     deleteDiaryEntry,
@@ -95,8 +114,10 @@ export function DiaryAndLabsView() {
   const [selectedDiaryId, setSelectedDiaryId] = useState<string | null>(null);
   const [replyText, setReplyText] = useState("");
   const [isComposingReply, setIsComposingReply] = useState(false);
+  const [showDailyTrends, setShowDailyTrends] = useState(false);
+  const diaryNoteRef = useRef<HTMLTextAreaElement | null>(null);
 
-  // Add / Edit Diary State
+  // Add / Edit Diary State (with Fecal Score 1–7, Urine CC optional, Weight & BCS 1–9)
   const [showDiaryForm, setShowDiaryForm] = useState(false);
   const [editingDiaryId, setEditingDiaryId] = useState<string | null>(null);
   const [diaryForm, setDiaryForm] = useState({
@@ -104,9 +125,13 @@ export function DiaryAndLabsView() {
     appetite: "正常" as DiaryEntry["appetite"],
     waterIntake: "正常" as DiaryEntry["waterIntake"],
     urinationStatus: "正常" as UrinationStatus,
+    urinationVolumeMl: "",
     urinationNote: "",
+    fecalScore: 2 as number | undefined,
     defecationStatus: "正常成型" as DefecationStatus,
     defecationNote: "",
+    weightKg: "",
+    bcsScore: undefined as number | undefined,
     summary: "",
     tags: ["居家觀察"] as string[],
     photoRef: undefined as string | undefined,
@@ -119,23 +144,25 @@ export function DiaryAndLabsView() {
   const [sharingVisit, setSharingVisit] = useState<ClinicVisit | null>(null);
   const [copiedVisit, setCopiedVisit] = useState(false);
 
-  // Blood Test State (Trend vs Full Report Table + Offline Tesseract OCR)
-  const [bloodViewMode, setBloodViewMode] = useState<"trend" | "table">("trend");
+  // Blood Test State: Two distinct Owner entry flows (1. Photo/PDF OCR, 2. Manual IDEXX Grid where blank fields auto-ignore!)
+  const [bloodViewMode, setBloodViewMode] = useState<"table" | "trend">("table");
   const [selectedMetricCode, setSelectedMetricCode] = useState<string>("");
   const [selectedReportId, setSelectedReportId] = useState<string>("");
-  const [showLabForm, setShowLabForm] = useState(false);
+  const [labEntryMode, setLabEntryMode] = useState<"none" | "ocr" | "manual">("none");
   const [editingReportId, setEditingReportId] = useState<string | null>(null);
   const [labDate, setLabDate] = useState(getLocalToday());
-  const [labName, setLabName] = useState("院內生化檢驗");
+  const [labName, setLabName] = useState("IDEXX 院內生化／血球檢驗");
   const [labPhotoRef, setLabPhotoRef] = useState<string | undefined>(undefined);
-  const [labDraftRows, setLabDraftRows] = useState<
-    { code: string; name: string; value: string; unit: string; refLow: string; refHigh: string }[]
-  >([]);
-  const [labVerified, setLabVerified] = useState(false);
-  const [metricToAdd, setMetricToAdd] = useState("CREA");
+  const [activeLabCatFilter, setActiveLabCatFilter] = useState<LabPanelCategory | "全部">("全部");
+  // Keyed by IDEXX analyte code -> value string (blank = automatically ignored on save!)
+  const [manualGridValues, setManualGridValues] = useState<Record<string, string>>({});
+  const [manualCustomRefs, setManualCustomRefs] = useState<
+    Record<string, { refLow: string; refHigh: string; unit: string }>
+  >({});
   const [ocrRunning, setOcrRunning] = useState(false);
   const [ocrProgress, setOcrProgress] = useState(0);
   const [ocrRawText, setOcrRawText] = useState<string | null>(null);
+  const ocrInputRef = useRef<HTMLInputElement | null>(null);
 
   // Visit Form State
   const [visitSearch, setVisitSearch] = useState("");
@@ -150,10 +177,45 @@ export function DiaryAndLabsView() {
     nextFollowUpDate: "",
   });
 
+  const unreadBloodCount = useMemo(
+    () =>
+      activePet
+        ? bloodTests.filter((b) => b.petId === activePet.id && b.unreadByOwner).length
+        : 0,
+    [bloodTests, activePet]
+  );
+
+  const unreadVisitCount = useMemo(
+    () =>
+      activePet
+        ? visits.filter((v) => v.petId === activePet.id && v.unreadByOwner).length
+        : 0,
+    [visits, activePet]
+  );
+
+  useEffect(() => {
+    if ((subTab === "blood" && unreadBloodCount > 0) || (subTab === "visits" && unreadVisitCount > 0)) {
+      const id = setTimeout(() => markOwnerItemsRead(), 1200);
+      return () => clearTimeout(id);
+    }
+  }, [subTab, unreadBloodCount, unreadVisitCount, markOwnerItemsRead]);
+
   const petDiaries = useMemo(
     () => (activePet ? diaries.filter((d) => d.petId === activePet.id) : []),
     [diaries, activePet]
   );
+
+  const diaryTrendSeries = useMemo(() => {
+    return petDiaries
+      .slice()
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .map((d) => ({
+        date: d.date.slice(5),
+        fecalScore: d.fecalScore ?? null,
+        urineMl: d.urinationVolumeMl ?? null,
+        weightKg: d.weightKg ?? null,
+      }));
+  }, [petDiaries]);
 
   const availableTags = useMemo(() => {
     const set = new Set<string>();
@@ -205,7 +267,6 @@ export function DiaryAndLabsView() {
     availableMetricCodes.find((m) => m.code === selectedMetricCode) ||
     availableMetricCodes[0];
 
-  // Detect unit mismatch across different lab reports for the same metric
   const { chartData, unitMismatchWarning } = useMemo(() => {
     if (!activeMetric) return { chartData: [], unitMismatchWarning: false };
     const unitsSeen = new Set<string>();
@@ -241,7 +302,7 @@ export function DiaryAndLabsView() {
             .filter((v) => v.petId === activePet.id)
             .filter((v) =>
               visitSearch.trim()
-                ? `${v.clinicName} ${v.chiefComplaint} ${v.clinicalNotes}`
+                ? `${v.clinicName} ${v.chiefComplaint} ${v.clinicalNotes} ${v.postVisitSummary || ""}`
                     .toLowerCase()
                     .includes(visitSearch.toLowerCase())
                 : true
@@ -251,7 +312,7 @@ export function DiaryAndLabsView() {
   );
 
   if (!activePet) {
-    return <NoPetOnboarding contextTitle="健康日記、血檢趨勢與就診紀錄" />;
+    return <NoPetOnboarding contextTitle="健康日記、IDEXX 血檢與就診紀錄" />;
   }
 
   // === DIARY HANDLERS ===
@@ -262,9 +323,13 @@ export function DiaryAndLabsView() {
       appetite: "正常",
       waterIntake: "正常",
       urinationStatus: "正常",
+      urinationVolumeMl: "",
       urinationNote: "",
+      fecalScore: 2,
       defecationStatus: "正常成型",
       defecationNote: "",
+      weightKg: "",
+      bcsScore: activePet.bcsScore,
       summary: "",
       tags: ["居家觀察"],
       photoRef: undefined,
@@ -281,9 +346,13 @@ export function DiaryAndLabsView() {
       appetite: d.appetite,
       waterIntake: d.waterIntake,
       urinationStatus: elim.urinationStatus,
+      urinationVolumeMl: elim.urinationVolumeMl,
       urinationNote: elim.urinationNote,
+      fecalScore: elim.fecalScore,
       defecationStatus: elim.defecationStatus,
       defecationNote: elim.defecationNote,
+      weightKg: d.weightKg !== undefined ? String(d.weightKg) : "",
+      bcsScore: d.bcsScore,
       summary: d.summary,
       tags: d.tags,
       photoRef: d.photoRef,
@@ -309,14 +378,28 @@ export function DiaryAndLabsView() {
   };
 
   const handleSaveDiary = () => {
+    const parsedUrineMl =
+      diaryForm.urinationVolumeMl.trim() !== "" &&
+      !Number.isNaN(Number(diaryForm.urinationVolumeMl))
+        ? Number(diaryForm.urinationVolumeMl)
+        : undefined;
+    const parsedWeight =
+      diaryForm.weightKg.trim() !== "" && !Number.isNaN(Number(diaryForm.weightKg))
+        ? Number(diaryForm.weightKg)
+        : undefined;
+
     const payload = {
       mood: diaryForm.mood,
       appetite: diaryForm.appetite,
       waterIntake: diaryForm.waterIntake,
       urinationStatus: diaryForm.urinationStatus,
+      urinationVolumeMl: parsedUrineMl,
       urinationNote: diaryForm.urinationNote.trim() || undefined,
+      fecalScore: diaryForm.fecalScore,
       defecationStatus: diaryForm.defecationStatus,
       defecationNote: diaryForm.defecationNote.trim() || undefined,
+      weightKg: parsedWeight,
+      bcsScore: diaryForm.bcsScore,
       elimination: undefined,
       summary: diaryForm.summary.trim(),
       tags: diaryForm.tags.length ? diaryForm.tags : ["居家觀察"],
@@ -342,150 +425,170 @@ export function DiaryAndLabsView() {
     setReplyText("");
   };
 
-  // === BLOOD TEST & OFFLINE OCR HANDLERS ===
-  const openNewLabForm = () => {
-    setEditingReportId(null);
-    const seedCodes = activeMetric ? [activeMetric.code] : ["CREA", "BUN", "ALT"];
-    const initialRows = seedCodes.map((code) => {
-      const spec = getLabSpecForSpecies(code, activePet.species);
-      return {
-        code: spec.code,
-        name: spec.name,
-        value: "",
-        unit: spec.unit,
-        refLow: String(spec.refLow),
-        refHigh: String(spec.refHigh),
+  // === OWNER BLOOD TEST FLOWS (1. Photo/PDF OCR, 2. Manual IDEXX Input ignoring empty fields!) ===
+  const initIdexxGrid = (existingMetrics?: BloodMetricValue[]) => {
+    const vals: Record<string, string> = {};
+    const refs: Record<string, { refLow: string; refHigh: string; unit: string }> = {};
+    for (const spec of SPECIES_LAB_PANEL) {
+      const s = getLabSpecForSpecies(spec.code, activePet.species);
+      refs[spec.code] = {
+        refLow: String(s.refLow),
+        refHigh: String(s.refHigh),
+        unit: s.unit,
       };
-    });
-    setLabDraftRows(initialRows);
+    }
+    if (existingMetrics) {
+      for (const m of existingMetrics) {
+        vals[m.code] = String(m.value);
+        refs[m.code] = {
+          refLow: String(m.refLow),
+          refHigh: String(m.refHigh),
+          unit: m.unit,
+        };
+      }
+    }
+    setManualGridValues(vals);
+    setManualCustomRefs(refs);
+  };
+
+  const openOwnerOcrEntry = () => {
+    setEditingReportId(null);
+    initIdexxGrid();
     setLabDate(getLocalToday());
-    setLabName("院內生化檢驗");
+    setLabName("IDEXX 檢驗報告（OCR 辨識）");
     setLabPhotoRef(undefined);
     setOcrRawText(null);
-    setLabVerified(false);
-    setShowLabForm(true);
+    setActiveLabCatFilter("全部");
+    setLabEntryMode("ocr");
+    setTimeout(() => ocrInputRef.current?.click(), 80);
+  };
+
+  const openOwnerManualEntry = () => {
+    setEditingReportId(null);
+    initIdexxGrid();
+    setLabDate(getLocalToday());
+    setLabName("IDEXX 血檢手動登錄");
+    setLabPhotoRef(undefined);
+    setOcrRawText(null);
+    setActiveLabCatFilter("全部");
+    setLabEntryMode("manual");
   };
 
   const openEditLabForm = (rep: BloodTestReport) => {
     setEditingReportId(rep.id);
+    initIdexxGrid(rep.metrics);
     setLabDate(rep.date);
     setLabName(rep.labName);
     setLabPhotoRef(rep.photoRef);
     setOcrRawText(null);
-    setLabDraftRows(
-      rep.metrics.map((m) => ({
-        code: m.code,
-        name: m.name,
-        value: String(m.value),
-        unit: m.unit,
-        refLow: String(m.refLow),
-        refHigh: String(m.refHigh),
-      }))
-    );
-    setLabVerified(true);
-    setShowLabForm(true);
+    setActiveLabCatFilter("全部");
+    setLabEntryMode("manual");
   };
 
-  const handleAddLabRow = (code: string) => {
-    if (labDraftRows.some((r) => r.code === code)) return;
-    const spec = getLabSpecForSpecies(code, activePet.species);
-    setLabDraftRows((prev) => [
-      ...prev,
-      {
-        code: spec.code,
-        name: spec.name,
-        value: "",
-        unit: spec.unit,
-        refLow: String(spec.refLow),
-        refHigh: String(spec.refHigh),
-      },
-    ]);
-  };
-
-  const handleAddCustomLabRow = () => {
-    setLabDraftRows((prev) => [
-      ...prev,
-      {
-        code: `ITEM-${prev.length + 1}`,
-        name: "自訂項目",
-        value: "",
-        unit: "mg/dL",
-        refLow: "0",
-        refHigh: "100",
-      },
-    ]);
-  };
-
-  const handleLabPhotoAndOcr = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleOwnerFileOcr = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setOcrRunning(true);
+    setOcrProgress(0);
     try {
-      const dataUrl = await compressImageFile(file, 1400, 0.85);
-      const photoRef = await saveImageToDb(dataUrl);
-      setLabPhotoRef(photoRef);
+      const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+      const ocrRes = isPdf
+        ? await extractPdfLabReport(file, activePet.species, (_stage, pct) =>
+            setOcrProgress(pct)
+          )
+        : await (async () => {
+            const dataUrl = await compressImageFile(file, 1400, 0.85);
+            const photoRef = await saveImageToDb(dataUrl);
+            setLabPhotoRef(photoRef);
+            return runOfflineLabOcr(dataUrl, activePet.species, setOcrProgress);
+          })();
 
-      setOcrRunning(true);
-      setOcrProgress(0);
-      const ocrRes = await runOfflineLabOcr(dataUrl, activePet.species, setOcrProgress);
+      if (isPdf && ocrRes.pagePreviewDataUrl) {
+        const photoRef = await saveImageToDb(ocrRes.pagePreviewDataUrl);
+        setLabPhotoRef(photoRef);
+      }
       setOcrRawText(ocrRes.rawText);
 
       if (ocrRes.detectedMetrics.length > 0) {
-        setLabDraftRows((prev) => {
-          const merged = [...prev];
+        setManualGridValues((prev) => {
+          const next = { ...prev };
           for (const hit of ocrRes.detectedMetrics) {
-            const idx = merged.findIndex((r) => r.code === hit.code);
-            const row = {
-              code: hit.code,
-              name: hit.name,
-              value: String(hit.value),
-              unit: hit.unit,
+            next[hit.code] = String(hit.value);
+          }
+          return next;
+        });
+        setManualCustomRefs((prev) => {
+          const next = { ...prev };
+          for (const hit of ocrRes.detectedMetrics) {
+            next[hit.code] = {
               refLow: String(hit.refLow),
               refHigh: String(hit.refHigh),
+              unit: hit.unit,
             };
-            if (idx >= 0) merged[idx] = row;
-            else merged.push(row);
           }
-          return merged;
+          return next;
         });
         showToast(
-          "離線 OCR 辨識完成",
-          `已自動帶入 ${ocrRes.detectedMetrics.length} 項數值，請務必對照原圖核對後再儲存。`
+          "報告 OCR 自動帶入完成",
+          `已辨識並填入 ${ocrRes.detectedMetrics.length} 項 IDEXX 檢驗值（空白未填項目將自動忽略）。`
         );
       } else {
         showToast(
-          "已保留報告原圖",
-          "離線 OCR 未自動匹配到英文檢驗代碼，請直接對照原圖手動填寫數值。",
+          "已保留報告影像",
+          "未自動匹配到標準代碼，請於下方表格直接填寫有的項目（未填項目自動忽略）。",
           "amber"
         );
       }
     } catch {
-      showToast("報告辨識異常", "已保留原圖供手動對照輸入。", "amber");
+      showToast("報告讀取異常", "您可以直接在下方表格手動輸入數值。", "amber");
     } finally {
       setOcrRunning(false);
     }
   };
 
-  const handleConfirmLabRecord = () => {
-    const validMetrics: BloodMetricValue[] = labDraftRows
-      .filter((r) => r.value.trim() !== "" && !Number.isNaN(Number(r.value)))
-      .map((r) => ({
-        code: r.code.trim() || r.name.trim(),
-        name: r.name.trim() || r.code,
-        value: Number(r.value),
-        unit: r.unit.trim() || "-",
-        refLow: Number(r.refLow) || 0,
-        refHigh: Number(r.refHigh) || 0,
-      }));
+  const filledCount = useMemo(
+    () =>
+      Object.values(manualGridValues).filter(
+        (v) => v !== undefined && v.trim() !== "" && !Number.isNaN(Number(v))
+      ).length,
+    [manualGridValues]
+  );
+
+  const handleSaveOwnerLab = () => {
+    // Automatically ignore any blank / unentered analytes!
+    const validMetrics: BloodMetricValue[] = [];
+    for (const spec of SPECIES_LAB_PANEL) {
+      const rawVal = manualGridValues[spec.code];
+      if (!rawVal || rawVal.trim() === "" || Number.isNaN(Number(rawVal))) {
+        continue; // Auto-ignore unentered items!
+      }
+      const refInfo =
+        manualCustomRefs[spec.code] || {
+          refLow: String(getLabSpecForSpecies(spec.code, activePet.species).refLow),
+          refHigh: String(getLabSpecForSpecies(spec.code, activePet.species).refHigh),
+          unit: spec.unit,
+        };
+      validMetrics.push({
+        code: spec.code,
+        name: spec.name,
+        category: spec.category,
+        value: Number(rawVal),
+        unit: refInfo.unit || spec.unit,
+        refLow: Number(refInfo.refLow) || 0,
+        refHigh: Number(refInfo.refHigh) || 0,
+      });
+    }
 
     if (validMetrics.length === 0) {
-      showToast("請至少填入一項檢驗數值", "輸入實際數值後即可新增血檢紀錄。", "amber");
+      showToast("請至少填入一項檢驗數值", "有輸入的項目才會建檔，空白項目會自動忽略。", "amber");
       return;
     }
 
     if (editingReportId) {
       updateBloodTest(editingReportId, {
         date: labDate,
-        labName: labName.trim() || "血檢報告",
+        labName: labName.trim() || "IDEXX 血檢報告",
+        referenceStandard: "IDEXX",
         photoRef: labPhotoRef,
         metrics: validMetrics,
       });
@@ -493,17 +596,17 @@ export function DiaryAndLabsView() {
       addBloodTest({
         petId: activePet.id,
         date: labDate,
-        labName: labName.trim() || "血檢報告",
-        sourceType: labPhotoRef ? "拍照OCR" : "手動建檔",
-        verifiedBy: "已人工核對原始報告",
+        labName: labName.trim() || "IDEXX 血檢報告",
+        sourceType: labEntryMode === "ocr" || labPhotoRef ? "拍照OCR" : "手動建檔",
+        verifiedBy: `飼主建檔（共記錄 ${validMetrics.length} 項，未填項目已自動忽略）`,
+        referenceStandard: "IDEXX",
         photoRef: labPhotoRef,
         metrics: validMetrics,
       });
     }
     setSelectedMetricCode(validMetrics[0].code);
-    setShowLabForm(false);
+    setLabEntryMode("none");
     setEditingReportId(null);
-    setLabVerified(false);
   };
 
   // === VISIT HANDLERS ===
@@ -536,11 +639,12 @@ export function DiaryAndLabsView() {
 
   const handleCopyVisitShare = async (v: ClinicVisit) => {
     const text = [
-      `【PawRelay 授權就診摘要（供獸醫師參考，非醫療診斷）】`,
-      `毛孩：${activePet.name}（${activePet.breed}／${activePet.ageYears}歲／${activePet.weightKg}kg）`,
+      `【PawRelay 授權就診與診後摘要（供獸醫師／家人參考）】`,
+      `毛孩：${activePet.name}（${activePet.breed || "米克斯"}／${activePet.ageYears}歲／${activePet.weightKg}kg）`,
       `就診日期：${v.date}`,
       `看診院所：${v.clinicName}（${v.vetName}）`,
       `主訴：${v.chiefComplaint}`,
+      v.postVisitSummary ? `診後白話摘要：\n${v.postVisitSummary}` : "",
       `院所備註：${v.clinicalNotes}`,
       `照護指示：${v.careInstructions}`,
       v.nextFollowUpDate ? `建議回診日：${v.nextFollowUpDate}` : "",
@@ -560,14 +664,22 @@ export function DiaryAndLabsView() {
     ? handovers.find((h) => h.id === currentDiary.linkedHandoverId)
     : null;
 
+  const visiblePanelSpecs = useMemo(
+    () =>
+      activeLabCatFilter === "全部"
+        ? SPECIES_LAB_PANEL
+        : SPECIES_LAB_PANEL.filter((s) => s.category === activeLabCatFilter),
+    [activeLabCatFilter]
+  );
+
   return (
     <div className="space-y-5 animate-fade">
-      {/* Sub Tabs */}
+      {/* Sub Tabs with Unread Badges from Vet */}
       <div className="inline-grid grid-cols-3 w-full sm:w-auto gap-1 rounded-xl bg-slate-200/70 p-1">
         {[
-          { id: "diary" as const, label: "健康日記", icon: Calendar },
-          { id: "blood" as const, label: "血檢趨勢", icon: Activity },
-          { id: "visits" as const, label: "就診紀錄", icon: ClipboardList },
+          { id: "diary" as const, label: "健康日記", badge: 0, icon: Calendar },
+          { id: "blood" as const, label: "IDEXX 血檢", badge: unreadBloodCount, icon: Activity },
+          { id: "visits" as const, label: "就診＆診後摘要", badge: unreadVisitCount, icon: ClipboardList },
         ].map((item) => {
           const Icon = item.icon;
           const active = subTab === item.id;
@@ -575,63 +687,151 @@ export function DiaryAndLabsView() {
             <button
               key={item.id}
               onClick={() => setSubTab(item.id)}
-              className={`flex items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition ${
+              className={`relative flex items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
                 active ? "bg-white text-slate-950 shadow-hairline" : "text-slate-600 hover:text-slate-900"
               }`}
             >
-              <Icon className="h-3.5 w-3.5" strokeWidth={1.75} />
-              {item.label}
+              <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+              <span>{item.label}</span>
+              {item.badge > 0 && (
+                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
+                  {item.badge}
+                </span>
+              )}
             </button>
           );
         })}
       </div>
 
-      {/* === TAB 1: HEALTH DIARY === */}
+      {/* === TAB 1: HEALTH DIARY (with Fecal Score 1–7, Urine CC optional, Weight & BCS 1–9) === */}
       {subTab === "diary" && (
         <div className="space-y-5">
           <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-3.5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-700">
-                  Pre-Visit Brief
+                  Daily Observation & Fecal / Urine Log
                 </p>
                 <h3 className="text-base font-semibold text-slate-950 mt-0.5">
-                  {activePet.name}・下次就診前重點清單
+                  {activePet.name}・居家健康日記（含 Fecal Score 1–7 ＆ 尿量 cc）
                 </h3>
               </div>
-              <button
-                onClick={openCreateDiary}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                新增今日觀察
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {petDiaries.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowDailyTrends((v) => !v)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition"
+                  >
+                    <TrendingUp className="h-3.5 w-3.5 text-brand-700" />
+                    {showDailyTrends ? "收合趨勢圖" : "便便／尿量／體重趨勢"}
+                  </button>
+                )}
+                <button
+                  onClick={openCreateDiary}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  新增今日觀察
+                </button>
+              </div>
             </div>
             <ul className="space-y-1.5 text-xs text-slate-600 list-disc pl-4">
               <li>
-                已記錄 <span className="font-semibold text-slate-900 tabular-nums">{petDiaries.length}</span> 則居家觀察與影像時間軸（切至獸醫師端可雙向回覆留言）。
+                已記錄 <span className="font-semibold text-slate-900 tabular-nums">{petDiaries.length}</span> 則居家觀察（含 Purina 1–7 糞便評分、選填尿量 cc 數與影像，獸醫師端可即時檢視並雙向回覆）。
               </li>
               {discussItems.length > 0 ? (
                 <li>
-                  最近血檢共有{" "}
-                  <span className="font-semibold text-amber-800">
+                  最近 IDEXX 血檢共有{" "}
+                  <span className="font-semibold text-rose-700">
                     {discussItems.map((m) => `${m.name} (${m.value} ${m.unit})`).join("、")}
                   </span>{" "}
-                  標記為「建議與獸醫師討論」。
+                  超出正常參考區間，建議回診時與獸醫師討論。
                 </li>
               ) : (
-                <li>目前無超出報告參考區間之血檢待討論項目。</li>
+                <li>目前無超出 IDEXX 參考區間之血檢異常項目。</li>
               )}
             </ul>
             <DisclaimerBanner compact label="就診前整理" />
           </section>
 
+          {/* Collapsible Fecal Score / Urine CC / Weight Trend Chart */}
+          {showDailyTrends && diaryTrendSeries.length > 0 && (
+            <section className="rounded-2xl bg-white border border-slate-200/80 p-5 shadow-hairline space-y-4 animate-fade">
+              <h4 className="text-sm font-semibold text-slate-950 flex items-center gap-2">
+                <TrendingUp className="h-4 w-4 text-brand-700" />
+                居家 Fecal Score（1–7 分）與單次／單日尿量（cc）變化趨勢
+              </h4>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="rounded-xl bg-slate-50/70 border border-slate-200/70 p-3.5">
+                  <p className="text-xs font-semibold text-slate-800 mb-2">
+                    糞便評分 Fecal Score（理想為 2–3 分）
+                  </p>
+                  <div className="h-44 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart data={diaryTrendSeries}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
+                        <XAxis dataKey="date" tick={{ fontSize: 11, fill: "#64748B" }} />
+                        <YAxis domain={[1, 7]} ticks={[1, 2, 3, 4, 5, 6, 7]} tick={{ fontSize: 11, fill: "#64748B" }} />
+                        <Tooltip />
+                        <Line
+                          type="monotone"
+                          dataKey="fecalScore"
+                          name="Fecal Score"
+                          connectNulls
+                          stroke="#0F766E"
+                          strokeWidth={2.5}
+                          dot={{ r: 4 }}
+                        />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-slate-50/70 border border-slate-200/70 p-3.5">
+                  <p className="text-xs font-semibold text-slate-800 mb-2">
+                    記錄尿量（mL / cc）與體重（kg）
+                  </p>
+                  <div className="h-44 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart data={diaryTrendSeries}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
+                        <XAxis dataKey="date" tick={{ fontSize: 11, fill: "#64748B" }} />
+                        <YAxis tick={{ fontSize: 11, fill: "#64748B" }} />
+                        <Tooltip />
+                        <Line
+                          type="monotone"
+                          dataKey="urineMl"
+                          name="尿量 (cc/mL)"
+                          connectNulls
+                          stroke="#2563EB"
+                          strokeWidth={2.5}
+                          dot={{ r: 4 }}
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="weightKg"
+                          name="體重 (kg)"
+                          connectNulls
+                          stroke="#7C3AED"
+                          strokeWidth={2}
+                          dot={{ r: 3.5 }}
+                        />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
+
           {/* Add / Edit Diary Form */}
           {showDiaryForm && (
             <section className="rounded-2xl bg-white border border-brand-600/40 p-5 shadow-elevated space-y-4 animate-fade">
               <h4 className="text-sm font-semibold text-slate-950">
-                {editingDiaryId ? "編輯健康日記" : "新增今日觀察（照片安全存於 IndexedDB）"}
+                {editingDiaryId ? "編輯健康日記" : "新增今日觀察（含 Fecal Score 與選填尿量 cc 數）"}
               </h4>
+
               <div className="grid grid-cols-3 gap-3 text-xs">
                 <div>
                   <label className="block text-slate-500 mb-1 font-medium">精神</label>
@@ -681,68 +881,244 @@ export function DiaryAndLabsView() {
                 </div>
               </div>
 
-              {/* Separate Structured Urination & Defecation Observations */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 space-y-2">
-                  <label className="block font-semibold text-slate-800">排尿觀察</label>
-                  <select
-                    value={diaryForm.urinationStatus}
-                    onChange={(e) =>
-                      setDiaryForm({
-                        ...diaryForm,
-                        urinationStatus: e.target.value as UrinationStatus,
-                      })
+              {/* Urination Observation + Optional CC / mL Volume */}
+              <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 space-y-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="font-semibold text-slate-900">
+                    1. 排尿觀察 ＆ 尿量 CC 數（選填）
+                  </label>
+                  <span className="text-[11px] text-slate-500">
+                    有量杯、尿布秤重或導尿量測時可選填 cc / mL
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] text-slate-500 mb-1">排尿狀態</label>
+                    <select
+                      value={diaryForm.urinationStatus}
+                      onChange={(e) =>
+                        setDiaryForm({
+                          ...diaryForm,
+                          urinationStatus: e.target.value as UrinationStatus,
+                        })
+                      }
+                      className="w-full rounded-lg border border-slate-200 bg-white p-2 font-medium text-slate-800 focus:border-brand-700 focus:outline-none"
+                    >
+                      {URINATION_STATUS_OPTIONS.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] text-slate-500 mb-1">
+                      尿量（cc / mL，選填）
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="number"
+                        min="0"
+                        step="1"
+                        value={diaryForm.urinationVolumeMl}
+                        onChange={(e) =>
+                          setDiaryForm({ ...diaryForm, urinationVolumeMl: e.target.value })
+                        }
+                        placeholder="例：45（未量測可留空）"
+                        className="w-full rounded-lg border border-slate-200 bg-white p-2 pr-14 tabular-nums focus:border-brand-700 focus:outline-none"
+                      />
+                      <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-slate-400">
+                        cc / mL
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <input
+                  value={diaryForm.urinationNote}
+                  onChange={(e) => setDiaryForm({ ...diaryForm, urinationNote: e.target.value })}
+                  placeholder="排尿補充說明（選填，例：砂盆尿塊直徑約 5cm、尿色偏深黃）"
+                  className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs focus:border-brand-700 focus:outline-none"
+                />
+              </div>
+
+              {/* Defecation Observation + Visual Purina 1–7 Fecal Score */}
+              <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 space-y-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="font-semibold text-slate-900">
+                    2. 大便觀察 ＆ Purina 1–7 分糞便評分（Fecal Score）
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDiaryForm((prev) => ({
+                        ...prev,
+                        fecalScore: undefined,
+                        defecationStatus: "便秘・未排便",
+                      }))
                     }
-                    className="w-full rounded-lg border border-slate-200 bg-white p-2 font-medium text-slate-800 focus:border-brand-700 focus:outline-none"
+                    className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
+                      diaryForm.fecalScore === undefined
+                        ? "bg-amber-600 text-white border-amber-600"
+                        : "bg-white text-slate-600 border-slate-200 hover:border-slate-300"
+                    }`}
                   >
-                    {URINATION_STATUS_OPTIONS.map((opt) => (
-                      <option key={opt} value={opt}>
-                        {opt}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    value={diaryForm.urinationNote}
-                    onChange={(e) => setDiaryForm({ ...diaryForm, urinationNote: e.target.value })}
-                    placeholder="排尿補充說明（選填，例：血尿但排便正常、砂盆結塊偏小）"
-                    className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs focus:border-brand-700 focus:outline-none"
-                  />
+                    今日尚未排便
+                  </button>
                 </div>
 
-                <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 space-y-2">
-                  <label className="block font-semibold text-slate-800">排便觀察</label>
-                  <select
-                    value={diaryForm.defecationStatus}
-                    onChange={(e) =>
-                      setDiaryForm({
-                        ...diaryForm,
-                        defecationStatus: e.target.value as DefecationStatus,
-                      })
-                    }
-                    className="w-full rounded-lg border border-slate-200 bg-white p-2 font-medium text-slate-800 focus:border-brand-700 focus:outline-none"
-                  >
-                    {DEFECATION_STATUS_OPTIONS.map((opt) => (
-                      <option key={opt} value={opt}>
-                        {opt}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    value={diaryForm.defecationNote}
-                    onChange={(e) => setDiaryForm({ ...diaryForm, defecationNote: e.target.value })}
-                    placeholder="排便補充說明（選填，例：排便偏軟但排尿正常、含少許黏液）"
-                    className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs focus:border-brand-700 focus:outline-none"
-                  />
+                {/* 1-7 Visual Fecal Score Cards */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                  {FECAL_SCORE_META.map((item) => {
+                    const selected = diaryForm.fecalScore === item.score;
+                    return (
+                      <button
+                        key={item.score}
+                        type="button"
+                        onClick={() =>
+                          setDiaryForm((prev) => ({
+                            ...prev,
+                            fecalScore: item.score,
+                            defecationStatus:
+                              prev.defecationStatus === "血便・黑便"
+                                ? "血便・黑便"
+                                : fecalScoreToStatus(item.score),
+                          }))
+                        }
+                        className={`flex items-center gap-2.5 rounded-xl border p-2 text-left transition ${
+                          selected
+                            ? "border-brand-700 bg-brand-50/80 ring-1 ring-brand-700"
+                            : "border-slate-200 bg-white hover:border-slate-300"
+                        }`}
+                      >
+                        <StoolScoreArt score={item.score} className="h-11 w-11" />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="font-semibold text-slate-900 text-[11px] truncate">
+                              {item.shortLabel}
+                            </span>
+                            {selected && <Check className="h-3.5 w-3.5 text-brand-700 shrink-0" />}
+                          </div>
+                          <p className="text-[10px] text-slate-500 line-clamp-2 leading-snug mt-0.5">
+                            {item.clinicalText}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                  <div>
+                    <label className="block text-[11px] text-slate-500 mb-1">
+                      排便性質分類（選 Fecal Score 會自動連動，若有血便／黑便可手動切換）
+                    </label>
+                    <select
+                      value={diaryForm.defecationStatus}
+                      onChange={(e) =>
+                        setDiaryForm({
+                          ...diaryForm,
+                          defecationStatus: e.target.value as DefecationStatus,
+                        })
+                      }
+                      className="w-full rounded-lg border border-slate-200 bg-white p-2 font-medium text-slate-800 focus:border-brand-700 focus:outline-none"
+                    >
+                      {DEFECATION_STATUS_OPTIONS.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-500 mb-1">排便補充說明（選填）</label>
+                    <input
+                      value={diaryForm.defecationNote}
+                      onChange={(e) => setDiaryForm({ ...diaryForm, defecationNote: e.target.value })}
+                      placeholder="例：末端帶少量果凍狀黏液、顏色偏深褐"
+                      className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs focus:border-brand-700 focus:outline-none"
+                    />
+                  </div>
                 </div>
               </div>
 
-              <textarea
-                value={diaryForm.summary}
-                onChange={(e) => setDiaryForm({ ...diaryForm, summary: e.target.value })}
-                rows={2}
-                placeholder="輸入今天觀察到的具體變化（選填）..."
-                className="w-full rounded-lg border border-slate-200 p-2.5 text-xs bg-slate-50 focus:bg-white focus:border-brand-700 focus:outline-none"
-              />
+              {/* Optional Weight & WSAVA 1-9 BCS */}
+              <details className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-3.5 text-xs">
+                <summary className="cursor-pointer font-semibold text-slate-800">
+                  選填：當日體重（kg）與 WSAVA 1–9 分體態評分（BCS 圖示對照）
+                </summary>
+                <div className="mt-3 space-y-3">
+                  <div className="max-w-xs">
+                    <label className="block text-[11px] text-slate-500 mb-1">今日量測體重（kg，選填）</label>
+                    <input
+                      type="number"
+                      step="0.05"
+                      value={diaryForm.weightKg}
+                      onChange={(e) => setDiaryForm({ ...diaryForm, weightKg: e.target.value })}
+                      placeholder={`目前建檔 ${activePet.weightKg} kg`}
+                      className="w-full rounded-lg border border-slate-200 bg-white p-2 tabular-nums"
+                    />
+                  </div>
+                  {(activePet.species === "cat" || activePet.species === "dog") && (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {bcsLines(activePet.species).map((desc, idx) => {
+                        const sc = idx + 1;
+                        const active = diaryForm.bcsScore === sc;
+                        const ideal = bcsIdeal(activePet.species as "cat" | "dog", sc);
+                        return (
+                          <button
+                            key={sc}
+                            type="button"
+                            onClick={() =>
+                              setDiaryForm((prev) => ({
+                                ...prev,
+                                bcsScore: prev.bcsScore === sc ? undefined : sc,
+                              }))
+                            }
+                            className={`flex items-center gap-2 rounded-lg border p-2 text-left transition ${
+                              active
+                                ? "border-brand-700 bg-brand-50 ring-1 ring-brand-700"
+                                : "border-slate-200 bg-white hover:border-slate-300"
+                            }`}
+                          >
+                            <BcsScoreArt species={activePet.species} score={sc} className="h-10 w-14" />
+                            <div className="min-w-0">
+                              <div className="font-semibold text-[11px] text-slate-900">
+                                BCS {sc}/9 {ideal ? "（理想）" : ""}
+                              </div>
+                              <p className="text-[10px] text-slate-500 line-clamp-2">{desc}</p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </details>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-medium text-slate-700">具體觀察摘要（支援語音輸入）</label>
+                  <VoiceButton
+                    compact
+                    inputRef={diaryNoteRef}
+                    onText={(txt) =>
+                      setDiaryForm((prev) => ({
+                        ...prev,
+                        summary: prev.summary.trim() ? `${prev.summary.trim()} ${txt}` : txt,
+                      }))
+                    }
+                  />
+                </div>
+                <textarea
+                  ref={diaryNoteRef}
+                  value={diaryForm.summary}
+                  onChange={(e) => setDiaryForm({ ...diaryForm, summary: e.target.value })}
+                  rows={2}
+                  placeholder="輸入今天觀察到的具體變化（選填）..."
+                  className="w-full rounded-lg border border-slate-200 p-2.5 text-xs bg-slate-50 focus:bg-white focus:border-brand-700 focus:outline-none"
+                />
+              </div>
 
               <div className="space-y-1.5">
                 <p className="text-[11px] font-medium text-slate-500">追蹤分類標籤</p>
@@ -777,7 +1153,7 @@ export function DiaryAndLabsView() {
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                 <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 transition">
                   <Camera className="h-4 w-4 text-slate-500" />
-                  <span>{diaryForm.photoRef ? "更換追蹤照片" : "上傳患部／外觀追蹤照片"}</span>
+                  <span>{diaryForm.photoRef ? "更換追蹤照片" : "上傳便便／患部／外觀追蹤照"}</span>
                   <input type="file" accept="image/*" onChange={handleDiaryPhotoChange} className="hidden" />
                 </label>
 
@@ -844,7 +1220,7 @@ export function DiaryAndLabsView() {
             </div>
           )}
 
-          {/* Date + Time Capsule Selector (distinguishes same-day entries!) */}
+          {/* Date + Time Capsule Selector */}
           {filteredDiaries.length > 0 && (
             <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
               {filteredDiaries.map((d) => {
@@ -863,7 +1239,8 @@ export function DiaryAndLabsView() {
                       {d.date} {d.time ? `· ${d.time}` : ""}
                     </div>
                     <div className={`text-[10px] mt-0.5 ${active ? "text-slate-300" : "text-slate-400"}`}>
-                      {d.tags[0] || "居家觀察"}
+                      {d.fecalScore ? `Fecal ${d.fecalScore}/7` : d.tags[0] || "居家觀察"}
+                      {d.urinationVolumeMl !== undefined ? ` ・ 尿 ${d.urinationVolumeMl}cc` : ""}
                     </div>
                   </button>
                 );
@@ -887,6 +1264,8 @@ export function DiaryAndLabsView() {
                         className={`rounded-md px-2 py-0.5 text-[11px] font-medium border transition ${
                           t.includes("急診")
                             ? "bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100"
+                            : t.includes("診後摘要")
+                            ? "bg-brand-50 text-brand-800 border-brand-200"
                             : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
                         }`}
                       >
@@ -916,32 +1295,49 @@ export function DiaryAndLabsView() {
               {(() => {
                 const urination = resolveUrination(currentDiary);
                 const defecation = resolveDefecation(currentDiary);
+                const fecalMeta = defecation.fecalScore
+                  ? FECAL_SCORE_META.find((m) => m.score === defecation.fecalScore)
+                  : undefined;
+
                 return (
                   <div className="space-y-2.5 text-xs">
-                    <div className="grid grid-cols-3 gap-2.5">
+                    <div className="grid grid-cols-3 sm:grid-cols-5 gap-2.5">
                       {[
                         { k: "精神狀態", v: currentDiary.mood },
                         { k: "食慾表現", v: currentDiary.appetite },
                         { k: "飲水狀況", v: currentDiary.waterIntake },
+                        ...(currentDiary.weightKg !== undefined
+                          ? [{ k: "當日體重", v: `${currentDiary.weightKg} kg` }]
+                          : []),
+                        ...(currentDiary.bcsScore !== undefined
+                          ? [{ k: "體態 BCS", v: `${currentDiary.bcsScore} / 9 分` }]
+                          : []),
                       ].map((cell) => (
                         <div key={cell.k} className="rounded-xl bg-slate-50/80 border border-slate-200/70 p-3">
                           <span className="text-[10px] text-slate-400 block mb-0.5">{cell.k}</span>
-                          <span className="font-semibold text-slate-900">{cell.v}</span>
+                          <span className="font-semibold text-slate-900 tabular-nums">{cell.v}</span>
                         </div>
                       ))}
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <div
-                        className={`rounded-xl border p-3 ${
+                        className={`rounded-xl border p-3.5 ${
                           urination.isAbnormal
                             ? "bg-amber-50/60 border-amber-200/80"
                             : "bg-slate-50/80 border-slate-200/70"
                         }`}
                       >
-                        <span className="text-[10px] text-slate-400 block mb-0.5">排尿觀察</span>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] text-slate-400">排尿觀察</span>
+                          {urination.volumeMl !== undefined && (
+                            <span className="rounded-md bg-blue-50 border border-blue-200 px-2 py-0.5 text-[11px] font-semibold text-blue-800 tabular-nums">
+                              尿量 {urination.volumeMl} cc (mL)
+                            </span>
+                          )}
+                        </div>
                         <span
-                          className={`font-semibold block ${
+                          className={`font-semibold block mt-0.5 ${
                             urination.isAbnormal ? "text-amber-900" : "text-slate-900"
                           }`}
                         >
@@ -955,25 +1351,44 @@ export function DiaryAndLabsView() {
                       </div>
 
                       <div
-                        className={`rounded-xl border p-3 ${
+                        className={`rounded-xl border p-3.5 flex items-start gap-3 ${
                           defecation.isAbnormal
                             ? "bg-amber-50/60 border-amber-200/80"
                             : "bg-slate-50/80 border-slate-200/70"
                         }`}
                       >
-                        <span className="text-[10px] text-slate-400 block mb-0.5">排便觀察</span>
-                        <span
-                          className={`font-semibold block ${
-                            defecation.isAbnormal ? "text-amber-900" : "text-slate-900"
-                          }`}
-                        >
-                          {defecation.status}
-                        </span>
-                        {defecation.note && (
-                          <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
-                            {defecation.note}
-                          </p>
+                        {defecation.fecalScore && (
+                          <StoolScoreArt score={defecation.fecalScore} className="h-12 w-12" />
                         )}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <span className="text-[10px] text-slate-400">大便觀察 (Fecal Score)</span>
+                            {defecation.fecalScore !== undefined && (
+                              <span
+                                className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
+                                  defecation.fecalScore === 2 || defecation.fecalScore === 3
+                                    ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                                    : "bg-amber-100 border-amber-300 text-amber-950"
+                                }`}
+                              >
+                                Fecal Score {defecation.fecalScore} / 7 分
+                              </span>
+                            )}
+                          </div>
+                          <span
+                            className={`font-semibold block mt-0.5 ${
+                              defecation.isAbnormal ? "text-amber-900" : "text-slate-900"
+                            }`}
+                          >
+                            {defecation.status}
+                            {fecalMeta ? `（${fecalMeta.shortLabel.split("・")[1]}）` : ""}
+                          </span>
+                          {defecation.note && (
+                            <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
+                              {defecation.note}
+                            </p>
+                          )}
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -981,7 +1396,9 @@ export function DiaryAndLabsView() {
               })()}
 
               {currentDiary.summary.trim() && (
-                <p className="text-sm leading-relaxed text-slate-700">{currentDiary.summary}</p>
+                <p className="text-sm leading-relaxed text-slate-700 whitespace-pre-line">
+                  {currentDiary.summary}
+                </p>
               )}
 
               {linkedHandover && (
@@ -1013,7 +1430,7 @@ export function DiaryAndLabsView() {
                     className="h-20 w-20 rounded-lg object-cover border border-slate-200 cursor-zoom-in shrink-0"
                   />
                   <div className="space-y-1">
-                    <p className="text-xs font-semibold text-slate-900">患部／外觀追蹤照片</p>
+                    <p className="text-xs font-semibold text-slate-900">患部／排泄／外觀追蹤照片</p>
                     <p className="text-[11px] text-slate-600">{currentDiary.photoCaption}</p>
                     <span className="text-[11px] text-brand-700 font-medium block">
                       點擊左側圖片可放大檢視原圖
@@ -1098,91 +1515,111 @@ export function DiaryAndLabsView() {
           ) : (
             <div className="rounded-2xl bg-white p-10 text-center space-y-1.5 border border-slate-200/80">
               <p className="text-sm font-semibold text-slate-800">尚無健康日記紀錄</p>
-              <p className="text-xs text-slate-500">點擊上方「新增今日觀察」開始記錄。</p>
+              <p className="text-xs text-slate-500">點擊上方「新增今日觀察」開始記錄 Fecal Score 與日常變化。</p>
             </div>
           )}
         </div>
       )}
 
-      {/* === TAB 2: BLOOD TEST TRACKER (Offline OCR + Species Refs + Full Table) === */}
+      {/* === TAB 2: IDEXX BLOOD TEST TRACKER (Normal & Abnormal Shaded Ranges + 2 Owner Buttons + Vet Push) === */}
       {subTab === "blood" && (
         <div className="space-y-5">
-          <DisclaimerBanner compact label="血檢趨勢整理・參考區間以原始檢驗報告記載為準・非診斷" />
+          <DisclaimerBanner compact label="IDEXX Catalyst / ProCyte 參考區間整理・實際判讀以原檢驗獸醫師說明為準" />
+
+          {petReports.some((r) => r.sentByVet) && (
+            <div className="rounded-2xl border border-brand-200 bg-brand-50/70 px-4 py-3 text-xs text-brand-950 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <BellRing className="h-4 w-4 text-brand-700 shrink-0" />
+                <span>
+                  已接收獸醫師端傳送之 IDEXX 血檢報告（共{" "}
+                  <strong>{petReports.filter((r) => r.sentByVet).length}</strong> 份院所直傳紀錄）。
+                </span>
+              </div>
+              <span className="text-[11px] font-semibold text-brand-700">醫病同步連線中</span>
+            </div>
+          )}
 
           <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-700">
-                  Clinical Pathology ・ {activePet.species === "cat" ? "貓物種參考範圍" : "犬物種參考範圍"}
+                  IDEXX Reference Intervals ・ {activePet.species === "cat" ? "成貓參考區間" : "成犬參考區間"}
                 </p>
                 <h3 className="text-base font-semibold text-slate-950 mt-0.5">
-                  {activePet.name}・血檢報告追蹤
+                  {activePet.name}・血檢報告與區間底色比對
                 </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  可由<strong>獸醫師端直接傳送</strong>，或由飼主選擇「拍照／PDF OCR」或「手動輸入（沒輸入到的項目自動忽略）」。
+                </p>
               </div>
+
+              {/* TWO PRIMARY OWNER BLOOD TEST ENTRY BUTTONS */}
               <div className="flex flex-wrap items-center gap-2">
-                <div className="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200/70 text-xs">
-                  <button
-                    onClick={() => setBloodViewMode("trend")}
-                    className={`rounded-md px-2.5 py-1 font-semibold transition ${
-                      bloodViewMode === "trend" ? "bg-white text-slate-950 shadow-hairline" : "text-slate-500"
-                    }`}
-                  >
-                    單項趨勢圖
-                  </button>
-                  <button
-                    onClick={() => setBloodViewMode("table")}
-                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition ${
-                      bloodViewMode === "table" ? "bg-white text-slate-950 shadow-hairline" : "text-slate-500"
-                    }`}
-                  >
-                    <Table2 className="h-3.5 w-3.5" />
-                    單次完整報告表
-                  </button>
-                </div>
                 <button
-                  onClick={openNewLabForm}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition"
+                  type="button"
+                  onClick={openOwnerOcrEntry}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-brand-700 px-3.5 py-2.5 text-xs font-semibold text-white hover:bg-brand-800 transition shadow-hairline"
                 >
-                  <FileSpreadsheet className="h-3.5 w-3.5" />
-                  新增血檢紀錄（離線 OCR／手動）
+                  <ScanText className="h-4 w-4" />
+                  拍照／上傳報告 OCR
+                </button>
+                <button
+                  type="button"
+                  onClick={openOwnerManualEntry}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 transition shadow-hairline"
+                >
+                  <Edit3 className="h-4 w-4" />
+                  手動輸入數值（未填自動忽略）
                 </button>
               </div>
             </div>
 
-            {/* Lab Form with Real Client-Side Tesseract.js Offline OCR */}
-            {showLabForm && (
-              <div className="rounded-xl border border-brand-600/35 bg-brand-50/30 p-4 sm:p-5 space-y-4 animate-fade">
+            {/* Hidden file input triggered by "拍照／上傳報告 OCR" */}
+            <input
+              ref={ocrInputRef}
+              type="file"
+              accept="image/*,application/pdf,.pdf"
+              disabled={ocrRunning}
+              onChange={handleOwnerFileOcr}
+              className="hidden"
+            />
+
+            {/* Owner OCR or Manual Entry Panel (unentered fields automatically ignored!) */}
+            {labEntryMode !== "none" && (
+              <div className="rounded-2xl border border-brand-600/40 bg-brand-50/25 p-4 sm:p-5 space-y-4 animate-fade">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <p className="text-xs font-semibold text-slate-950">
-                      {editingReportId ? "編輯血檢報告" : "新增血檢報告（支援免費本機離線 OCR 自動抓數值）"}
-                    </p>
-                    <p className="text-[11px] text-slate-500">
-                      預填之參考區間依「{activePet.species === "cat" ? "貓" : "犬"}」一般範圍提供，請務必對照原報告修正。
+                    <h4 className="text-sm font-semibold text-slate-950">
+                      {editingReportId
+                        ? "編輯 IDEXX 血檢報告"
+                        : labEntryMode === "ocr"
+                        ? "拍照／PDF 報告 OCR 自動辨識（可補填或修改）"
+                        : "手動輸入 IDEXX 血檢數值（只需填報告上有的項目，沒填的自動忽略）"}
+                    </h4>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      目前已填寫 <strong className="text-brand-800 tabular-nums">{filledCount}</strong> 項檢驗值；其餘空白欄位儲存時將自動略過。
                     </p>
                   </div>
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-brand-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-800 transition">
-                    <ScanText className="h-3.5 w-3.5" />
-                    <span>{ocrRunning ? `離線 OCR 辨識中 ${ocrProgress}%` : "上傳報告照並執行離線 OCR"}</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      disabled={ocrRunning}
-                      onChange={handleLabPhotoAndOcr}
-                      className="hidden"
-                    />
-                  </label>
+                  <button
+                    type="button"
+                    onClick={() => ocrInputRef.current?.click()}
+                    disabled={ocrRunning}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-brand-300 bg-white px-3 py-1.5 text-xs font-semibold text-brand-800 hover:bg-brand-50 transition"
+                  >
+                    <Camera className="h-3.5 w-3.5" />
+                    {ocrRunning ? `OCR 辨識中 ${ocrProgress}%` : "選擇照片或 PDF 執行 OCR"}
+                  </button>
                 </div>
 
                 {ocrRunning && (
-                  <div className="rounded-lg bg-white border border-brand-200 p-3 flex items-center gap-2.5 text-xs text-brand-900">
+                  <div className="rounded-xl bg-white border border-brand-200 p-3 flex items-center gap-2.5 text-xs text-brand-900">
                     <Loader2 className="h-4 w-4 animate-spin text-brand-700 shrink-0" />
                     <div className="flex-1">
-                      <p className="font-semibold">正在於您的瀏覽器本機執行 Tesseract 離線文字辨識（圖片不上傳外網）...</p>
+                      <p className="font-semibold">正在於本機解析檢驗報告文字並對應 IDEXX 參考區間...</p>
                       <div className="mt-1.5 h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
                         <div
                           className="h-full bg-brand-700 transition-all"
-                          style={{ width: `${Math.max(10, ocrProgress)}%` }}
+                          style={{ width: `${Math.max(12, ocrProgress)}%` }}
                         />
                       </div>
                     </div>
@@ -1190,19 +1627,19 @@ export function DiaryAndLabsView() {
                 )}
 
                 {labPhotoRef && (
-                  <div className="flex items-start gap-3 rounded-lg bg-white border border-slate-200 p-2.5">
+                  <div className="flex items-start gap-3 rounded-xl bg-white border border-slate-200 p-2.5">
                     <StoredImage
                       photoRef={labPhotoRef}
                       alt="血檢原圖"
                       onClick={(url) => setZoomPhotoUrl(url)}
-                      className="h-16 w-16 rounded object-cover cursor-zoom-in border border-slate-200 shrink-0"
+                      className="h-16 w-16 rounded-lg object-cover cursor-zoom-in border border-slate-200 shrink-0"
                     />
                     <div className="text-[11px] text-slate-600 space-y-1 min-w-0 flex-1">
-                      <p className="font-semibold text-slate-900">原始血檢報告影像（點擊放大核對）</p>
+                      <p className="font-semibold text-slate-900">已附加報告影像（點擊可放大核對）</p>
                       {ocrRawText && (
                         <details className="text-[10px] text-slate-500">
                           <summary className="cursor-pointer font-medium text-brand-700">
-                            檢視離線 OCR 原始辨識文字
+                            展開檢視 OCR 原始擷取文字
                           </summary>
                           <pre className="mt-1 max-h-24 overflow-y-auto whitespace-pre-wrap rounded bg-slate-50 p-2 font-mono">
                             {ocrRawText}
@@ -1215,7 +1652,7 @@ export function DiaryAndLabsView() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                   <div>
-                    <label className="block text-slate-500 mb-1">採樣日期</label>
+                    <label className="block text-slate-600 font-medium mb-1">採樣日期</label>
                     <input
                       type="date"
                       value={labDate}
@@ -1224,7 +1661,7 @@ export function DiaryAndLabsView() {
                     />
                   </div>
                   <div>
-                    <label className="block text-slate-500 mb-1">檢驗院所／來源名稱</label>
+                    <label className="block text-slate-600 font-medium mb-1">檢驗院所／報告標題</label>
                     <input
                       value={labName}
                       onChange={(e) => setLabName(e.target.value)}
@@ -1233,149 +1670,234 @@ export function DiaryAndLabsView() {
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <select
-                    value={metricToAdd}
-                    onChange={(e) => setMetricToAdd(e.target.value)}
-                    className="min-w-0 max-w-full flex-1 sm:flex-none rounded-lg border border-slate-200 bg-white px-2.5 py-1.5"
-                  >
-                    {SPECIES_LAB_PANEL.map((m) => (
-                      <option key={m.code} value={m.code}>
-                        {m.code} — {m.name} ({m.unit})
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => handleAddLabRow(metricToAdd)}
-                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-800 hover:bg-slate-50"
-                  >
-                    + 加入此項目
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleAddCustomLabRow}
-                    className="rounded-lg border border-dashed border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-600 hover:text-slate-900"
-                  >
-                    + 自訂其他項目
-                  </button>
-                </div>
-
-                <div className="space-y-2">
-                  {labDraftRows.map((row, idx) => (
-                    <div
-                      key={row.code + idx}
-                      className="grid grid-cols-12 gap-2 items-center rounded-lg bg-white border border-slate-200/80 p-2.5 text-xs"
+                {/* Category Filter Tabs */}
+                <div className="flex flex-wrap gap-1.5">
+                  {(["全部", ...LAB_PANEL_CATEGORIES] as const).map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setActiveLabCatFilter(cat)}
+                      className={`rounded-full px-3 py-1 text-[11px] font-semibold border transition ${
+                        activeLabCatFilter === cat
+                          ? "bg-slate-900 text-white border-slate-900"
+                          : "bg-white text-slate-600 border-slate-200 hover:border-slate-300"
+                      }`}
                     >
-                      <input
-                        value={row.name}
-                        onChange={(e) =>
-                          setLabDraftRows((prev) =>
-                            prev.map((r, i) => (i === idx ? { ...r, name: e.target.value } : r))
-                          )
-                        }
-                        placeholder="檢驗項目名稱"
-                        className="col-span-10 sm:col-span-4 rounded border border-slate-200 px-2 py-1.5 font-medium"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setLabDraftRows((prev) => prev.filter((_, i) => i !== idx))}
-                        aria-label="刪除此檢驗項目"
-                        className="col-span-2 sm:hidden flex justify-end pr-1 text-slate-400 hover:text-rose-600"
-                      >
-                        <X className="h-4 w-4" />
-                      </button>
-                      <input
-                        type="number"
-                        step="0.01"
-                        placeholder="數值"
-                        value={row.value}
-                        onChange={(e) =>
-                          setLabDraftRows((prev) =>
-                            prev.map((r, i) => (i === idx ? { ...r, value: e.target.value } : r))
-                          )
-                        }
-                        className="col-span-4 sm:col-span-3 rounded border border-brand-500/60 bg-brand-50/30 px-2 py-1.5 font-semibold tabular-nums"
-                      />
-                      <input
-                        value={row.unit}
-                        onChange={(e) =>
-                          setLabDraftRows((prev) =>
-                            prev.map((r, i) => (i === idx ? { ...r, unit: e.target.value } : r))
-                          )
-                        }
-                        placeholder="單位"
-                        className="col-span-3 sm:col-span-2 rounded border border-slate-200 px-2 py-1.5 text-[11px]"
-                      />
-                      <div className="col-span-5 sm:col-span-2 flex items-center gap-1 text-[10px] text-slate-500 tabular-nums">
-                        <input
-                          value={row.refLow}
-                          onChange={(e) =>
-                            setLabDraftRows((prev) =>
-                              prev.map((r, i) => (i === idx ? { ...r, refLow: e.target.value } : r))
-                            )
-                          }
-                          className="w-1/2 rounded border border-slate-200 px-1 py-1.5 text-center"
-                          placeholder="下限"
-                          title="參考下限"
-                        />
-                        <span>-</span>
-                        <input
-                          value={row.refHigh}
-                          onChange={(e) =>
-                            setLabDraftRows((prev) =>
-                              prev.map((r, i) => (i === idx ? { ...r, refHigh: e.target.value } : r))
-                            )
-                          }
-                          className="w-1/2 rounded border border-slate-200 px-1 py-1.5 text-center"
-                          placeholder="上限"
-                          title="參考上限"
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setLabDraftRows((prev) => prev.filter((_, i) => i !== idx))}
-                        aria-label="刪除此檢驗項目"
-                        className="hidden sm:flex col-span-1 justify-center text-slate-400 hover:text-rose-600"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
+                      {cat}
+                    </button>
                   ))}
                 </div>
 
-                <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={labVerified}
-                    onChange={(e) => setLabVerified(e.target.checked)}
-                    className="rounded border-slate-300"
-                  />
-                  已核對原始檢驗報告之數值、單位與參考區間無誤
-                </label>
+                {/* Fast IDEXX Grid: Type value only for tested items; blank items auto-ignore */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-[380px] overflow-y-auto pr-1">
+                  {visiblePanelSpecs.map((spec) => {
+                    const valStr = manualGridValues[spec.code] || "";
+                    const ref = manualCustomRefs[spec.code] || {
+                      refLow: String(getLabSpecForSpecies(spec.code, activePet.species).refLow),
+                      refHigh: String(getLabSpecForSpecies(spec.code, activePet.species).refHigh),
+                      unit: spec.unit,
+                    };
+                    const hasVal = valStr.trim() !== "" && !Number.isNaN(Number(valStr));
+                    const numVal = hasVal ? Number(valStr) : null;
+                    const isOut =
+                      numVal !== null &&
+                      (numVal < Number(ref.refLow) || numVal > Number(ref.refHigh));
 
-                <div className="flex justify-end gap-2">
+                    return (
+                      <div
+                        key={spec.code}
+                        className={`rounded-xl border p-2.5 text-xs transition ${
+                          !hasVal
+                            ? "border-slate-200/80 bg-white"
+                            : isOut
+                            ? "lab-row-abnormal border-rose-300 bg-rose-50/80"
+                            : "lab-row-normal border-emerald-300 bg-emerald-50/60"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1 mb-1.5">
+                          <span className="font-semibold text-slate-900 truncate" title={spec.name}>
+                            {spec.code} <span className="font-normal text-slate-600">{spec.name.replace(spec.code, "").trim()}</span>
+                          </span>
+                          <span className="text-[10px] text-slate-400 shrink-0 tabular-nums">
+                            IDEXX {ref.refLow}–{ref.refHigh}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={valStr}
+                            onChange={(e) =>
+                              setManualGridValues((prev) => ({
+                                ...prev,
+                                [spec.code]: e.target.value,
+                              }))
+                            }
+                            placeholder="未測留空自動忽略"
+                            className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-semibold tabular-nums focus:bg-white focus:border-brand-700 focus:outline-none"
+                          />
+                          <span className="text-[11px] text-slate-500 shrink-0 w-12 text-right">
+                            {ref.unit}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-brand-200/60">
+                  <span className="text-[11px] text-slate-500">
+                    提示：未輸入數值的項目不會寫入報告，無須逐一刪除。
+                  </span>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLabEntryMode("none");
+                        setEditingReportId(null);
+                      }}
+                      className="rounded-lg px-3.5 py-2 text-xs font-medium text-slate-600 hover:bg-white"
+                    >
+                      取消
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSaveOwnerLab}
+                      className="rounded-lg bg-brand-700 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-800 transition"
+                    >
+                      {editingReportId ? "儲存修改" : `儲存已填的 ${filledCount} 項血檢數值`}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Switch between IDEXX Report Table & Shaded Trend Chart */}
+            {petReports.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200/70 text-xs">
                   <button
-                    onClick={() => {
-                      setShowLabForm(false);
-                      setEditingReportId(null);
-                    }}
-                    className="rounded-lg px-3 py-1.5 text-xs text-slate-600 hover:bg-white"
+                    onClick={() => setBloodViewMode("table")}
+                    className={`inline-flex items-center gap-1 rounded-md px-3 py-1.5 font-semibold transition ${
+                      bloodViewMode === "table" ? "bg-white text-slate-950 shadow-hairline" : "text-slate-500"
+                    }`}
                   >
-                    取消
+                    <Table2 className="h-3.5 w-3.5" />
+                    IDEXX 區間底色報告表
                   </button>
                   <button
-                    disabled={!labVerified}
-                    onClick={handleConfirmLabRecord}
-                    className="rounded-lg bg-brand-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-brand-800 disabled:opacity-40"
+                    onClick={() => setBloodViewMode("trend")}
+                    className={`inline-flex items-center gap-1 rounded-md px-3 py-1.5 font-semibold transition ${
+                      bloodViewMode === "trend" ? "bg-white text-slate-950 shadow-hairline" : "text-slate-500"
+                    }`}
                   >
-                    {editingReportId ? "儲存血檢修改" : "確認並新增血檢紀錄"}
+                    <Activity className="h-3.5 w-3.5" />
+                    正常／不正常底色趨勢圖
                   </button>
                 </div>
               </div>
             )}
 
-            {/* VIEW A: SINGLE-METRIC TREND CHART */}
+            {/* VIEW A: SINGLE-REPORT IDEXX COLOR-SHADED CLINICAL TABLE */}
+            {bloodViewMode === "table" && petReports.length > 0 && (
+              <div className="space-y-4">
+                <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+                  {petReports
+                    .slice()
+                    .reverse()
+                    .map((rep) => (
+                      <button
+                        key={rep.id}
+                        onClick={() => setSelectedReportId(rep.id)}
+                        className={`shrink-0 rounded-xl border px-3.5 py-2 text-left text-xs transition ${
+                          activeReport?.id === rep.id
+                            ? "bg-slate-900 text-white border-slate-900"
+                            : "bg-white text-slate-700 border-slate-200 hover:border-slate-300"
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 font-semibold tabular-nums">
+                          <span>{rep.date}</span>
+                          {rep.sentByVet && (
+                            <span className="rounded bg-brand-600 px-1.5 py-0.2 text-[9px] text-white">
+                              獸醫傳送
+                            </span>
+                          )}
+                        </div>
+                        <div
+                          className={`text-[10px] mt-0.5 ${
+                            activeReport?.id === rep.id ? "text-slate-300" : "text-slate-400"
+                          }`}
+                        >
+                          {rep.metrics.length} 項・{rep.sourceType}
+                        </div>
+                      </button>
+                    ))}
+                </div>
+
+                {activeReport && (
+                  <div className="space-y-3">
+                    <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-slate-950 tabular-nums">
+                            {activeReport.date}
+                          </span>
+                          <span className="text-slate-300">/</span>
+                          <span className="font-semibold text-slate-800">{activeReport.labName}</span>
+                          {activeReport.sentByVet && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-brand-50 border border-brand-200 px-2 py-0.5 text-[10px] font-semibold text-brand-800">
+                              <Stethoscope className="h-3 w-3" />
+                              獸醫師端上傳傳送
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          核實狀態：{activeReport.verifiedBy}
+                          {activeReport.pdfFileName ? ` ・ 來源檔案：${activeReport.pdfFileName}` : ""}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {activeReport.photoRef && (
+                          <StoredImage
+                            photoRef={activeReport.photoRef}
+                            alt="原圖"
+                            onClick={(url) => setZoomPhotoUrl(url)}
+                            className="h-8 w-8 rounded object-cover border border-slate-300 cursor-zoom-in"
+                          />
+                        )}
+                        <button
+                          onClick={() => openEditLabForm(activeReport)}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                          <Pencil className="h-3 w-3" />
+                          編輯
+                        </button>
+                        <button
+                          onClick={() => deleteBloodTest(activeReport.id)}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-rose-600 hover:bg-rose-50"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          刪除
+                        </button>
+                      </div>
+                    </div>
+
+                    {activeReport.vetComment && (
+                      <div className="rounded-xl border border-brand-200 bg-brand-50/60 px-4 py-3 text-xs text-slate-800">
+                        <span className="font-semibold text-brand-900">
+                          看診獸醫師血檢判讀備註：
+                        </span>
+                        {activeReport.vetComment}
+                      </div>
+                    )}
+
+                    <IdexxBloodReportTable metrics={activeReport.metrics} />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* VIEW B: SINGLE-METRIC TREND CHART WITH NORMAL (GREEN) & ABNORMAL (ROSE) BACKGROUND SHADING */}
             {bloodViewMode === "trend" && availableMetricCodes.length > 0 && (
               <>
                 <div className="flex flex-wrap gap-1.5">
@@ -1398,190 +1920,28 @@ export function DiaryAndLabsView() {
                   <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950 flex items-center gap-2">
                     <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
                     <span>
-                      偵測到不同次報告的單位不一致（如 mg/dL 與 mmol/L），不同單位之數值不宜直接混比，請切至「單次完整報告表」核對各次原始單位。
+                      偵測到不同次報告的單位不一致，請切至「IDEXX 區間底色報告表」核對各次原始單位。
                     </span>
                   </div>
                 )}
 
                 {activeMetric && (
-                  <div className="rounded-xl bg-slate-50/70 p-4 border border-slate-200/70">
-                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3 text-xs">
-                      <span className="font-semibold text-slate-900">
-                        {activeMetric.name}（{activeMetric.unit}）
-                      </span>
-                      <span className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200/80 px-2.5 py-0.5 rounded-full tabular-nums">
-                        報告參考區間 {activeMetric.refLow} – {activeMetric.refHigh} {activeMetric.unit}
-                      </span>
-                    </div>
-                    <div className="h-56 w-full">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <LineChart data={chartData} margin={{ top: 10, right: 16, left: -12, bottom: 5 }}>
-                          <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
-                          <XAxis dataKey="date" tick={{ fontSize: 11, fill: "#64748B" }} />
-                          <YAxis tick={{ fontSize: 11, fill: "#64748B" }} domain={["auto", "auto"]} />
-                          <Tooltip
-                            contentStyle={{ borderRadius: 10, border: "1px solid #E2E8F0", fontSize: 12 }}
-                            formatter={(val: number) => [`${val} ${activeMetric.unit}`, activeMetric.name]}
-                            labelFormatter={(label) => `採樣日期：${label}`}
-                          />
-                          <ReferenceArea
-                            y1={activeMetric.refLow}
-                            y2={activeMetric.refHigh}
-                            fill="#10B981"
-                            fillOpacity={0.1}
-                          />
-                          <Line
-                            type="monotone"
-                            dataKey="value"
-                            stroke="#0F766E"
-                            strokeWidth={2.5}
-                            dot={{ r: 4.5, fill: "#0F766E", strokeWidth: 2, stroke: "#fff" }}
-                          />
-                        </LineChart>
-                      </ResponsiveContainer>
-                    </div>
-                  </div>
+                  <BloodRangeTrendChart
+                    metricName={activeMetric.name}
+                    unit={activeMetric.unit}
+                    refLow={activeMetric.refLow}
+                    refHigh={activeMetric.refHigh}
+                    data={chartData}
+                  />
                 )}
-
-                <div className="rounded-xl border border-amber-200/80 bg-amber-50/50 p-4 space-y-2.5">
-                  <p className="text-xs font-semibold text-amber-950">
-                    最近一次報告「建議與獸醫師討論的項目」（僅比對報告區間，不作疾病判讀）
-                  </p>
-                  {discussItems.length === 0 ? (
-                    <p className="text-xs text-slate-600">最近一次報告項目皆位於參考區間內。</p>
-                  ) : (
-                    <div className="flex flex-wrap gap-2">
-                      {discussItems.map((m) => (
-                        <div
-                          key={m.code}
-                          className="rounded-lg bg-white border border-amber-200 px-3 py-1.5 text-xs tabular-nums"
-                        >
-                          <span className="font-semibold text-slate-900">{m.name}</span>
-                          <span className="font-semibold text-amber-800 ml-1.5">
-                            {m.value} {m.unit}
-                          </span>
-                          <span className="text-[11px] text-slate-400 ml-1.5">
-                            (參考 {m.refLow}–{m.refHigh})
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
               </>
             )}
 
-            {/* VIEW B: FULL SINGLE-REPORT CLINICAL TABLE + EDIT / DELETE */}
-            {bloodViewMode === "table" && petReports.length > 0 && (
-              <div className="space-y-4">
-                <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
-                  {petReports
-                    .slice()
-                    .reverse()
-                    .map((rep) => (
-                      <button
-                        key={rep.id}
-                        onClick={() => setSelectedReportId(rep.id)}
-                        className={`shrink-0 rounded-xl border px-3.5 py-2 text-left text-xs transition ${
-                          activeReport?.id === rep.id
-                            ? "bg-slate-900 text-white border-slate-900"
-                            : "bg-white text-slate-700 border-slate-200 hover:border-slate-300"
-                        }`}
-                      >
-                        <div className="font-semibold tabular-nums">{rep.date}</div>
-                        <div className={`text-[10px] ${activeReport?.id === rep.id ? "text-slate-300" : "text-slate-400"}`}>
-                          {rep.metrics.length} 項・{rep.sourceType}
-                        </div>
-                      </button>
-                    ))}
-                </div>
-
-                {activeReport && (
-                  <div className="rounded-xl border border-slate-200/80 overflow-hidden">
-                    <div className="bg-slate-50 px-4 py-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 text-xs">
-                      <div>
-                        <span className="font-semibold text-slate-950 tabular-nums">{activeReport.date}</span>
-                        <span className="mx-2 text-slate-300">/</span>
-                        <span className="text-slate-700">{activeReport.labName}</span>
-                        <span className="ml-2 text-[11px] text-slate-400">({activeReport.verifiedBy})</span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        {activeReport.photoRef && (
-                          <StoredImage
-                            photoRef={activeReport.photoRef}
-                            alt="原圖"
-                            onClick={(url) => setZoomPhotoUrl(url)}
-                            className="h-7 w-7 rounded object-cover border border-slate-300 cursor-zoom-in"
-                          />
-                        )}
-                        <button
-                          onClick={() => openEditLabForm(activeReport)}
-                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
-                        >
-                          <Pencil className="h-3 w-3" />
-                          編輯
-                        </button>
-                        <button
-                          onClick={() => deleteBloodTest(activeReport.id)}
-                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-rose-600 hover:bg-rose-50"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                          刪除
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left text-xs">
-                        <thead className="bg-white border-b border-slate-100 text-[11px] text-slate-400">
-                          <tr>
-                            <th className="px-4 py-2.5 font-semibold">檢驗項目</th>
-                            <th className="px-4 py-2.5 font-semibold">數值</th>
-                            <th className="px-4 py-2.5 font-semibold">單位</th>
-                            <th className="px-4 py-2.5 font-semibold">報告參考區間</th>
-                            <th className="px-4 py-2.5 font-semibold">標記</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100 bg-white tabular-nums">
-                          {activeReport.metrics.map((m) => {
-                            const high = m.value > m.refHigh;
-                            const low = m.value < m.refLow;
-                            const flagged = high || low;
-                            return (
-                              <tr key={m.code} className={flagged ? "bg-amber-50/40" : ""}>
-                                <td className="px-4 py-2.5 font-semibold text-slate-900">{m.name}</td>
-                                <td className={`px-4 py-2.5 font-semibold ${flagged ? "text-amber-800" : "text-slate-900"}`}>
-                                  {m.value}
-                                </td>
-                                <td className="px-4 py-2.5 text-slate-500">{m.unit}</td>
-                                <td className="px-4 py-2.5 text-slate-500">
-                                  {m.refLow} – {m.refHigh}
-                                </td>
-                                <td className="px-4 py-2.5">
-                                  {flagged ? (
-                                    <span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
-                                      {high ? "高於區間" : "低於區間"}・建議與獸醫師討論
-                                    </span>
-                                  ) : (
-                                    <span className="text-[11px] text-emerald-700">區間內</span>
-                                  )}
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {petReports.length === 0 && (
-              <div className="rounded-xl bg-slate-50 border border-slate-200/70 p-8 text-center space-y-1.5">
+            {petReports.length === 0 && labEntryMode === "none" && (
+              <div className="rounded-xl bg-slate-50 border border-slate-200/70 p-8 text-center space-y-2">
                 <p className="text-sm font-semibold text-slate-800">尚無血檢報告紀錄</p>
                 <p className="text-xs text-slate-500">
-                  點擊右上角「新增血檢紀錄」上傳報告照進行離線 OCR 或手動填入數值。
+                  可請看診獸醫師直接由獸醫師端傳送給您，或點擊上方「拍照／上傳報告 OCR」與「手動輸入數值」。
                 </p>
               </div>
             )}
@@ -1589,10 +1949,10 @@ export function DiaryAndLabsView() {
         </div>
       )}
 
-      {/* === TAB 3: CLINIC VISITS === */}
+      {/* === TAB 3: CLINIC VISITS & VET-PUSHED POST-VISIT SUMMARIES === */}
       {subTab === "visits" && (
         <div className="space-y-4">
-          <DisclaimerBanner compact label="結構化就診史與授權分享" />
+          <DisclaimerBanner compact label="就診紀錄與獸醫師傳送之診後白話摘要" />
 
           <div className="flex flex-wrap gap-2">
             <div className="relative flex-1 min-w-[200px]">
@@ -1600,16 +1960,16 @@ export function DiaryAndLabsView() {
               <input
                 value={visitSearch}
                 onChange={(e) => setVisitSearch(e.target.value)}
-                placeholder="搜尋院所名稱、主訴或診療備註..."
+                placeholder="搜尋院所名稱、主訴、診後摘要或醫囑..."
                 className="w-full rounded-xl border border-slate-200/90 bg-white pl-10 pr-4 py-2.5 text-xs focus:border-brand-700 focus:outline-none shadow-hairline"
               />
             </div>
             <button
               onClick={() => setShowNewVisit((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 transition"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 transition"
             >
               <Plus className="h-3.5 w-3.5" />
-              新增就診紀錄
+              飼主自行補登就診
             </button>
           </div>
 
@@ -1618,7 +1978,7 @@ export function DiaryAndLabsView() {
               onSubmit={handleSaveNewVisit}
               className="rounded-2xl bg-white border border-brand-600/40 p-5 shadow-elevated space-y-3 text-xs animate-fade"
             >
-              <h4 className="text-sm font-semibold text-slate-950">登錄就診紀錄</h4>
+              <h4 className="text-sm font-semibold text-slate-950">飼主手動補登歷史就診紀錄</h4>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <div>
                   <label className="block text-slate-500 mb-1">就診日期</label>
@@ -1645,7 +2005,7 @@ export function DiaryAndLabsView() {
                   <input
                     value={newVisitForm.vetName}
                     onChange={(e) => setNewVisitForm({ ...newVisitForm, vetName: e.target.value })}
-                    placeholder="例如：王醫師"
+                    placeholder="例如：王獸醫師"
                     className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2"
                   />
                 </div>
@@ -1699,41 +2059,73 @@ export function DiaryAndLabsView() {
 
           {petVisits.length === 0 ? (
             <div className="rounded-2xl bg-white p-10 text-center space-y-1.5 border border-slate-200/80">
-              <p className="text-sm font-semibold text-slate-800">尚無就診紀錄</p>
-              <p className="text-xs text-slate-500">點擊右上角「新增就診紀錄」建立時間軸。</p>
+              <p className="text-sm font-semibold text-slate-800">尚無就診紀錄與診後摘要</p>
+              <p className="text-xs text-slate-500">
+                看診後可由獸醫師端直接一鍵傳送「就診紀錄＋診後白話摘要」至此處，或點擊右上角自行補登。
+              </p>
             </div>
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-3.5">
               {petVisits.map((v) => (
                 <section
                   key={v.id}
-                  className="rounded-2xl bg-white border border-slate-200/80 p-5 shadow-hairline space-y-3"
+                  className={`rounded-2xl bg-white border p-5 shadow-hairline space-y-3.5 ${
+                    v.sentByVet ? "border-brand-300/90" : "border-slate-200/80"
+                  }`}
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-semibold text-brand-700 tabular-nums">{v.date}</span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-semibold text-brand-700 tabular-nums">
+                          {v.date} {v.time ? `· ${v.time}` : ""}
+                        </span>
                         <span className="text-slate-300">/</span>
                         <span className="text-sm font-semibold text-slate-950">{v.clinicName}</span>
+                        {v.sentByVet && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-brand-700 px-2.5 py-0.5 text-[10px] font-semibold text-white">
+                            <Stethoscope className="h-3 w-3" />
+                            獸醫師端傳送
+                          </span>
+                        )}
                       </div>
                       <p className="text-xs text-slate-500 mt-0.5">
                         {v.vetName}・主訴：{v.chiefComplaint}
                       </p>
                     </div>
-                    {v.nextFollowUpDate && (
-                      <span className="rounded-md bg-amber-50 border border-amber-200/80 px-2.5 py-1 text-[11px] font-medium text-amber-800 tabular-nums">
-                        建議回診 {v.nextFollowUpDate}
-                      </span>
-                    )}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {v.costTier && (
+                        <span className="rounded-md bg-slate-100 border border-slate-200 px-2.5 py-1 text-[10px] font-medium text-slate-700">
+                          方案分級：{v.costTier}
+                        </span>
+                      )}
+                      {v.nextFollowUpDate && (
+                        <span className="rounded-md bg-amber-50 border border-amber-200/80 px-2.5 py-1 text-[11px] font-medium text-amber-800 tabular-nums">
+                          建議回診 {v.nextFollowUpDate}
+                        </span>
+                      )}
+                    </div>
                   </div>
+
+                  {/* Highlighted Plain-Language Post-Visit Summary sent by Vet */}
+                  {v.postVisitSummary && (
+                    <div className="rounded-xl border border-brand-200 bg-brand-50/60 p-4 space-y-1.5 text-xs">
+                      <p className="font-semibold text-brand-900 flex items-center gap-1.5">
+                        <Sparkles className="h-3.5 w-3.5 text-brand-700" />
+                        診後白話衛教摘要（由 {v.vetName} 傳送給飼主）
+                      </p>
+                      <p className="text-slate-800 leading-relaxed whitespace-pre-line">
+                        {v.postVisitSummary}
+                      </p>
+                    </div>
+                  )}
 
                   <div className="rounded-xl bg-slate-50/80 border border-slate-200/60 p-3.5 text-xs text-slate-600 space-y-1.5">
                     <p>
-                      <span className="font-semibold text-slate-900">院所備註：</span>
+                      <span className="font-semibold text-slate-900">臨床檢查與處置紀錄：</span>
                       {v.clinicalNotes}
                     </p>
                     <p>
-                      <span className="font-semibold text-slate-900">照護指示：</span>
+                      <span className="font-semibold text-slate-900">返家照護醫囑：</span>
                       {v.careInstructions}
                     </p>
                   </div>
@@ -1799,7 +2191,7 @@ export function DiaryAndLabsView() {
         open={Boolean(sharingVisit)}
         onClose={() => setSharingVisit(null)}
         maxWidthClass="max-w-md"
-        title="跨院授權分享摘要"
+        title="跨院／家人授權分享摘要"
         footer={
           sharingVisit ? (
             <button
@@ -1808,7 +2200,7 @@ export function DiaryAndLabsView() {
               className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 transition"
             >
               {copiedVisit ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-              {copiedVisit ? "已複製摘要，可直接貼給他院獸醫師" : "一鍵複製純文字摘要"}
+              {copiedVisit ? "已複製摘要，可直接貼給家人或他院獸醫師" : "一鍵複製純文字摘要"}
             </button>
           ) : undefined
         }
@@ -1816,11 +2208,32 @@ export function DiaryAndLabsView() {
         {sharingVisit && (
           <div className="space-y-4">
             <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 text-xs text-slate-700 space-y-1.5 leading-relaxed">
-              <p><strong>毛孩：</strong>{activePet.name}（{activePet.breed}／{activePet.ageYears}歲）</p>
-              <p><strong>日期與院所：</strong>{sharingVisit.date}｜{sharingVisit.clinicName}</p>
-              <p><strong>主訴：</strong>{sharingVisit.chiefComplaint}</p>
-              <p><strong>備註：</strong>{sharingVisit.clinicalNotes}</p>
-              <p><strong>照護指示：</strong>{sharingVisit.careInstructions}</p>
+              <p>
+                <strong>毛孩：</strong>
+                {activePet.name}（{activePet.breed || "米克斯"}／{activePet.ageYears}歲）
+              </p>
+              <p>
+                <strong>日期與院所：</strong>
+                {sharingVisit.date}｜{sharingVisit.clinicName}（{sharingVisit.vetName}）
+              </p>
+              <p>
+                <strong>主訴：</strong>
+                {sharingVisit.chiefComplaint}
+              </p>
+              {sharingVisit.postVisitSummary && (
+                <p className="whitespace-pre-line">
+                  <strong>診後摘要：</strong>
+                  {sharingVisit.postVisitSummary}
+                </p>
+              )}
+              <p>
+                <strong>備註：</strong>
+                {sharingVisit.clinicalNotes}
+              </p>
+              <p>
+                <strong>照護指示：</strong>
+                {sharingVisit.careInstructions}
+              </p>
             </div>
             <DisclaimerBanner compact />
           </div>

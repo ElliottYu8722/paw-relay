@@ -1,0 +1,65 @@
+import { clientIpFromHeaders, proxyAiRequest } from "../src/lib/ai/proxy.ts";
+
+export interface ChatBinding {
+  idFromName(name: string): string;
+  get(id: string): { fetch(request: Request): Promise<Response> };
+}
+
+export interface WorkerEnv {
+  ASSETS: { fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> };
+  GEMINI_API_KEY?: string;
+  GEMINI_UPSTREAM?: string;
+  BOARD_ADMIN_TOKEN?: string;
+  CHAT?: ChatBinding;
+}
+
+export { CommunityHub } from "./hub.ts";
+
+const FALLBACK = "AI 暫時不能用，請直接點清單。";
+
+function jsonError(status: number): Response {
+  return new Response(JSON.stringify({ error: FALLBACK }), {
+    status,
+    headers: { "Content-Type": "application/json; charset=utf-8" },
+  });
+}
+
+function routePath(pathname: string): string {
+  if (pathname.length > 1 && pathname.endsWith("/")) return pathname.slice(0, -1);
+  return pathname;
+}
+
+/** POST /api/ai 轉送 Gemini。其他 /api 拒絕。頁面交給靜態資源。 */
+export async function handleWorkerRequest(request: Request, env: WorkerEnv, fetchImpl?: typeof fetch): Promise<Response> {
+  const path = routePath(new URL(request.url).pathname);
+  if (path === "/api/ai") {
+    if (request.method !== "POST") return jsonError(405);
+    return proxyAiRequest(request, {
+      apiKey: env.GEMINI_API_KEY || "",
+      upstream: env.GEMINI_UPSTREAM,
+      ip: clientIpFromHeaders(request.headers),
+      fetchImpl,
+    });
+  }
+  if (path.startsWith("/api/chat") || path.startsWith("/api/board") || path.startsWith("/api/photos") || path.startsWith("/api/care")) {
+    if (!env.CHAT) {
+      return new Response(JSON.stringify({ error: "留言服務暫時不能用。" }), {
+        status: 503,
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+      });
+    }
+    const stub = env.CHAT.get(env.CHAT.idFromName("community"));
+    return stub.fetch(request);
+  }
+  if (path.startsWith("/api/")) return jsonError(404);
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return new Response("method", { status: 405 });
+  }
+  return env.ASSETS.fetch(request);
+}
+
+export default {
+  async fetch(request: Request, env: WorkerEnv): Promise<Response> {
+    return handleWorkerRequest(request, env);
+  },
+};

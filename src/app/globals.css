@@ -3,9 +3,16 @@
 @tailwind utilities;
 
 @layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
   html {
     background-color: #F8FAFC;
     color: #09090B;
+    overflow-x: clip;
     -webkit-tap-highlight-color: transparent;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -13,8 +20,123 @@
 
   body {
     background-color: #F8FAFC;
+    overflow-x: clip;
     font-feature-settings: "tnum" on, "lnum" on, "cv02" on;
   }
+
+  a,
+  button {
+    box-sizing: border-box;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #0f766e;
+    outline-offset: 2px;
+  }
+
+  button:active:not(:disabled) {
+    transform: translateY(0.5px);
+  }
+}
+
+.choice-on {
+  background-color: #0f766e;
+  border-color: #0f766e;
+  color: #ffffff;
+}
+
+.btn-primary:active:not(:disabled) {
+  transform: scale(0.99);
+}
+
+.save-bar {
+  position: sticky;
+  bottom: 0;
+}
+
+/* Balanced Clinical Dark Mode */
+html.dark,
+html.dark body {
+  background-color: #090D16;
+  color: #F1F5F9;
+  color-scheme: dark;
+}
+
+html.dark header,
+html.dark nav {
+  background-color: rgba(15, 23, 42, 0.9) !important;
+  border-color: #1E293B !important;
+}
+
+html.dark .bg-slate-50,
+html.dark .bg-slate-50\/50,
+html.dark .bg-slate-50\/60,
+html.dark .bg-slate-50\/70,
+html.dark .bg-slate-50\/80 {
+  background-color: #0F172A !important;
+}
+
+html.dark .bg-white,
+html.dark .bg-white\/85,
+html.dark .bg-white\/90 {
+  background-color: #131C2E !important;
+}
+
+html.dark .bg-slate-100,
+html.dark .bg-slate-100\/80,
+html.dark .bg-slate-200\/70 {
+  background-color: #1E293B !important;
+}
+
+html.dark .text-slate-950,
+html.dark .text-slate-900 {
+  color: #F8FAFC !important;
+}
+
+html.dark .text-slate-800,
+html.dark .text-slate-700 {
+  color: #E2E8F0 !important;
+}
+
+html.dark .text-slate-600,
+html.dark .text-slate-500 {
+  color: #94A3B8 !important;
+}
+
+html.dark .border-slate-100,
+html.dark .border-slate-200,
+html.dark .border-slate-200\/60,
+html.dark .border-slate-200\/70,
+html.dark .border-slate-200\/80,
+html.dark .border-slate-200\/90,
+html.dark .border-slate-300 {
+  border-color: #263449 !important;
+}
+
+html.dark .divide-slate-100 > :not([hidden]) ~ :not([hidden]),
+html.dark .divide-slate-200\/80 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #1E293B !important;
+}
+
+html.dark input:not([type="checkbox"]):not([type="radio"]),
+html.dark select,
+html.dark textarea {
+  background-color: #0B1220 !important;
+  color: #F8FAFC !important;
+  border-color: #334155 !important;
+}
+
+/* Preserve normal/abnormal lab range tints clearly in Dark Mode */
+html.dark .lab-row-normal {
+  background-color: rgba(16, 185, 129, 0.13) !important;
+}
+
+html.dark .lab-row-abnormal {
+  background-color: rgba(244, 63, 94, 0.18) !important;
 }
 
 .no-scrollbar::-webkit-scrollbar {

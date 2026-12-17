@@ -216,7 +216,7 @@ export function ImagingReportsView({
           annotation: "",
         });
       } catch {
-        showToast("部分圖片讀取失敗", "請確認檔案為 JPG、PNG 或 WebP 圖片格式。", "amber");
+        showToast("部分圖片讀取失敗", "請改用 JPG、PNG 或 WebP。", "amber");
       }
     }
     if (added.length > 0) {
@@ -238,15 +238,15 @@ export function ImagingReportsView({
     setShowBuilder(true);
     setDraftPhotos((prev) => [...prev, sampleCard]);
     showToast(
-      "已載入胸腔 X 光示範影像草稿",
-      "可自由修改上方小標題與下方註解，並點擊按鈕建立與傳輸給飼主！"
+      "已載入示範影像",
+      "可修改標題與註解後再傳送。"
     );
   };
 
   const handleSaveOrPushDrafts = async (e: React.FormEvent) => {
     e.preventDefault();
     if (draftPhotos.length === 0) {
-      showToast("請至少加入一張影像照片", "上傳照片後可為每張照片填寫上方小標題與下方註解。", "amber");
+      showToast("請先加入照片", "上傳後可填標題與註解。", "amber");
       return;
     }
 
@@ -328,8 +328,8 @@ export function ImagingReportsView({
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
     showToast(
-      "已匯出含原圖影像報告包",
-      "可透過 LINE、AirDrop 或 Email 傳送檔案給飼主／跨院獸醫師一鍵匯入。"
+      "已匯出影像報告",
+      "可用 LINE 或郵件傳給對方。"
     );
   };
 
@@ -375,7 +375,7 @@ export function ImagingReportsView({
       const raw = await file.text();
       await importPortableImagingJson(raw);
     } catch {
-      showToast("檔案讀取失敗", "請選擇有效的 .json 影像報告包檔案。", "red");
+      showToast("檔案讀取失敗", "請選擇影像報告檔。", "red");
     }
     e.target.value = "";
   };
@@ -392,7 +392,7 @@ export function ImagingReportsView({
       const photoRef = await saveImageToDb(compressed);
       updateImagingPhotoMeta(reportId, photoId, { photoRef });
     } catch {
-      showToast("圖片讀取失敗", "請重新選擇圖片檔案。", "amber");
+      showToast("圖片讀取失敗", "請重新選擇圖片。", "amber");
     }
     e.target.value = "";
   };

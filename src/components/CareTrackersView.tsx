@@ -387,7 +387,7 @@ export function CareTrackersView() {
       }
     }
     if (Object.keys(numericMap).length === 0) {
-      showToast("請至少輸入一項數值", "填入本次量測數據後即可新增紀錄。", "amber");
+      showToast("請至少填一項", "填完即可新增紀錄。", "amber");
       return;
     }
     const today = getLocalToday();
@@ -491,7 +491,7 @@ export function CareTrackersView() {
       });
       setPhotoNote("");
     } catch {
-      showToast("照片上傳失敗", "請重新選擇圖片檔。", "amber");
+      showToast("照片上傳失敗", "請重新選擇圖片。", "amber");
     }
   };
 

@@ -12,7 +12,11 @@
   html {
     background-color: #F8FAFC;
     color: #09090B;
+    /* Keep vertical scrolling explicit. overflow-x: clip alone can compute
+       overflow-y to clip and freeze the page once a tall handover is shown. */
     overflow-x: clip;
+    overflow-y: auto;
+    scroll-padding-bottom: calc(6.75rem + env(safe-area-inset-bottom, 0px));
     -webkit-tap-highlight-color: transparent;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -21,7 +25,14 @@
   body {
     background-color: #F8FAFC;
     overflow-x: clip;
+    overflow-y: auto;
     font-feature-settings: "tnum" on, "lnum" on, "cv02" on;
+  }
+
+  @media (min-width: 768px) {
+    html {
+      scroll-padding-bottom: 2rem;
+    }
   }
 
   a,
@@ -58,6 +69,65 @@
   bottom: 0;
 }
 
+/* Clear the fixed mobile tab bar, including the iOS home indicator. */
+.app-shell {
+  padding-bottom: calc(6.75rem + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 768px) {
+  .app-shell {
+    padding-bottom: 3rem;
+  }
+}
+
+@media print {
+  .app-shell {
+    padding-bottom: 2rem;
+  }
+}
+
+/* Action titles sit on cards that turn navy in dark mode. Keep rose/amber/emerald
+   950 for light mode, and switch to light ink so large copy stays >= 4.5:1. */
+.action-title-red {
+  color: #4c0519;
+}
+.action-title-amber {
+  color: #451a03;
+}
+.action-title-green {
+  color: #022c22;
+}
+
+html.dark .action-title-red {
+  color: #ffe4e6;
+}
+html.dark .action-title-amber {
+  color: #fef3c7;
+}
+html.dark .action-title-green {
+  color: #d1fae5;
+}
+
+.plan-badge-basic {
+  background-color: #0f172a;
+  color: #f8fafc;
+}
+
+html.dark .plan-badge-basic {
+  background-color: #f8fafc;
+  color: #0f172a;
+}
+
+.plan-status-current {
+  background-color: #e2e8f0;
+  color: #0f172a;
+}
+
+html.dark .plan-status-current {
+  background-color: #334155;
+  color: #f8fafc;
+}
+
 /* Balanced Clinical Dark Mode */
 html.dark,
 html.dark body {
@@ -73,10 +143,14 @@ html.dark nav {
 }
 
 html.dark .bg-slate-50,
+html.dark .bg-slate-50\/35,
+html.dark .bg-slate-50\/40,
+html.dark .bg-slate-50\/45,
 html.dark .bg-slate-50\/50,
 html.dark .bg-slate-50\/60,
 html.dark .bg-slate-50\/70,
-html.dark .bg-slate-50\/80 {
+html.dark .bg-slate-50\/80,
+html.dark .bg-slate-50\/90 {
   background-color: #0F172A !important;
 }
 
@@ -88,7 +162,9 @@ html.dark .bg-white\/90 {
 
 html.dark .bg-slate-100,
 html.dark .bg-slate-100\/80,
-html.dark .bg-slate-200\/70 {
+html.dark .bg-slate-100\/90,
+html.dark .bg-slate-200\/70,
+html.dark .bg-slate-200\/80 {
   background-color: #1E293B !important;
 }
 
@@ -161,8 +237,8 @@ html.dark .lab-row-abnormal {
 }
 
 .modal-shell {
-  max-height: calc(100vh - 1.5rem);
-  max-height: calc(100dvh - 1.5rem);
+  max-height: calc(100vh - 1.5rem - env(safe-area-inset-bottom, 0px));
+  max-height: calc(100dvh - 1.5rem - env(safe-area-inset-bottom, 0px));
 }
 
 @media (min-width: 640px) {
@@ -174,4 +250,6 @@ html.dark .lab-row-abnormal {
 
 .modal-scroll-body {
   -webkit-overflow-scrolling: touch;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }

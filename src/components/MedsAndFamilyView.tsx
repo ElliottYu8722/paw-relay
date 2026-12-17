@@ -832,8 +832,8 @@ export function MedsAndFamilyView() {
                         onClick={() => {
                           downloadMedicationCalendarIcs(activePet, med);
                           showToast(
-                            "已匯出手機行事曆提醒 (.ics)",
-                            "點開下載的 .ics 檔案即可加入 iPhone / Android 系統每日定時鬧鐘提醒。"
+                            "已匯出行事曆",
+                            "打開檔案即可加入提醒。"
                           );
                         }}
                         title="匯出至手機行事曆設定真實每日提醒"
@@ -1300,8 +1300,8 @@ export function MedsAndFamilyView() {
                           onClick={() => {
                             downloadPreventionCalendarIcs(activePet, rec);
                             showToast(
-                              "已匯出預防保健提醒 (.ics)",
-                              `將於到期前一日提醒「${activePet.name}：${rec.label}」。`
+                              "已匯出提醒",
+                              `到期前會提醒 ${rec.label}。`
                             );
                           }}
                           className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"

@@ -17,6 +17,8 @@ import {
   INITIAL_TRACKER_ENTRIES,
   INITIAL_VISITS,
 } from "@/data/demoData";
+import { TRACKER_TEMPLATES } from "@/data/trackerTemplates";
+import { isRespiratoryRateTracker } from "@/lib/breathingRate";
 import { uploadPhoto } from "@/lib/community/client";
 import { clearDemoDaily, clearStaleDemo, DEMO_FLAG, demoBootAction } from "@/lib/daily/store";
 import { clearAllImagesFromDb, getImageFromDb, saveImageToDb } from "@/lib/imageDb";
@@ -185,6 +187,9 @@ interface AppContextValue extends WorkspaceState {
   pendingDemoScenarioId: string | null;
   triggerDemoScenario: (scenarioId: string, petId: string) => void;
   clearPendingDemoScenario: () => void;
+  breathingCounterToken: number;
+  openBreathingCounter: () => void;
+  setRestingRrAlert: (petId: string, bpm: number | null) => void;
 
   unreadOwnerCount: number;
   unreadLabsAndVisitsCount: number;
@@ -321,6 +326,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     "feline diabetes mellitus SGLT2 inhibitor"
   );
   const [pendingDemoScenarioId, setPendingDemoScenarioId] = useState<string | null>(null);
+  const [breathingCounterToken, setBreathingCounterToken] = useState(0);
   const [toast, setToast] = useState<ToastNotification | null>(null);
   const channelRef = useRef<BroadcastChannel | null>(null);
 
@@ -2121,6 +2127,52 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     showToast("已清除所有本機資料", "所有儲存於瀏覽器與 IndexedDB 的文字與照片皆已永久移除。");
   };
 
+  const openBreathingCounter = () => {
+    const pet = activePet;
+    if (!pet) return;
+    setCurrentState((prev) => {
+      if (prev.careTrackers.some((tracker) => tracker.petId === pet.id && isRespiratoryRateTracker(tracker))) {
+        return prev;
+      }
+      const template = TRACKER_TEMPLATES.find((item) => item.templateId === "tpl-cardio");
+      if (!template) return prev;
+      const tracker: CareTracker = {
+        id: `trk-${Date.now()}`,
+        petId: pet.id,
+        title: template.title,
+        categoryTag: template.categoryTag,
+        description: template.description,
+        createdAt: getLocalToday(),
+        modules: { ...template.modules },
+        metricDefs: template.metricDefs.map((metric) => ({
+          key: metric.key,
+          label: metric.label,
+          unit: metric.unit,
+        })),
+        redFlagChecklist: [...template.redFlagChecklist],
+      };
+      return { ...prev, careTrackers: [tracker, ...prev.careTrackers] };
+    });
+    setOwnerTab("trackers");
+    setBreathingCounterToken((token) => token + 1);
+  };
+
+  const setRestingRrAlert = (petId: string, bpm: number | null) => {
+    setCurrentState((prev) => ({
+      ...prev,
+      pets: prev.pets.map((pet) => {
+        if (pet.id !== petId) return pet;
+        if (bpm === null || !Number.isFinite(bpm)) {
+          const next = { ...pet };
+          delete next.restingRrAlertBpm;
+          return next;
+        }
+        return { ...pet, restingRrAlertBpm: bpm };
+      }),
+    }));
+    showToast(bpm === null ? "已清除提醒值" : "已儲存提醒值", "只套用在這隻毛孩。");
+  };
+
   return (
     <AppContext.Provider
       value={{
@@ -2143,6 +2195,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         pendingDemoScenarioId,
         triggerDemoScenario,
         clearPendingDemoScenario: () => setPendingDemoScenarioId(null),
+        breathingCounterToken,
+        openBreathingCounter,
+        setRestingRrAlert,
         unreadOwnerCount,
         unreadLabsAndVisitsCount,
         unreadImagingCount,

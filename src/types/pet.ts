@@ -35,6 +35,8 @@ export interface PetProfile {
   friendCode?: string;
   microchipId?: string;
   bcsScore?: number;
+  /** Clinic-set resting respiratory alert (breaths/min). Unset means no owner alert. */
+  restingRrAlertBpm?: number;
 }
 
 export interface TriageQuestion {
@@ -366,6 +368,8 @@ export interface CareTrackerEntry {
   entryType: "metric" | "event" | "treatment" | "photo";
   // Numeric measurements
   values?: Record<string, number>;
+  /** 睡著 or 醒著休息. Only set on resting respiratory measurements. */
+  breathState?: "asleep" | "awake_rest";
   contextNote?: string;
   // Event & seizure duration (manual time & duration input primary)
   durationSec?: number;

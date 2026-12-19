@@ -110,7 +110,7 @@ export function ConnectAndChatView() {
     try {
       await navigator.clipboard.writeText(petFriendCode);
       setCopiedFriendCode(true);
-      showToast("已複製毛孩好友碼", `請將 ${petFriendCode} 提供給看診獸醫師即可完成雙向綁定。`);
+      showToast("已複製好友碼", "交給獸醫師即可完成綁定。");
       setTimeout(() => setCopiedFriendCode(false), 2000);
     } catch {
       // ignore
@@ -202,7 +202,7 @@ export function ConnectAndChatView() {
       const res = await importPortableImagingJson(raw);
       if (res.ok) setOwnerTab("imaging");
     } catch {
-      showToast("讀取檔案失敗", "請確認上傳有效的 .json 影像報告包。", "red");
+      showToast("讀取檔案失敗", "請改選影像報告檔。", "red");
     }
     e.target.value = "";
   };
@@ -234,7 +234,7 @@ export function ConnectAndChatView() {
     saveBoardPosts([post, ...posts]);
     setNewPostTitle("");
     setNewPostBody("");
-    showToast("已發佈交流貼文", "提醒：緊急醫療狀況請直接使用「急診分級」並聯繫動物醫院。");
+    showToast("已發佈貼文", "緊急狀況請改用急診分級。");
   };
 
   const handleAddReply = (postId: string) => {

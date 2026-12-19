@@ -418,7 +418,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         (err.name === "QuotaExceededError" || err.code === 22);
       showToast(
         isQuota ? "本機儲存空間已滿" : "本機存檔發生異常",
-        "請點擊右上角「資料與備份」匯出 JSON 備份，並清理過舊資料以免新紀錄遺失。",
+        "請先匯出備份，並清掉較舊的資料。",
         "red"
       );
     }
@@ -553,7 +553,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setDemoState(DEMO_SANDBOX_STATE);
     setActivePetId(DEMO_SANDBOX_STATE.pets[0].id);
     setActiveMemberId(DEMO_SANDBOX_STATE.familyMembers[0].id);
-    showToast("已進入 Demo 展示沙盒", "已載入 3 隻模擬毛孩、IDEXX 血檢、好友院所與完整追蹤資料。", "teal", 2400);
+    showToast("已進入示範沙盒", "已載入模擬毛孩與示範資料。", "teal", 2400);
   };
 
   const exitDemoMode = () => {
@@ -561,7 +561,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setIsDemoActive(false);
     setActivePetId(realState.pets[0]?.id || "");
     setActiveMemberId(realState.familyMembers[0]?.id || "self-owner");
-    showToast("已回到乾淨正式空間", "所有模擬示範資料已隱藏，僅顯示您的真實紀錄。");
+    showToast("已回到正式空間", "模擬資料已隱藏。");
   };
 
   const resetDemoData = () => {
@@ -570,7 +570,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setIsDemoActive(true);
     setActivePetId(DEMO_SANDBOX_STATE.pets[0].id);
     setActiveMemberId(DEMO_SANDBOX_STATE.familyMembers[0].id);
-    showToast("已還原 Demo 初始情境", "所有演練用示範資料已重置。");
+    showToast("已還原示範資料", "演練資料已重置。");
   };
 
   const triggerDemoScenario = (scenarioId: string, petId: string) => {
@@ -603,7 +603,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ],
     }));
     setActivePetId(newPet.id);
-    showToast("已建立寵物健康檔", `${newPet.name} 已建立（專屬好友碼：${newPet.friendCode}）。`);
+    showToast("已建立健康檔", `${newPet.name} 已建立。`);
   };
 
   const updatePet = (petId: string, updates: Partial<Omit<PetProfile, "id">>) => {
@@ -639,7 +639,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ...prev.auditLogs,
       ],
     }));
-    showToast("已更新寵物健康檔", "最新體重、體態、病史與過敏資訊已同步。");
+    showToast("已更新健康檔", "體重、病史與過敏已更新。");
   };
 
   const deletePet = (petId: string) => {
@@ -659,7 +659,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       friendConnections: prev.friendConnections.filter((fc) => fc.petId !== petId),
     }));
     setActivePetId(remaining[0]?.id || "");
-    showToast("已刪除寵物檔案", "該寵物所有相關紀錄已自目前空間移除。");
+    showToast("已刪除寵物檔案", "相關紀錄已一併移除。");
   };
 
   // === FAMILY CRUD ===
@@ -680,7 +680,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ...prev.auditLogs,
       ],
     }));
-    showToast("已新增家庭成員", `${member.name} 已加入共享照護名單。`);
+    showToast("已新增家人", `${member.name} 已加入。`);
   };
 
   const removeFamilyMember = (memberId: string) => {
@@ -760,8 +760,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     );
 
     showToast(
-      "30 秒交接單已儲存",
-      syncToDiary ? "已回寫健康日記與就診紀錄，獸醫師端可立即檢視。" : "已儲存至交接紀錄。"
+      "交接單已儲存",
+      syncToDiary ? "已寫入日記與就診紀錄。" : "已存進交接紀錄。"
     );
   };
 
@@ -799,7 +799,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ],
       };
     });
-    showToast("健康日記已儲存", "排便 Fecal Score、尿量與觀察紀錄已加入時間軸。");
+    showToast("日記已儲存", "觀察紀錄已加入時間軸。");
   };
 
   const updateDiaryEntry = (
@@ -887,7 +887,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }),
       `已同步新增預防保健紀錄：${record.label}`
     );
-    showToast("已儲存預防針／驅蟲紀錄", `「${record.label}」已加入到期提醒，並獲得共好點數 +10 點。`);
+    showToast("已儲存預防紀錄", `「${record.label}」已加上到期提醒。`);
   };
 
   const updatePrevention = (
@@ -898,7 +898,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ...prev,
       prevention: prev.prevention.map((p) => (p.id === recordId ? { ...p, ...updates } : p)),
     }));
-    showToast("已更新預防保健紀錄", "施打／投藥日期與下次到期提醒已同步。");
+    showToast("已更新預防紀錄", "日期與下次提醒已更新。");
   };
 
   const deletePrevention = (recordId: string) => {
@@ -906,7 +906,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ...prev,
       prevention: prev.prevention.filter((p) => p.id !== recordId),
     }));
-    showToast("已刪除預防紀錄", "該筆預防針／驅蟲紀錄已移除。");
+    showToast("已刪除預防紀錄", "這筆紀錄已移除。");
   };
 
   // === VET <-> OWNER FRIEND CONNECTIONS & PORTABLE SYNC ===
@@ -915,7 +915,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       (c) => c.petId === conn.petId && c.clinicCode.toUpperCase() === conn.clinicCode.toUpperCase()
     );
     if (exists) {
-      showToast("已在好友名單中", `${conn.clinicName} 已與 ${conn.petName} 建立醫病好友綁定。`, "amber");
+      showToast("已在好友名單", `${conn.clinicName} 已綁定。`, "amber");
       return;
     }
     const newConn: FriendConnection = {
@@ -944,7 +944,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }),
       `${conn.petName} 與 ${conn.clinicName}（${conn.vetName}）已成為醫病好友`
     );
-    showToast("醫病好友綁定成功！", `${conn.clinicName}（${conn.vetName}）現可直接傳送診後摘要、就診紀錄與 IDEXX 血檢給飼主。`);
+    showToast("好友綁定成功", "院所現在可以傳送紀錄。");
   };
 
   const removeFriendConnection = (connId: string) => {
@@ -952,7 +952,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ...prev,
       friendConnections: prev.friendConnections.filter((c) => c.id !== connId),
     }));
-    showToast("已解除好友綁定", "已停止對該院所的病歷與傳送連結。");
+    showToast("已解除綁定", "已停止與此院所連動。");
   };
 
   const updateFriendPermissions = (
@@ -965,7 +965,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         c.id === connId ? { ...c, permissions } : c
       ),
     }));
-    showToast("已更新授權權限", "院所端可見之病歷範圍已即時更新。");
+    showToast("已更新授權", "院所可見範圍已更新。");
   };
 
   // === BLOOD TESTS & VISITS (INCLUDING VET -> OWNER PUSH!) ===
@@ -983,7 +983,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ...prev.auditLogs,
       ],
     }));
-    showToast("已儲存血檢表格", `已將 ${report.metrics.length} 項數值存入本地血檢表格與趨勢圖。`);
+    showToast("已儲存血檢", `已存入 ${report.metrics.length} 項數值。`);
   };
 
   const sendVetBloodTestToOwner = (report: Omit<BloodTestReport, "id">): string => {
@@ -1039,8 +1039,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
     const syncCode = encodeVetSyncPacket(packet);
     showToast(
-      "已存成本地表格並傳送給飼主端！",
-      `飼主端「日記・血檢 → 血檢趨勢」已即時收到此份 ${report.metrics.length} 項 IDEXX 血檢報告。`
+      "已傳送血檢",
+      `飼主端已收到 ${report.metrics.length} 項數值。`
     );
     return syncCode;
   };
@@ -1053,7 +1053,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ...prev,
       bloodTests: prev.bloodTests.map((b) => (b.id === reportId ? { ...b, ...updates } : b)),
     }));
-    showToast("已更新血檢報告", "數值與趨勢圖已同步更新。");
+    showToast("已更新血檢", "數值與趨勢已更新。");
   };
 
   const deleteBloodTest = (reportId: string) => {
@@ -1061,7 +1061,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ...prev,
       bloodTests: prev.bloodTests.filter((b) => b.id !== reportId),
     }));
-    showToast("已刪除血檢報告", "該筆檢驗紀錄已移除。");
+    showToast("已刪除血檢", "這筆檢驗已移除。");
   };
 
   const addClinicVisit = (visit: Omit<ClinicVisit, "id">) => {
@@ -1074,7 +1074,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ...prev.auditLogs,
       ],
     }));
-    showToast("已新增就診紀錄", "已加入可搜尋就診時間軸。");
+    showToast("已新增就診紀錄", "已加入就診時間軸。");
   };
 
   const sendVetVisitToOwner = (
@@ -1169,8 +1169,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
     const syncCode = encodeVetSyncPacket(packet);
     showToast(
-      "已傳送就診紀錄與診後摘要給飼主！",
-      "飼主端已即時收到未讀通知、結構化就診紀錄、診後白話摘要與回診提醒（共好點數 +30）。"
+      "已傳送就診摘要",
+      "飼主端已收到這次看診內容。"
     );
     return syncCode;
   };
@@ -1180,7 +1180,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   ): { ok: boolean; summary: string; hasImaging?: boolean } => {
     const packet = decodeVetSyncPacket(rawCode);
     if (!packet) {
-      showToast("同步碼格式無效", "請確認貼上的是獸醫師端產生的 PAWSYNC1. 傳送碼或連結。", "red");
+      showToast("同步碼無效", "請貼上獸醫師的傳送碼。", "red");
       return { ok: false, summary: "同步碼格式無效" };
     }
 
@@ -1192,7 +1192,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ) || activePet;
 
     if (!matchedPet) {
-      showToast("請先建立毛孩檔案", "建立毛孩基本資料後即可匯入院所傳送的紀錄。", "amber");
+      showToast("請先建立毛孩檔案", "建立後才能收下院所紀錄。", "amber");
       return { ok: false, summary: "尚未建立毛孩檔案" };
     }
 
@@ -1343,7 +1343,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
 
     const summary = `已成功接收來自 ${packet.clinicName}（${packet.vetName}）的${parts.join("、")}！`;
-    showToast("已接收獸醫師傳送資料", summary);
+    showToast("已收下院所資料", "新的就診與檢查已加入。");
     return { ok: true, summary, hasImaging };
   };
 
@@ -1395,8 +1395,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     );
 
     showToast(
-      "已新增影像報告資料夾",
-      `已將 ${totalPhotos} 張「${modSummary}」照片存入 ${valid[0].date} 資料夾，獸醫師端可同步檢視。`
+      "已新增影像",
+      `已存入 ${totalPhotos} 張照片。`
     );
   };
 
@@ -1533,8 +1533,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
 
     showToast(
-      "已建立並傳送影像報告給飼主端！",
-      `飼主端「影像報告 → ${first?.date || ""} → ${modSummary}」已即時收到 ${totalPhotos} 張影像與小標題／註解。`
+      "已傳送影像報告",
+      `飼主端已收到 ${totalPhotos} 張照片。`
     );
 
     return { syncCode, portablePackageJson };
@@ -1567,7 +1567,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }),
       "影像報告照片小標題／註解已同步更新"
     );
-    showToast("已更新照片小標題／註解", "修改內容已即時同步保存。");
+    showToast("已更新照片說明", "修改已儲存。");
   };
 
   const deleteImagingPhoto = (reportId: string, photoId: string) => {
@@ -1582,7 +1582,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         // Strictly remove empty report records so empty Modality / Date folders never remain!
         .filter((rep) => rep.photos.length > 0),
     }));
-    showToast("已移除影像照片", "若該分類或當日已無其他照片，空資料夾已自動隱藏。");
+    showToast("已移除照片", "空的資料夾會自動隱藏。");
   };
 
   const exportDateImagingPackage = async (petId: string, date?: string): Promise<string> => {
@@ -1631,7 +1631,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   ): Promise<{ ok: boolean; summary: string }> => {
     const pkg = decodePortableImagingPackage(rawJson);
     if (!pkg) {
-      showToast("影像報告檔案格式無效", "請選擇由 PawRelay 匯出的 .json 影像報告檔。", "red");
+      showToast("檔案格式無效", "請選擇影像報告檔。", "red");
       return { ok: false, summary: "影像報告檔案格式無效" };
     }
 
@@ -1643,7 +1643,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ) || activePet;
 
     if (!matchedPet) {
-      showToast("請先建立毛孩檔案", "建立毛孩檔案後即可匯入影像報告。", "amber");
+      showToast("請先建立毛孩檔案", "建立後才能匯入影像。", "amber");
       return { ok: false, summary: "尚未建立毛孩檔案" };
     }
 
@@ -1698,7 +1698,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (newRecords.length === 0) {
-      showToast("此影像報告已在資料夾中", "所有照片皆已存在，無重複匯入。", "teal");
+      showToast("照片已在資料夾", "沒有新的照片要匯入。", "teal");
       return { ok: true, summary: "此影像報告已在資料夾中" };
     }
 
@@ -1720,7 +1720,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     );
 
     const summary = `已成功匯入 ${importedCount} 張高畫質影像（${modSummary}）至對應日期資料夾！`;
-    showToast("已匯入影像報告", summary);
+    showToast("已匯入影像", `已放入 ${importedCount} 張照片。`);
     return { ok: true, summary };
   };
 
@@ -1758,7 +1758,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ...prev.auditLogs,
       ],
     }));
-    showToast("已新增處方用藥", `${med.name} 已加入自選給藥時間排程。`);
+    showToast("已新增用藥", `${med.name} 已加入排程。`);
   };
 
   const updateMedication = (
@@ -1773,7 +1773,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ...prev.auditLogs,
       ],
     }));
-    showToast("已更新處方與給藥時間點", "既有給藥歷史已完整保留。");
+    showToast("已更新用藥", "給藥歷史仍保留。");
   };
 
   const deleteMedication = (medId: string) => {
@@ -1793,7 +1793,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }),
       "獸醫師已更新處方用藥核對標記"
     );
-    showToast("已更新院所核對狀態", "飼主端用藥清單將同步顯示最新核對標記。");
+    showToast("已更新核對狀態", "用藥清單已同步。");
   };
 
   const recordMedDose = (
@@ -1870,12 +1870,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }));
 
     showToast(
-      status === "given" ? "已完成給藥時間登錄" : `已記錄「${statusLabel}」`,
+      status === "given" ? "已記錄給藥" : `已記下「${statusLabel}」`,
       status === "vomited"
-        ? "已記錄餵藥後吐出，切勿自行立即補餵，建議先洽詢原開立獸醫師。"
+        ? "先不要自行補餵，請詢問獸醫。"
         : status === "missed"
-        ? "已登錄漏給紀錄，回診時可供獸醫師對照；切勿自行補雙倍劑量。"
-        : `${activeMember.name} 已記錄於 ${targetTime} 完成「${target.name}（${slotLabel}）」，共好點數 +5。`,
+        ? "已記下漏給，請勿自行補雙倍。"
+        : `${targetTime} 已完成給藥。`,
       status === "given" ? "teal" : "amber"
     );
     return { duplicate: false };
@@ -1904,7 +1904,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ...prev.auditLogs,
       ],
     }));
-    showToast("已建立照護追蹤計畫", `「${newTracker.title}」已可開始記錄數據、事件時間或照片。`);
+    showToast("已建立追蹤", `「${newTracker.title}」可以開始記了。`);
     return id;
   };
 
@@ -1918,7 +1918,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         t.id === trackerId ? { ...t, ...updates } : t
       ),
     }));
-    showToast("已更新追蹤計畫設定", "指標、給藥時間點與目標區間已同步更新。");
+    showToast("已更新追蹤", "指標與提醒已更新。");
   };
 
   const deleteCareTracker = (trackerId: string) => {
@@ -1927,7 +1927,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       careTrackers: prev.careTrackers.filter((t) => t.id !== trackerId),
       trackerEntries: prev.trackerEntries.filter((e) => e.trackerId !== trackerId),
     }));
-    showToast("已刪除追蹤計畫", "該追蹤計畫與其下紀錄已移除。");
+    showToast("已刪除追蹤", "計畫與紀錄已移除。");
   };
 
   const addTrackerEntry = (
@@ -1983,7 +1983,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ],
     }));
 
-    showToast("追蹤紀錄已儲存", `已寫入「${parentTracker?.title || "追蹤計畫"}」（共好點數 +10）。`);
+    showToast("紀錄已儲存", `已寫入「${parentTracker?.title || "追蹤"}」。`);
     return { duplicate: false };
   };
 
@@ -2012,7 +2012,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ...prev.pointHistory,
       ],
     }));
-    showToast("已完成衛教測驗", `獲得共好健康點數 +${points} 點。`);
+    showToast("測驗已完成", `獲得 ${points} 點。`);
   };
 
   const redeemVoucher = (
@@ -2021,8 +2021,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const currentPoints = currentState.pointHistory.reduce((sum, x) => sum + x.points, 0);
     if (currentPoints < item.pointsRequired) {
       showToast(
-        "目前點數尚未達標",
-        `還差 ${item.pointsRequired - currentPoints} 點即可申請「${item.title}」。`,
+        "點數還不夠",
+        `還差 ${item.pointsRequired - currentPoints} 點。`,
         "amber"
       );
       return { ok: false };
@@ -2063,8 +2063,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }));
 
     showToast(
-      "已產生兌換券憑證（待確認）",
-      `憑證碼 ${voucher.voucherCode} 已保留；實際合作贈品與兌換通路尚待最終確認。`
+      "兌換券已保留",
+      `憑證碼 ${voucher.voucherCode}，通路待確認。`
     );
     return { ok: true, voucher };
   };
@@ -2092,7 +2092,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const parsed = JSON.parse(rawJson);
       const ws = (parsed.workspace || parsed) as Partial<WorkspaceState>;
       if (!Array.isArray(ws.pets)) {
-        showToast("匯入格式錯誤", "請選擇由 PawRelay 匯出的有效備份 JSON 檔案。", "red");
+        showToast("匯入格式錯誤", "請選擇有效的備份檔。", "red");
         return false;
       }
       const next: WorkspaceState = {
@@ -2108,10 +2108,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setIsDemoActive(false);
       setRealState(next);
       setActivePetId(next.pets[0]?.id || "");
-      showToast("資料還原成功", `已成功匯入 ${next.pets.length} 隻毛孩的健康檔案。`);
+      showToast("資料已還原", `已匯入 ${next.pets.length} 隻毛孩。`);
       return true;
     } catch {
-      showToast("匯入失敗", "JSON 檔案損毀或格式不相容。", "red");
+      showToast("匯入失敗", "檔案無法讀取。", "red");
       return false;
     }
   };
@@ -2124,7 +2124,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setRealState(CLEAN_PRODUCTION_STATE);
     setActivePetId("");
     setActiveMemberId("self-owner");
-    showToast("已清除所有本機資料", "所有儲存於瀏覽器與 IndexedDB 的文字與照片皆已永久移除。");
+    showToast("已清除本機資料", "文字與照片都已移除。");
   };
 
   const openBreathingCounter = () => {

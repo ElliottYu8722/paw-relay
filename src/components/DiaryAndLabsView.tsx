@@ -376,7 +376,7 @@ export function DiaryAndLabsView() {
         photoCaption: prev.photoCaption || file.name,
       }));
     } catch {
-      showToast("圖片讀取失敗", "請重新選擇 JPG 或 PNG 照片。", "amber");
+      showToast("圖片讀取失敗", "請改選 JPG 或 PNG。", "amber");
     }
   };
 
@@ -532,18 +532,18 @@ export function DiaryAndLabsView() {
           return next;
         });
         showToast(
-          "報告 OCR 自動帶入完成",
-          `已辨識並填入 ${ocrRes.detectedMetrics.length} 項 IDEXX 檢驗值（空白未填項目將自動忽略）。`
+          "已帶入檢驗值",
+          `已填入 ${ocrRes.detectedMetrics.length} 項，空白會略過。`
         );
       } else {
         showToast(
           "已保留報告影像",
-          "未自動匹配到標準代碼，請於下方表格直接填寫有的項目（未填項目自動忽略）。",
+          "沒對到代碼，請在表格裡補上有的項目。",
           "amber"
         );
       }
     } catch {
-      showToast("報告讀取異常", "您可以直接在下方表格手動輸入數值。", "amber");
+      showToast("報告讀取異常", "請直接在表格填數值。", "amber");
     } finally {
       setOcrRunning(false);
     }
@@ -583,7 +583,7 @@ export function DiaryAndLabsView() {
     }
 
     if (validMetrics.length === 0) {
-      showToast("請至少填入一項檢驗數值", "有輸入的項目才會建檔，空白項目會自動忽略。", "amber");
+      showToast("請至少填一項", "空白項目會自動略過。", "amber");
       return;
     }
 

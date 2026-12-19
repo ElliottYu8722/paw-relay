@@ -69,11 +69,11 @@ export const TRACKER_TEMPLATES: TrackerTemplate[] = [
     description: "記錄熟睡時每分鐘呼吸次數（SRR）、體重與咳嗽／昏厥事件日誌。",
     modules: { metrics: true, events: true, treatment: false, photos: false },
     metricDefs: [
-      { key: "srr", label: "熟睡呼吸次數 (SRR)", unit: "次/分", targetHigh: 30 },
+      { key: "srr", label: "熟睡呼吸次數 (SRR)", unit: "次/分" },
       { key: "weight", label: "體重", unit: "kg" },
     ],
     redFlagChecklist: [
-      "熟睡呼吸次數持續超過獸醫師設定警示值（通常 >30–35 次/分）",
+      "熟睡呼吸次數超過獸醫師為這隻毛孩設定的提醒值",
       "出現張口呼吸、伸頸喘氣或舌頭發紫",
       "突然昏厥倒地或後肢冰冷無力",
     ],

@@ -59,6 +59,7 @@ import {
   resolveUrination,
 } from "@/lib/petUtils";
 import { decodeShare, type SharePayload } from "@/lib/share";
+import { parseVetThresholdInput } from "@/lib/breathingRate";
 import { getLocalToday, useAppStore } from "@/lib/store";
 import { buildVetSyncShareUrl, encodeVetSyncPacket } from "@/lib/syncPacket";
 import {
@@ -130,9 +131,11 @@ export function VetWorkspaceView() {
     addDiaryMessage,
     toggleVetMedConfirm,
     showToast,
+    setRestingRrAlert,
   } = useAppStore();
 
   const [caseTab, setCaseTab] = useState<VetCaseTab>("friends_overview");
+  const [rrAlertInput, setRrAlertInput] = useState("");
 
   // Vet Clinic Identity (editable for realistic pitch/clinic deployment)
   const [vetClinicName, setVetClinicName] = useState("桃園毛護動物專科醫院");
@@ -140,6 +143,12 @@ export function VetWorkspaceView() {
   const [vetClinicCode] = useState("VET-TY24H");
 
   // 1. Friend Binding & DJ1 Share Decoder state
+  useEffect(() => {
+    setRrAlertInput(
+      typeof activePet?.restingRrAlertBpm === "number" ? String(activePet.restingRrAlertBpm) : ""
+    );
+  }, [activePet?.id, activePet?.restingRrAlertBpm]);
+
   const [petFriendCodeInput, setPetFriendCodeInput] = useState("");
   const [djCodeInput, setDjCodeInput] = useState("");
   const [decodedDjShare, setDecodedDjShare] = useState<SharePayload | null>(null);
@@ -889,6 +898,55 @@ export function VetWorkspaceView() {
                   )}
                 </div>
               </div>
+            )}
+
+            {activePet && (
+              <form
+                data-testid="vet-rr-threshold"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const parsed = parseVetThresholdInput(rrAlertInput);
+                  if (!parsed.ok) {
+                    showToast("請輸入數字", "留空代表不提醒。", "amber");
+                    return;
+                  }
+                  setRestingRrAlert(activePet.id, parsed.value);
+                }}
+                className="rounded-xl border border-slate-200 bg-white p-4 space-y-2"
+              >
+                <p className="font-semibold text-slate-900">休息呼吸提醒值</p>
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  只給 {activePet.name}。飼主量到比這個數字更高時，畫面上只會出現請聯絡獸醫師的那一句。留空就不提醒。
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    inputMode="numeric"
+                    value={rrAlertInput}
+                    onChange={(event) => setRrAlertInput(event.target.value)}
+                    placeholder="次／分，可留空"
+                    className="w-40 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 tabular-nums"
+                  />
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-slate-900 px-3.5 py-2 font-semibold text-white"
+                  >
+                    儲存
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRrAlertInput("");
+                      setRestingRrAlert(activePet.id, null);
+                    }}
+                    className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-semibold text-slate-800"
+                  >
+                    清除
+                  </button>
+                </div>
+              </form>
             )}
           </div>
         )}

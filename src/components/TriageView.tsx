@@ -23,11 +23,13 @@ import {
   Send,
   ShieldCheck,
 } from "lucide-react";
+import { BreathingGuide } from "@/components/BreathingCounter";
 import { DisclaimerBanner } from "@/components/DisclaimerBanner";
 import { Modal } from "@/components/Modal";
 import { NoPetOnboarding } from "@/components/NoPetOnboarding";
 import { QrMark } from "@/components/QrMark";
 import { VoiceButton } from "@/components/VoiceButton";
+import { isHeartRelatedEmergency } from "@/lib/breathingRate";
 import { encodeShare } from "@/lib/share";
 import { useAppStore } from "@/lib/store";
 import {
@@ -83,6 +85,7 @@ export function TriageView() {
     handovers,
     saveHandover,
     jumpToVetJournal,
+    openBreathingCounter,
     pendingDemoScenarioId,
     clearPendingDemoScenario,
     showToast,
@@ -921,6 +924,27 @@ export function TriageView() {
               </ul>
             </div>
           </section>
+
+          {isHeartRelatedEmergency(currentResult) && (
+            <section
+              data-testid="breathing-triage-entry"
+              className="rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-6 shadow-hairline space-y-3"
+            >
+              <h4 className="text-sm font-semibold text-slate-950">休息呼吸次數</h4>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                可以現在量一次。量測結果會記在照護追蹤，不會改動上面的燈號。
+              </p>
+              <BreathingGuide />
+              <button
+                type="button"
+                onClick={openBreathingCounter}
+                className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-xs font-semibold text-white"
+              >
+                量休息呼吸次數
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </section>
+          )}
 
           <section className="rounded-2xl bg-white border border-slate-200/90 shadow-elevated overflow-hidden">
             <div className="bg-zinc-950 px-5 py-4 text-white flex flex-wrap items-center justify-between gap-3">

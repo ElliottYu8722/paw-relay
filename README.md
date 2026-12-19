@@ -28,6 +28,30 @@ npm run dev
 # 開啟 http://localhost:3000
 ```
 
+## 第二階段雲端（D1／本機後備）
+
+登入閘門有三個身分：飼主、個人獸醫師（`DR-7K3P` 李妍慧、`DR-9M2Q` 余仁雋、`DR-4B8N` 陳柏宇）、診所急診端。沒有綁定 `DB` 時，Worker 會把雲端收件匣放在 Durable Object，本機 `server.ts` 則用記憶體，示範院所會直接可用。
+
+預覽或正式環境要接上 Cloudflare D1：
+
+```bash
+npx wrangler d1 create paw-relay-cloud
+# 把輸出的 database_id 寫進 wrangler.jsonc 的 d1_databases[0].database_id
+
+npx wrangler d1 migrations apply paw-relay-cloud --remote
+npm run build
+npx wrangler deploy
+```
+
+本機 Worker 開發可以先套用本機 migration，再啟動：
+
+```bash
+npx wrangler d1 migrations apply paw-relay-cloud --local
+npx wrangler dev
+```
+
+靜態頁面本身不含 API。要用雲端收件匣，請走 `npm run serve`（先 build）或上面的 Worker。
+
 ## 選配升級（填入 `.env.local` 立即啟用）
 
 參考 `.env.example`：

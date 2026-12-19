@@ -36,4 +36,5 @@ next-env.d.ts
 /_archive_versions/
 /.wrangler/
 .chat-dev.json
+.cloud-dev.json
 .dev.vars

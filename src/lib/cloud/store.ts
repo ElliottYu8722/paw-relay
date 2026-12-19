@@ -1,0 +1,229 @@
+import { toClinicView } from "./logic.ts";
+import { seedSnapshot } from "./seed.ts";
+import type {
+  ClinicView,
+  CloudSnapshot,
+  CreateDeliveryInput,
+  CreateLinkInput,
+  Delivery,
+  PatchDeliveryInput,
+  UpdateClinicStatusInput,
+  VetLookup,
+  VetPatientLink,
+} from "./types.ts";
+
+export class CloudInputError extends Error {
+  status: number;
+  constructor(message: string, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export interface CloudStore {
+  listClinics(now: number): Promise<ClinicView[]>;
+  updateClinicStatus(id: string, input: UpdateClinicStatusInput, now: number): Promise<ClinicView | null>;
+  lookupVet(code: string): Promise<VetLookup | null>;
+  listPatients(vetId: string): Promise<VetPatientLink[]>;
+  createLink(input: CreateLinkInput, now: number): Promise<VetPatientLink>;
+  listDeliveries(targetType: string, targetId: string): Promise<Delivery[]>;
+  createDelivery(input: CreateDeliveryInput, now: number): Promise<Delivery>;
+  patchDelivery(id: string, patch: PatchDeliveryInput, now: number): Promise<Delivery | null>;
+}
+
+function nid(prefix: string): string {
+  return `${prefix}-${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`;
+}
+
+function text(value: string, label: string, max = 80): string {
+  const clean = value.trim();
+  if (!clean) throw new CloudInputError(`請填寫${label}。`);
+  if (clean.length > max) throw new CloudInputError(`${label}太長。`);
+  return clean;
+}
+
+export function normalizeDoctorCode(raw: string): string {
+  return raw.trim().toUpperCase().replace(/\s+/g, "");
+}
+
+function clone<T>(value: T): T {
+  return structuredClone(value);
+}
+
+export function normalizeSnapshot(raw: CloudSnapshot | null | undefined): CloudSnapshot | null {
+  if (!raw || !Array.isArray(raw.clinics) || !Array.isArray(raw.vets)) return null;
+  return {
+    clinics: raw.clinics,
+    vets: raw.vets,
+    links: Array.isArray(raw.links) ? raw.links : [],
+    deliveries: Array.isArray(raw.deliveries) ? raw.deliveries : [],
+    logs: Array.isArray(raw.logs) ? raw.logs : [],
+  };
+}
+
+export function createMemoryCloudStore(options?: {
+  now?: number;
+  snapshot?: CloudSnapshot | null;
+  onChange?: (snapshot: CloudSnapshot) => void;
+}): CloudStore {
+  const seeded = options?.snapshot ? normalizeSnapshot(options.snapshot) : null;
+  let state: CloudSnapshot = seeded ?? seedSnapshot(options?.now ?? Date.now());
+  let tail: Promise<void> = Promise.resolve();
+
+  const read = <T>(fn: (snap: CloudSnapshot) => T): Promise<T> => {
+    const run = tail.then(() => fn(clone(state)));
+    tail = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
+  };
+
+  const mutate = <T>(fn: (draft: CloudSnapshot) => T): Promise<T> => {
+    const run = tail.then(() => {
+      const draft = clone(state);
+      const value = fn(draft);
+      state = draft;
+      options?.onChange?.(clone(state));
+      return value;
+    });
+    tail = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
+  };
+
+  return {
+    listClinics(now) {
+      return read((snap) => snap.clinics.map((clinic) => toClinicView(clinic, snap.logs, snap.deliveries, now)));
+    },
+    updateClinicStatus(id, input, now) {
+      return mutate((snap) => {
+        const clinic = snap.clinics.find((row) => row.id === id);
+        if (!clinic) return null;
+        const updatedBy = text(input.updatedBy, "更新者", 40);
+        clinic.erStatus = input.status;
+        if (typeof input.oxygenCage === "boolean") clinic.oxygenCage = input.oxygenCage;
+        if (typeof input.erSurgery === "boolean") clinic.erSurgery = input.erSurgery;
+        if (typeof input.icuWard === "boolean") clinic.icuWard = input.icuWard;
+        const createdAt = new Date(now).toISOString();
+        clinic.erStatusUpdatedAt = createdAt;
+        clinic.erStatusUpdatedBy = updatedBy;
+        snap.logs.push({
+          id: nid("log"),
+          clinicId: clinic.id,
+          status: input.status,
+          updatedBy,
+          createdAt,
+        });
+        return toClinicView(clinic, snap.logs, snap.deliveries, now);
+      });
+    },
+    lookupVet(code) {
+      return read((snap) => {
+        const doctorCode = normalizeDoctorCode(code);
+        if (!doctorCode) return null;
+        const vet = snap.vets.find((row) => row.doctorCode === doctorCode);
+        if (!vet) return null;
+        const clinic = snap.clinics.find((row) => row.id === vet.clinicId);
+        if (!clinic) return null;
+        return {
+          vetId: vet.id,
+          vetName: vet.name,
+          doctorCode: vet.doctorCode,
+          clinicId: clinic.id,
+          clinicName: clinic.name,
+          clinicPhone: clinic.phone,
+        };
+      });
+    },
+    listPatients(vetId) {
+      return read((snap) =>
+        snap.links
+          .filter((row) => row.vetId === vetId)
+          .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
+      );
+    },
+    createLink(input, now) {
+      return mutate((snap) => {
+        const vet = snap.vets.find((row) => row.id === input.vetId);
+        if (!vet) throw new CloudInputError("找不到這位獸醫師。", 404);
+        const petId = text(input.petId, "毛孩", 80);
+        const existing = snap.links.find((row) => row.vetId === vet.id && row.petId === petId);
+        if (existing) return existing;
+        const link: VetPatientLink = {
+          id: nid("link"),
+          vetId: vet.id,
+          petId,
+          petName: text(input.petName, "毛孩名字"),
+          ownerName: text(input.ownerName, "飼主", 40),
+          caseNo: (input.caseNo || "").trim() || `NO-${petId.slice(-4).toUpperCase()}`,
+          species: text(input.species, "物種", 40),
+          breed: (input.breed || "").trim().slice(0, 80),
+          friendCode: text(input.friendCode, "好友碼", 40),
+          createdAt: new Date(now).toISOString(),
+        };
+        snap.links.push(link);
+        return link;
+      });
+    },
+    listDeliveries(targetType, targetId) {
+      return read((snap) =>
+        snap.deliveries
+          .filter((row) => row.targetType === targetType && row.targetId === targetId)
+          .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
+      );
+    },
+    createDelivery(input, now) {
+      return mutate((snap) => {
+        const payloadJson = JSON.stringify(input.payload ?? {});
+        if (payloadJson.length > 48_000) throw new CloudInputError("這則內容太長。");
+        const delivery: Delivery = {
+          id: nid("del"),
+          petId: text(input.petId, "毛孩", 80),
+          petName: text(input.petName, "毛孩名字"),
+          ownerName: text(input.ownerName || "飼主", "飼主", 40),
+          kind: input.kind,
+          targetType: input.targetType,
+          targetId: text(input.targetId, "收件對象", 80),
+          senderRole: text(input.senderRole, "寄件身分", 40),
+          senderName: text(input.senderName, "寄件者"),
+          urgencyLevel: input.urgencyLevel ?? null,
+          etaMinutes: input.etaMinutes ?? null,
+          clinicReply: null,
+          clinicReplyAt: null,
+          payloadJson,
+          createdAt: new Date(now).toISOString(),
+          readAt: null,
+        };
+        snap.deliveries.push(delivery);
+        return delivery;
+      });
+    },
+    patchDelivery(id, patch, now) {
+      return mutate((snap) => {
+        const delivery = snap.deliveries.find((row) => row.id === id);
+        if (!delivery) return null;
+        if (patch.read && !delivery.readAt) delivery.readAt = new Date(now).toISOString();
+        if (typeof patch.etaMinutes === "number") delivery.etaMinutes = patch.etaMinutes;
+        if (patch.clinicReply) {
+          delivery.clinicReply = patch.clinicReply;
+          delivery.clinicReplyAt = new Date(now).toISOString();
+        }
+        return delivery;
+      });
+    },
+  };
+}
+
+let fallbackStore: CloudStore | null = null;
+
+export function fallbackCloudStore(): CloudStore {
+  if (!fallbackStore) fallbackStore = createMemoryCloudStore({ now: Date.now() });
+  return fallbackStore;
+}
+
+export function resetFallbackCloudStore(): void {
+  fallbackStore = null;
+}

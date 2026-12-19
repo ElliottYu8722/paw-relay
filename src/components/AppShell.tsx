@@ -44,6 +44,7 @@ import { ImagingReportsView } from "@/components/ImagingReportsView";
 import { MedsAndFamilyView } from "@/components/MedsAndFamilyView";
 import { Modal } from "@/components/Modal";
 import { PointsAndEduView } from "@/components/PointsAndEduView";
+import { RoleLoginGate } from "@/components/RoleLoginGate";
 import { TriageView } from "@/components/TriageView";
 import { VetWorkspaceView } from "@/components/VetWorkspaceView";
 import { getStoredGeminiKey, setStoredGeminiKey } from "@/lib/ai/smartClient";
@@ -54,6 +55,40 @@ import { applyTheme, THEME_KEY, ThemeChoice } from "@/lib/theme";
 import { TRIAGE_PRESET_SCENARIOS } from "@/lib/triageEngine";
 
 const PUBLIC_APP_URL = "https://elliottyu8722.github.io/paw-relay/";
+
+function ShellToast({
+  toast,
+  onDismiss,
+}: {
+  toast: { title: string; body: string; tone: "teal" | "red" | "amber" };
+  onDismiss: () => void;
+}) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="toast-fixed fixed top-20 right-4 left-4 sm:left-auto sm:w-96 z-[90] animate-fade print:hidden"
+    >
+      <div
+        className={`rounded-xl p-4 shadow-xl border flex items-start justify-between gap-3 ${
+          toast.tone === "red"
+            ? "bg-rose-600 text-white border-rose-500"
+            : toast.tone === "amber"
+            ? "bg-amber-600 text-white border-amber-500"
+            : "bg-zinc-950 text-white border-zinc-800"
+        }`}
+      >
+        <div className="min-w-0 text-xs space-y-0.5">
+          <p className="font-semibold">{toast.title}</p>
+          {toast.body ? <p className="text-white/90 leading-snug">{toast.body}</p> : null}
+        </div>
+        <button type="button" onClick={onDismiss} className="text-white/70 hover:text-white">
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+    </div>
+  );
+}
 
 const OWNER_TABS: {
   id: OwnerTab;
@@ -77,6 +112,10 @@ export function AppShell() {
     exitDemoMode,
     mode,
     setMode,
+    sessionRole,
+    sessionHydrated,
+    loginAs,
+    logout,
     ownerTab,
     setOwnerTab,
     pets,
@@ -158,6 +197,23 @@ export function AppShell() {
       return () => clearTimeout(timer);
     }
   }, [importVetSyncCode, setMode, setOwnerTab]);
+
+  const handleLineLogin = () => {
+    const liff = (
+      window as Window & {
+        liff?: { login?: () => void; isLoggedIn?: () => boolean };
+      }
+    ).liff;
+    if (liff?.isLoggedIn?.()) {
+      showToast("LINE 已登入", "請選擇飼主或獸醫師身分進入。");
+      return;
+    }
+    if (liff?.login) {
+      liff.login();
+      return;
+    }
+    showToast("請從 LINE 開啟", "在 LINE 內開啟 PawRelay 即可使用 LINE 登入。");
+  };
 
   const handleToggleTheme = () => {
     const next: ThemeChoice = themeChoice === "dark" ? "light" : "dark";
@@ -305,6 +361,23 @@ export function AppShell() {
     reader.readAsText(file);
   };
 
+  if (!sessionHydrated) {
+    return <div className="app-shell min-h-screen bg-slate-50" />;
+  }
+
+  if (!sessionRole) {
+    return (
+      <>
+        <RoleLoginGate
+          onLogin={(role) => loginAs(role)}
+          onDemo={(role) => loginAs(role, true)}
+          onLineLogin={handleLineLogin}
+        />
+        {toast && <ShellToast toast={toast} onDismiss={dismissToast} />}
+      </>
+    );
+  }
+
   return (
     <div className="app-shell min-h-screen flex flex-col bg-slate-50">
       {/* Isolated Demo Mode Active Ribbon */}
@@ -349,34 +422,31 @@ export function AppShell() {
 
           {/* Right Controls */}
           <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-            <div className="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200/70">
-              <button
-                onClick={() => setMode("owner")}
-                className={`relative rounded-md px-2.5 sm:px-3 py-1.5 text-xs font-semibold transition ${
-                  mode === "owner"
-                    ? "bg-white text-slate-950 shadow-hairline"
-                    : "text-slate-500 hover:text-slate-900"
-                }`}
-              >
-                飼主端
-                {unreadOwnerCount > 0 && (
-                  <span className="ml-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
-                    {unreadOwnerCount}
-                  </span>
-                )}
-              </button>
-              <button
-                onClick={() => setMode("vet")}
-                className={`rounded-md px-2.5 sm:px-3 py-1.5 text-xs font-semibold transition inline-flex items-center gap-1 ${
-                  mode === "vet"
-                    ? "bg-slate-950 text-white shadow-hairline"
-                    : "text-slate-500 hover:text-slate-900"
-                }`}
-              >
+            <span
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
+                mode === "vet"
+                  ? "bg-slate-950 text-white"
+                  : "border border-brand-200 bg-brand-50 text-brand-800"
+              }`}
+            >
+              {mode === "vet" ? (
                 <Stethoscope className="h-3.5 w-3.5" strokeWidth={1.75} />
-                獸醫師端
-              </button>
-            </div>
+              ) : null}
+              {mode === "vet" ? "獸醫師" : "飼主"}
+              {mode === "owner" && unreadOwnerCount > 0 && (
+                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
+                  {unreadOwnerCount}
+                </span>
+              )}
+            </span>
+            <button
+              type="button"
+              onClick={logout}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
+            >
+              <LogOut className="h-3.5 w-3.5" strokeWidth={1.75} />
+              登出
+            </button>
 
             <button
               onClick={() => setShowBusinessModal(true)}
@@ -434,7 +504,7 @@ export function AppShell() {
           </div>
         </div>
 
-        {/* Pet Selector Row + Edit Active Pet */}
+        {mode === "owner" && (
         <div className="mx-auto max-w-5xl px-4 pb-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar">
           {pets.map((pet) => {
             const active = pet.id === activePet?.id;
@@ -480,6 +550,7 @@ export function AppShell() {
             {pets.length === 0 ? "建立我的第一隻毛孩" : "新增毛孩"}
           </button>
         </div>
+        )}
 
         {/* Desktop Secondary Navigation */}
         {mode === "owner" && (
@@ -522,32 +593,7 @@ export function AppShell() {
         )}
       </header>
 
-      {/* Toast Notification */}
-      {toast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="toast-fixed fixed top-20 right-4 left-4 sm:left-auto sm:w-96 z-[90] animate-fade print:hidden"
-        >
-          <div
-            className={`rounded-xl p-4 shadow-xl border flex items-start justify-between gap-3 ${
-              toast.tone === "red"
-                ? "bg-rose-600 text-white border-rose-500"
-                : toast.tone === "amber"
-                ? "bg-amber-600 text-white border-amber-500"
-                : "bg-zinc-950 text-white border-zinc-800"
-            }`}
-          >
-            <div className="min-w-0 text-xs space-y-0.5">
-              <p className="font-semibold">{toast.title}</p>
-              {toast.body ? <p className="text-white/90 leading-snug">{toast.body}</p> : null}
-            </div>
-            <button onClick={dismissToast} className="text-white/70 hover:text-white">
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-      )}
+      {toast && <ShellToast toast={toast} onDismiss={dismissToast} />}
 
       {/* Main Content */}
       <main className="mx-auto w-full max-w-5xl flex-1 px-4 pt-6">
@@ -673,17 +719,15 @@ export function AppShell() {
                   <li>JAVMA / JVIM 最新實證文獻診間快速檢索</li>
                 </ul>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode("vet");
-                  setShowBusinessModal(false);
-                  showToast("已切到獸醫師端", "可試血檢轉表格與診後摘要。");
-                }}
-                className="w-full rounded-lg bg-white py-2 text-[11px] font-semibold text-zinc-950 hover:bg-zinc-200 transition"
-              >
-                立即體驗獸醫師端 SaaS
-              </button>
+              {mode === "vet" && (
+                <button
+                  type="button"
+                  onClick={() => setShowBusinessModal(false)}
+                  className="w-full rounded-lg bg-white py-2 text-[11px] font-semibold text-zinc-950 hover:bg-zinc-200 transition"
+                >
+                  返回診間
+                </button>
+              )}
             </div>
           </div>
         </div>

@@ -38,6 +38,7 @@ import {
   type VetImagingSyncPayload,
 } from "@/components/ImagingReportsView";
 import { Modal } from "@/components/Modal";
+import { QrHandoffScanner } from "@/components/QrHandoffScanner";
 import { QrMark } from "@/components/QrMark";
 import { StoolScoreArt } from "@/components/ScoreArt";
 import { StoredImage } from "@/components/StoredImage";
@@ -60,6 +61,11 @@ import {
 } from "@/lib/petUtils";
 import { decodeShare, type SharePayload } from "@/lib/share";
 import { parseVetThresholdInput } from "@/lib/breathingRate";
+import {
+  listPatientDirectory,
+  lookupPetByFriendCode,
+  type PatientSortKey,
+} from "@/lib/patientDirectory";
 import { getLocalToday, useAppStore } from "@/lib/store";
 import { buildVetSyncShareUrl, encodeVetSyncPacket } from "@/lib/syncPacket";
 import {
@@ -112,6 +118,29 @@ interface LocalSavedVetLabTable {
 
 const VET_LOCAL_TABLES_KEY = "paw_relay_vet_local_lab_tables_v1";
 
+const PATIENT_SORTS: { id: PatientSortKey; label: string }[] = [
+  { id: "ownerName", label: "飼主名稱" },
+  { id: "petName", label: "動物名稱" },
+  { id: "caseNo", label: "病例號" },
+];
+
+function speciesLabel(species: string) {
+  switch (species) {
+    case "cat":
+      return "貓";
+    case "dog":
+      return "犬";
+    case "rabbit":
+      return "兔";
+    case "bird":
+      return "鳥";
+    case "guinea_pig":
+      return "天竺鼠";
+    default:
+      return "其他";
+  }
+}
+
 export function VetWorkspaceView() {
   const {
     pets,
@@ -150,8 +179,36 @@ export function VetWorkspaceView() {
   }, [activePet?.id, activePet?.restingRrAlertBpm]);
 
   const [petFriendCodeInput, setPetFriendCodeInput] = useState("");
+  const [friendCodeError, setFriendCodeError] = useState<string | null>(null);
   const [djCodeInput, setDjCodeInput] = useState("");
   const [decodedDjShare, setDecodedDjShare] = useState<SharePayload | null>(null);
+  const [qrScannerOpen, setQrScannerOpen] = useState(false);
+  const [chartOpen, setChartOpen] = useState(false);
+  const [patientQuery, setPatientQuery] = useState("");
+  const [patientSort, setPatientSort] = useState<PatientSortKey>("ownerName");
+  const [identityOpen, setIdentityOpen] = useState(false);
+
+  const directoryRows = useMemo(
+    () => listPatientDirectory(pets, patientQuery, patientSort),
+    [pets, patientQuery, patientSort]
+  );
+  const showingChart = chartOpen && Boolean(activePet);
+
+  const openPatientChart = (petId: string) => {
+    setActivePetId(petId);
+    setChartOpen(true);
+  };
+
+  const applyHandoffCode = (raw: string) => {
+    const parsed = decodeShare(raw);
+    if (!parsed) {
+      showToast("交接碼格式不符", "請貼上或掃描 DJ1. 開頭的交接碼。", "amber");
+      return;
+    }
+    setDjCodeInput(raw.trim());
+    setDecodedDjShare(parsed);
+    showToast("已讀取交接碼", `已載入 ${parsed.pet?.name || "毛孩"} 的摘要。`);
+  };
 
   // Portable Sync Modal (shown whenever Vet sends Visit / Lab / Imaging / Prevention to Owner!)
   const [latestSyncPacketCode, setLatestSyncPacketCode] = useState<string | null>(null);
@@ -317,19 +374,17 @@ export function VetWorkspaceView() {
     const cleanCode = petFriendCodeInput.trim().toUpperCase();
     if (!cleanCode) return;
 
-    const matchedPet =
-      pets.find(
-        (p) =>
-          (p.friendCode || generatePetFriendCode(p.id, p.name)).toUpperCase() ===
-          cleanCode
-      ) || activePet;
-
-    if (!matchedPet) {
-      showToast("請先選擇病患", "可先開示範沙盒體驗綁定。", "amber");
+    const lookup = lookupPetByFriendCode(pets, cleanCode);
+    if (!lookup.pet) {
+      const message = lookup.error || "找不到符合的毛孩好友碼";
+      setFriendCodeError(message);
+      showToast(message, "請再確認好友碼是否正確。", "amber");
       return;
     }
+    const matchedPet = lookup.pet;
+    setFriendCodeError(null);
 
-    setActivePetId(matchedPet.id);
+    openPatientChart(matchedPet.id);
     addFriendConnection({
       petId: matchedPet.id,
       petName: matchedPet.name,
@@ -351,13 +406,7 @@ export function VetWorkspaceView() {
   };
 
   const handleDecodeOwnerDjCode = () => {
-    const parsed = decodeShare(djCodeInput);
-    if (!parsed) {
-      showToast("交接碼格式不符", "請貼上 DJ1. 開頭的交接碼。", "amber");
-      return;
-    }
-    setDecodedDjShare(parsed);
-    showToast("已讀取交接碼", `已載入 ${parsed.pet?.name || "毛孩"} 的摘要。`);
+    applyHandoffCode(djCodeInput);
   };
 
   // === HANDLER 2: GENERATE & SEND POST-VISIT SUMMARY + CLINIC VISIT TO OWNER ===
@@ -646,51 +695,132 @@ export function VetWorkspaceView() {
 
   return (
     <div className="space-y-6 animate-fade">
-      {/* Matte Obsidian Clinical Pro Header + Vet Identity Bar */}
-      <section className="rounded-2xl bg-zinc-950 border border-zinc-800 p-5 sm:p-6 text-white shadow-elevated space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-1.5 max-w-2xl">
-            <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-brand-500">
+      <section className="rounded-2xl bg-white border border-slate-200/80 px-4 py-3 shadow-hairline">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-brand-700">
               <Stethoscope className="h-3.5 w-3.5" strokeWidth={1.75} />
-              Veterinary Clinical SaaS & Evidence Workspace
+              獸醫師診間
             </p>
-            <h2 className="text-xl font-semibold tracking-tight">
-              獸醫師端診間工作台：醫病加好友 × PDF 血檢轉表格 × 影像報告傳輸 × 診後摘要
+            <h2 className="text-base font-semibold text-slate-950">
+              {showingChart && activePet ? `${activePet.name} 的病歷` : "病患清單"}
             </h2>
-            <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
-              一站式完成飼主加好友綁定、IDEXX 血檢 PDF 自動轉表格上傳、依日期與分類（CT／MRI／X光／超音波／外觀）建立影像報告傳送飼主、一鍵傳送診後白話摘要，以及 JAVMA / JVIM 即時實證檢索。
-            </p>
           </div>
-          <div className="rounded-xl bg-zinc-900 border border-zinc-800 p-3 text-xs space-y-2 min-w-[230px]">
-            <div className="flex items-center justify-between text-[10px] text-zinc-400">
-              <span>目前執業院所身分</span>
-              <span className="font-mono text-emerald-400">{vetClinicCode}</span>
+          <div className="flex items-center gap-2">
+            <div className="text-right">
+              <p className="text-xs font-semibold text-slate-900">{vetDoctorName}</p>
+              <p className="text-[11px] text-slate-500">
+                {vetClinicName}
+                <span className="ml-1 font-mono text-slate-400">{vetClinicCode}</span>
+              </p>
             </div>
+            <button
+              type="button"
+              onClick={() => setIdentityOpen((open) => !open)}
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              {identityOpen ? "收合" : "編輯身分"}
+            </button>
+          </div>
+        </div>
+        {identityOpen && (
+          <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
             <input
               value={vetClinicName}
               onChange={(e) => setVetClinicName(e.target.value)}
               placeholder="院所名稱"
-              className="w-full rounded bg-zinc-950 border border-zinc-800 px-2.5 py-1 text-xs text-white"
+              aria-label="院所名稱"
+              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900"
             />
             <input
               value={vetDoctorName}
               onChange={(e) => setVetDoctorName(e.target.value)}
               placeholder="獸醫師姓名"
-              className="w-full rounded bg-zinc-950 border border-zinc-800 px-2.5 py-1 text-xs text-white"
+              aria-label="獸醫師姓名"
+              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900"
             />
           </div>
-        </div>
+        )}
       </section>
 
-      {/* MAIN 5-TAB VET CLINICAL WORKSPACE */}
+      {!showingChart && (
+        <section className="rounded-2xl bg-white border border-slate-200/80 p-4 sm:p-5 shadow-hairline space-y-4">
+          <div className="relative">
+            <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              value={patientQuery}
+              onChange={(e) => setPatientQuery(e.target.value)}
+              placeholder="搜尋飼主姓名、動物名稱或病例號"
+              aria-label="搜尋飼主姓名、動物名稱或病例號"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 py-2.5 text-sm text-slate-900 focus:border-brand-700 focus:bg-white focus:outline-none"
+            />
+          </div>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="排序">
+            {PATIENT_SORTS.map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                onClick={() => setPatientSort(option.id)}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold border transition ${
+                  patientSort === option.id
+                    ? "bg-slate-900 text-white border-slate-900"
+                    : "bg-white text-slate-600 border-slate-200 hover:border-slate-300"
+                }`}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+          {directoryRows.length === 0 ? (
+            <p className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-8 text-center text-xs text-slate-500">
+              {pets.length === 0
+                ? "目前沒有病患。可先以 Demo 體驗載入示範病歷。"
+                : "沒有符合的病患。請改用飼主姓名、動物名稱或病例號再搜尋。"}
+            </p>
+          ) : (
+            <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden">
+              {directoryRows.map((pet) => (
+                <li key={pet.id}>
+                  <button
+                    type="button"
+                    onClick={() => openPatientChart(pet.id)}
+                    className="w-full bg-white px-3.5 py-3 text-left hover:bg-slate-50 transition"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-slate-950">{pet.name}</p>
+                        <p className="mt-0.5 text-xs text-slate-500">
+                          飼主 {pet.ownerName || "未登記"} ・ {speciesLabel(pet.species)} / {pet.breed || "米克斯"}
+                        </p>
+                      </div>
+                      <span className="shrink-0 rounded-md bg-slate-100 px-2 py-1 font-mono text-[11px] font-semibold text-slate-700">
+                        {pet.caseNo || "未編病例號"}
+                      </span>
+                    </div>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+
+      {showingChart && (
       <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-5">
-        {/* Patient Header */}
+        <button
+          type="button"
+          onClick={() => setChartOpen(false)}
+          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+        >
+          ← 返回病患清單
+        </button>
         <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
               Active Patient Chart
             </p>
             {activePet ? (
+              <>
               <h3 className="text-base font-semibold text-slate-950 mt-0.5 flex flex-wrap items-center gap-2">
                 <span>
                   {activePet.name} ・ {activePet.species === "cat" ? "貓" : "犬"} /{" "}
@@ -700,13 +830,16 @@ export function VetWorkspaceView() {
                   ({activePet.ageYears} 歲 / {activePet.weightKg} kg)
                 </span>
                 <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700">
+                  {activePet.caseNo || "未編病例號"}
+                </span>
+                <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700">
                   {activePet.friendCode || generatePetFriendCode(activePet.id, activePet.name)}
                 </span>
               </h3>
+              <p className="text-xs text-slate-500 mt-1">飼主 {activePet.ownerName || "未登記"}</p>
+              </>
             ) : (
-              <p className="text-sm text-slate-500 mt-0.5">
-                尚未選擇毛孩病歷（可開啟右上角 Demo 沙盒或先於飼主端建立毛孩檔案）
-              </p>
+              <p className="text-sm text-slate-500 mt-0.5">尚未選擇病患。</p>
             )}
           </div>
 
@@ -774,7 +907,10 @@ export function VetWorkspaceView() {
                 <div className="flex gap-2">
                   <input
                     value={petFriendCodeInput}
-                    onChange={(e) => setPetFriendCodeInput(e.target.value)}
+                    onChange={(e) => {
+                      setPetFriendCodeInput(e.target.value);
+                      setFriendCodeError(null);
+                    }}
                     placeholder={
                       activePet
                         ? `例：${activePet.friendCode || generatePetFriendCode(activePet.id, activePet.name)}`
@@ -789,6 +925,9 @@ export function VetWorkspaceView() {
                     加為好友
                   </button>
                 </div>
+                {friendCodeError && (
+                  <p className="text-[11px] font-medium text-rose-700">{friendCodeError}</p>
+                )}
               </form>
 
               {/* Decode Owner DJ1 Emergency Share Code */}
@@ -798,14 +937,14 @@ export function VetWorkspaceView() {
                   急診櫃檯快速解讀交接碼（DJ1.*）
                 </p>
                 <p className="text-[11px] text-slate-500">
-                  飼主出示急診交接 QR 或傳送 <code className="font-mono">DJ1.*</code> 字串時，貼上即可展開摘要。
+                  飼主出示急診交接 QR 或傳送 <code className="font-mono">DJ1.*</code> 字串時，掃描或貼上即可展開摘要。
                 </p>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <input
                     value={djCodeInput}
                     onChange={(e) => setDjCodeInput(e.target.value)}
                     placeholder="貼上 DJ1. 開頭的急診交接碼..."
-                    className="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono"
+                    className="min-w-[12rem] flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono"
                   />
                   <button
                     type="button"
@@ -813,6 +952,14 @@ export function VetWorkspaceView() {
                     className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-semibold text-slate-800 hover:bg-slate-100 shrink-0"
                   >
                     解讀
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setQrScannerOpen(true)}
+                    className="rounded-lg bg-slate-900 px-3.5 py-2 font-semibold text-white hover:bg-slate-800 shrink-0 inline-flex items-center gap-1"
+                  >
+                    <QrCode className="h-3.5 w-3.5" />
+                    掃描 QR
                   </button>
                 </div>
               </div>
@@ -1885,6 +2032,24 @@ export function VetWorkspaceView() {
           </div>
         )}
       </section>
+      )}
+
+      <Modal
+        open={qrScannerOpen}
+        onClose={() => setQrScannerOpen(false)}
+        title="掃描急診交接 QR"
+        eyebrow="相機、LINE 或相簿"
+        headerIcon={<QrCode className="h-4 w-4 text-brand-700" />}
+      >
+        {qrScannerOpen && (
+          <QrHandoffScanner
+            onScan={(text) => {
+              setQrScannerOpen(false);
+              applyHandoffCode(text);
+            }}
+          />
+        )}
+      </Modal>
 
       <DisclaimerBanner compact label="獸醫師端實證與醫病協作平台" />
 
@@ -1906,7 +2071,7 @@ export function VetWorkspaceView() {
                 {latestSyncTitle}
               </p>
               <p className="text-[11px] text-emerald-800">
-                同一瀏覽器／裝置切換至右上角「飼主端 → 影像報告／日記・血檢」即可立即查看原圖與完整紀錄（附未讀紅點提醒）；若飼主使用另一支獨立手機，可掃描下方 QR、傳送 LINE 連結或傳送含原圖影像包！
+                飼主可在自己的裝置開啟「影像報告」或「日記・血檢」查看原圖與完整紀錄，未讀項目會標示提醒。若飼主使用另一支手機，請掃描下方 QR、傳送 LINE 連結，或傳送含原圖的影像包。
               </p>
             </div>
 

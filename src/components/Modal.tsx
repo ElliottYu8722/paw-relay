@@ -4,8 +4,8 @@ import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 
-let openModalCount = 0;
-let previousBodyOverflow = "";
+const LOCK_COUNT = "modalLockCount";
+const LOCK_PREV = "modalPrevOverflow";
 
 interface ModalProps {
   open: boolean;
@@ -49,28 +49,36 @@ export function Modal({
     }
   }, [open, resetScrollKey]);
 
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     if (!open) return;
-
-    if (openModalCount === 0) {
-      previousBodyOverflow = document.body.style.overflow;
+    const root = document.documentElement;
+    const count = Number(root.dataset[LOCK_COUNT] || "0");
+    if (count === 0) {
+      root.dataset[LOCK_PREV] = document.body.style.overflow;
       document.body.style.overflow = "hidden";
     }
-    openModalCount += 1;
+    root.dataset[LOCK_COUNT] = String(count + 1);
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") onCloseRef.current();
     };
     window.addEventListener("keydown", handleKeyDown);
 
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
-      openModalCount = Math.max(0, openModalCount - 1);
-      if (openModalCount === 0) {
-        document.body.style.overflow = previousBodyOverflow;
+      const next = Math.max(0, Number(root.dataset[LOCK_COUNT] || "1") - 1);
+      if (next === 0) {
+        document.body.style.overflow = root.dataset[LOCK_PREV] ?? "";
+        delete root.dataset[LOCK_COUNT];
+        delete root.dataset[LOCK_PREV];
+      } else {
+        root.dataset[LOCK_COUNT] = String(next);
       }
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open || !mounted) return null;
 
@@ -104,7 +112,7 @@ export function Modal({
 
       <div
         ref={bodyRef}
-        className="modal-scroll-body flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-4"
+        className="modal-scroll-body min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4"
       >
         {children}
       </div>
@@ -117,11 +125,11 @@ export function Modal({
     </>
   );
 
-  const shellClass = `modal-shell ${maxWidthClass} w-full flex flex-col rounded-2xl bg-white shadow-2xl border ${borderClass} overflow-hidden`;
+  const shellClass = `modal-shell ${maxWidthClass} w-full min-h-0 flex flex-col rounded-2xl bg-white shadow-2xl border ${borderClass} overflow-hidden`;
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[100] bg-slate-950/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-2.5 sm:p-4"
+      className="fixed inset-0 z-[100] overflow-y-auto overscroll-contain bg-slate-950/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-2.5 sm:p-4 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

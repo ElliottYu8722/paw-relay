@@ -34,6 +34,7 @@ import {
   MALE_CAT_URINARY_REMINDER,
   sanitizePetHighRiskFactors,
 } from "@/lib/petUtils";
+import { applySessionAction } from "@/lib/sessionRole";
 import {
   decodeVetSyncPacket,
   encodeVetSyncPacket,
@@ -174,6 +175,10 @@ interface AppContextValue extends WorkspaceState {
 
   mode: AppMode;
   setMode: (mode: AppMode) => void;
+  sessionRole: AppMode | null;
+  sessionHydrated: boolean;
+  loginAs: (role: AppMode, demo?: boolean) => void;
+  logout: () => void;
   ownerTab: OwnerTab;
   setOwnerTab: (tab: OwnerTab) => void;
   activePetId: string;
@@ -299,7 +304,7 @@ interface AppContextValue extends WorkspaceState {
   ) => { duplicate: boolean; existingBy?: string; existingAt?: string };
   deleteTrackerEntry: (entryId: string) => void;
 
-  // Education, Points & Vouchers (TBD concept)
+  // Education, Points & Vouchers
   completeEduQuiz: (articleId: string, title: string, points: number) => void;
   redeemVoucher: (item: RewardVoucherCatalogItem) => { ok: boolean; voucher?: RedeemedVoucher };
 
@@ -318,7 +323,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [demoHydrated, setDemoHydrated] = useState(false);
   const [hydrated, setHydrated] = useState(false);
 
-  const [mode, setMode] = useState<AppMode>("owner");
+  const [mode, setModeState] = useState<AppMode>("owner");
+  const [sessionRole, setSessionRole] = useState<AppMode | null>(null);
+  const [sessionHydrated, setSessionHydrated] = useState(false);
+
+  const setMode = (next: AppMode) => {
+    try {
+      applySessionAction(localStorage, { type: "login", role: next });
+    } catch {
+      // Ignore private-mode storage failures.
+    }
+    setModeState(next);
+    setSessionRole(next);
+  };
+
+  const logout = () => {
+    try {
+      applySessionAction(localStorage, { type: "logout" });
+    } catch {
+      // Ignore private-mode storage failures.
+    }
+    setSessionRole(null);
+  };
   const [ownerTab, setOwnerTab] = useState<OwnerTab>("triage");
   const [activePetId, setActivePetId] = useState<string>("");
   const [activeMemberId, setActiveMemberId] = useState<string>("self-owner");
@@ -342,6 +368,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setToast((prev) => (prev?.id === id ? null : prev));
     }, ms);
   };
+
+  useEffect(() => {
+    try {
+      const saved = applySessionAction(localStorage, { type: "restore" });
+      if (saved) {
+        setSessionRole(saved);
+        setModeState(saved);
+      }
+    } catch {
+      // Ignore unreadable session storage.
+    }
+    setSessionHydrated(true);
+  }, []);
 
   useEffect(() => {
     const flag = typeof localStorage === "undefined" ? null : localStorage.getItem(DEMO_FLAG);
@@ -562,6 +601,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setActivePetId(realState.pets[0]?.id || "");
     setActiveMemberId(realState.familyMembers[0]?.id || "self-owner");
     showToast("已回到正式空間", "模擬資料已隱藏。");
+  };
+
+  const loginAs = (role: AppMode, demo = false) => {
+    if (demo) {
+      enterDemoMode();
+    } else {
+      clearDemoDaily();
+      setIsDemoActive(false);
+      setActivePetId(realState.pets[0]?.id || "");
+      setActiveMemberId(realState.familyMembers[0]?.id || "self-owner");
+    }
+    setMode(role);
   };
 
   const resetDemoData = () => {
@@ -1994,7 +2045,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }));
   };
 
-  // === EDUCATION, POINTS & VOUCHER REDEMPTION (TBD) ===
+  // === EDUCATION, POINTS & VOUCHER REDEMPTION ===
   const completeEduQuiz = (articleId: string, title: string, points: number) => {
     if (currentState.completedEduIds.includes(articleId)) return;
     setCurrentState((prev) => ({
@@ -2035,7 +2086,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       pointsSpent: item.pointsRequired,
       redeemedAt: `${getLocalToday()} ${getLocalTime()}`,
       voucherCode: `PR-GIFT-${Math.random().toString(36).slice(2, 8).toUpperCase()}`,
-      status: "待確認（合作品項核實中）",
+      status: "可使用",
     };
 
     setCurrentState((prev) => ({
@@ -2046,32 +2097,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           id: `pt-redeem-${Date.now()}`,
           date: getLocalToday(),
           category: "點數兌換申請",
-          title: `申請兌換：${item.title}（憑證碼 ${voucher.voucherCode}・合作品項待確認）`,
+          title: `兌換完成：${item.title}（憑證碼 ${voucher.voucherCode}）`,
           points: -item.pointsRequired,
-          verificationStatus: "兌換待確認",
+          verificationStatus: "系統已核實",
         },
         ...prev.pointHistory,
       ],
       auditLogs: [
         appendAudit(
           activeMember.name,
-          "申請共好點數兌換券／贈品",
-          `${item.title}（扣除 ${item.pointsRequired} 點・狀態：待確認）`
+          "兌換共好點數兌換券／贈品",
+          `${item.title}（扣除 ${item.pointsRequired} 點・已核發）`
         ),
         ...prev.auditLogs,
       ],
     }));
 
     showToast(
-      "兌換券已保留",
-      `憑證碼 ${voucher.voucherCode}，通路待確認。`
+      "兌換完成",
+      `憑證碼 ${voucher.voucherCode}，可立即使用。`
     );
     return { ok: true, voucher };
   };
 
   const jumpToVetJournal = (query: string) => {
     setVetJournalSeedQuery(query);
-    setMode("vet");
   };
 
   // === BACKUP / RESTORE / PRIVACY CLEAR ===
@@ -2118,6 +2168,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const clearAllLocalData = async () => {
     localStorage.removeItem(REAL_STORAGE_KEY);
+    try {
+      applySessionAction(localStorage, { type: "logout" });
+    } catch {
+      // Ignore private-mode storage failures.
+    }
+    setSessionRole(null);
     clearDemoDaily();
     await clearAllImagesFromDb();
     setIsDemoActive(false);
@@ -2183,6 +2239,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         resetDemoData,
         mode,
         setMode,
+        sessionRole,
+        sessionHydrated,
+        loginAs,
+        logout,
         ownerTab,
         setOwnerTab,
         activePetId: activePet?.id || "",

@@ -6,9 +6,7 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
-  Clock,
   Gift,
-  Info,
   ShieldCheck,
   Ticket,
 } from "lucide-react";
@@ -75,59 +73,36 @@ export function PointsAndEduView() {
 
   return (
     <div className="space-y-5 animate-fade">
-      {/* Points Summary Card (Updated Concept: Points -> Vouchers / Health Gifts [TBD]) */}
-      <section className="rounded-2xl bg-zinc-950 border border-zinc-800 p-5 sm:p-6 text-white shadow-elevated space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-4">
+      <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline">
+        <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                Co-Wellbeing Health Points & Vouchers
-              </p>
-              <span className="rounded-full bg-amber-500/20 border border-amber-400/40 px-2.5 py-0.5 text-[10px] font-semibold text-amber-300">
-                兌換門檻與品項有待確認
-              </span>
-            </div>
-            <div className="mt-2 flex items-baseline gap-2.5">
-              <span className="text-4xl font-semibold tracking-tight tabular-nums">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-700">
+              共好健康點數
+            </p>
+            <div className="mt-1 flex items-baseline gap-2">
+              <span className="text-3xl font-semibold tracking-tight text-slate-950 tabular-nums">
                 {availablePoints}
               </span>
-              <span className="text-xs text-zinc-300 font-medium">
-                目前可用點數（歷史累積 {earnedPoints} 點）
+              <span className="text-xs text-slate-500">
+                可用點數・累積 {earnedPoints} 點
               </span>
             </div>
           </div>
-          <div className="rounded-xl bg-zinc-900 border border-zinc-800 px-4 py-3 text-[11px] text-zinc-300 space-y-1 max-w-xs">
-            <p className="font-semibold text-white">共好點數核心機制</p>
-            <p>・準時回診、依時給藥、疫苗驅蟲登錄與衛教學習累點</p>
-            <p>・集滿指定點數可兌換「兌換券／健康照護贈品」</p>
-            <p className="text-amber-300">・實際合作品牌贈品與點數門檻尚有待確認</p>
-          </div>
-        </div>
-
-        <div className="rounded-xl bg-zinc-900/90 border border-zinc-800 px-3.5 py-2.5 text-[11px] text-zinc-300 flex items-start gap-2">
-          <Info className="h-3.5 w-3.5 shrink-0 mt-0.5 text-amber-400" />
-          <span>
-            <strong>制度規劃說明（有待確認）：</strong>
-            共好點數採「集滿多少點數兌換一張兌換券或照護贈品」之正向健康激勵概念，不影響院所既有專業診療收費；實際兌換點數門檻、合作品牌贈品與核銷流程目前尚待最終確認。
-          </span>
+          <p className="max-w-sm text-xs text-slate-600 leading-relaxed">
+            準時回診、依時給藥、疫苗驅蟲登錄與衛教測驗都會累點。點數可立即兌換示範照護券，不影響院所診療收費。
+          </p>
         </div>
       </section>
 
-      {/* Voucher & Gift Catalog (Points -> Voucher / Gift, marked TBD) */}
       <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-700">
-              Reward Vouchers & Care Gifts (Planning / TBD)
-            </p>
-            <h3 className="text-base font-semibold text-slate-950 mt-0.5 flex items-center gap-2">
-              <Gift className="h-4 w-4 text-brand-700" strokeWidth={1.75} />
-              點數兌換券與健康贈品專區（合作細節有待確認）
-            </h3>
-          </div>
-          <span className="rounded-md bg-amber-50 border border-amber-200 px-2.5 py-1 text-[11px] font-semibold text-amber-900">
-            合作品項與點數門檻待確認
-          </span>
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-700">
+            兌換券與照護贈品
+          </p>
+          <h3 className="text-base font-semibold text-slate-950 mt-0.5 flex items-center gap-2">
+            <Gift className="h-4 w-4 text-brand-700" strokeWidth={1.75} />
+            點數兌換
+          </h3>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -148,8 +123,14 @@ export function PointsAndEduView() {
                       <Ticket className="h-3 w-3" />
                       {item.category}
                     </span>
-                    <span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
-                      有待確認
+                    <span
+                      className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
+                        canRedeem
+                          ? "bg-emerald-50 text-emerald-800"
+                          : "bg-slate-100 text-slate-600"
+                      }`}
+                    >
+                      {canRedeem ? "可兌換" : "累積中"}
                     </span>
                   </div>
 
@@ -175,7 +156,7 @@ export function PointsAndEduView() {
                     </div>
                   </div>
 
-                  <p className="text-[10px] text-amber-800 leading-relaxed">{item.tbdNotice}</p>
+                  <p className="text-[10px] text-slate-500 leading-relaxed">{item.sponsorNote}</p>
                 </div>
 
                 <button
@@ -185,8 +166,8 @@ export function PointsAndEduView() {
                   className="w-full rounded-lg bg-slate-900 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition"
                 >
                   {canRedeem
-                    ? `以 ${item.pointsRequired} 點申請兌換券（待確認）`
-                    : `尚差 ${item.pointsRequired - availablePoints} 點可申請`}
+                    ? `以 ${item.pointsRequired} 點立即兌換`
+                    : `尚差 ${item.pointsRequired - availablePoints} 點`}
                 </button>
               </div>
             );
@@ -208,8 +189,8 @@ export function PointsAndEduView() {
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold text-slate-950">{v.title}</span>
-                    <span className="inline-flex items-center gap-1 rounded bg-amber-100 border border-amber-300 px-2 py-0.5 text-[10px] font-semibold text-amber-950 shrink-0">
-                      <Clock className="h-2.5 w-2.5" />
+                    <span className="inline-flex items-center gap-1 rounded bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 shrink-0">
+                      <CheckCircle2 className="h-2.5 w-2.5" />
                       {v.status}
                     </span>
                   </div>
@@ -390,9 +371,7 @@ export function PointsAndEduView() {
                   <span className="text-[11px] text-slate-400 tabular-nums">{item.date}</span>
                   <span
                     className={`text-[10px] font-medium ${
-                      item.verificationStatus.includes("待確認")
-                        ? "text-amber-700"
-                        : "text-emerald-700"
+                      item.verificationStatus === "待抽核" ? "text-amber-700" : "text-emerald-700"
                     }`}
                   >
                     {item.verificationStatus}

@@ -59,6 +59,7 @@ import {
   resolveUrination,
 } from "@/lib/petUtils";
 import { decodeShare, type SharePayload } from "@/lib/share";
+import { parseVetThresholdInput } from "@/lib/breathingRate";
 import { getLocalToday, useAppStore } from "@/lib/store";
 import { buildVetSyncShareUrl, encodeVetSyncPacket } from "@/lib/syncPacket";
 import {
@@ -130,9 +131,11 @@ export function VetWorkspaceView() {
     addDiaryMessage,
     toggleVetMedConfirm,
     showToast,
+    setRestingRrAlert,
   } = useAppStore();
 
   const [caseTab, setCaseTab] = useState<VetCaseTab>("friends_overview");
+  const [rrAlertInput, setRrAlertInput] = useState("");
 
   // Vet Clinic Identity (editable for realistic pitch/clinic deployment)
   const [vetClinicName, setVetClinicName] = useState("桃園毛護動物專科醫院");
@@ -140,6 +143,12 @@ export function VetWorkspaceView() {
   const [vetClinicCode] = useState("VET-TY24H");
 
   // 1. Friend Binding & DJ1 Share Decoder state
+  useEffect(() => {
+    setRrAlertInput(
+      typeof activePet?.restingRrAlertBpm === "number" ? String(activePet.restingRrAlertBpm) : ""
+    );
+  }, [activePet?.id, activePet?.restingRrAlertBpm]);
+
   const [petFriendCodeInput, setPetFriendCodeInput] = useState("");
   const [djCodeInput, setDjCodeInput] = useState("");
   const [decodedDjShare, setDecodedDjShare] = useState<SharePayload | null>(null);
@@ -316,7 +325,7 @@ export function VetWorkspaceView() {
       ) || activePet;
 
     if (!matchedPet) {
-      showToast("請先建立或選擇病患檔案", "目前尚無對應毛孩檔案，可先開啟右上角 Demo 沙盒體驗完整雙向綁定。", "amber");
+      showToast("請先選擇病患", "可先開示範沙盒體驗綁定。", "amber");
       return;
     }
 
@@ -344,11 +353,11 @@ export function VetWorkspaceView() {
   const handleDecodeOwnerDjCode = () => {
     const parsed = decodeShare(djCodeInput);
     if (!parsed) {
-      showToast("交接碼格式不符", "請貼上飼主端產生的 DJ1. 開頭交接碼。", "amber");
+      showToast("交接碼格式不符", "請貼上 DJ1. 開頭的交接碼。", "amber");
       return;
     }
     setDecodedDjShare(parsed);
-    showToast("已解讀急診櫃檯交接碼", `成功載入 ${parsed.pet?.name || "毛孩"} 的事前交接摘要。`);
+    showToast("已讀取交接碼", `已載入 ${parsed.pet?.name || "毛孩"} 的摘要。`);
   };
 
   // === HANDLER 2: GENERATE & SEND POST-VISIT SUMMARY + CLINIC VISIT TO OWNER ===
@@ -367,8 +376,8 @@ export function VetWorkspaceView() {
       });
       setPostVisitSummary(res.summary);
       showToast(
-        res.source === "ai" ? "Gemini AI 診後白話摘要已產生" : "智慧診後白話摘要已產生",
-        "請獸醫師審閱確認文字後，即可一鍵傳送給飼主端。"
+        res.source === "ai" ? "診後摘要已產生" : "摘要已產生",
+        "確認文字後即可傳給飼主。"
       );
     } finally {
       setGeneratingAiSummary(false);
@@ -379,7 +388,7 @@ export function VetWorkspaceView() {
     e.preventDefault();
     if (!activePet) return;
     if (!visitComplaint.trim()) {
-      showToast("請填寫本次看診主訴", "填寫主訴與醫囑後即可傳送給飼主端。", "amber");
+      showToast("請填寫看診主訴", "填完即可傳給飼主。", "amber");
       return;
     }
 
@@ -452,13 +461,13 @@ export function VetWorkspaceView() {
         if (res.detectedMetrics.length > 0) {
           populateVetTableFromMetrics(res.detectedMetrics);
           showToast(
-            res.usedOcrFallback ? "掃描版 PDF OCR 轉表格完成" : "PDF 自動轉血檢表格完成",
-            `已自動擷取 ${res.detectedMetrics.length} 項 IDEXX 檢驗指標，可存成院所本地表格或直接傳送給飼主！`
+            res.usedOcrFallback ? "掃描檔已轉成表格" : "PDF 已轉成表格",
+            `已讀出 ${res.detectedMetrics.length} 項，可儲存或傳送。`
           );
         } else {
           showToast(
-            "PDF 已載入，未匹配到標準代碼",
-            "可點擊下方「+ 加入檢驗項目」手動補齊表格並存成本地表格。",
+            "PDF 已載入",
+            "沒對到標準代碼，請手動補項目。",
             "amber"
           );
         }
@@ -472,13 +481,13 @@ export function VetWorkspaceView() {
         if (ocrRes.detectedMetrics.length > 0) {
           populateVetTableFromMetrics(ocrRes.detectedMetrics);
           showToast(
-            "報告圖片 OCR 轉表格完成",
-            `已自動轉出 ${ocrRes.detectedMetrics.length} 項 IDEXX 檢驗表格。`
+            "圖片已轉成表格",
+            `已讀出 ${ocrRes.detectedMetrics.length} 項。`
           );
         }
       }
     } catch {
-      showToast("檔案解析失敗", "請確認 PDF 未加密，或改用「載入 IDEXX PDF 範例」測試。", "amber");
+      showToast("檔案解析失敗", "請確認 PDF 未加密，或改用範例。", "amber");
     } finally {
       setPdfParsing(false);
     }
@@ -498,8 +507,8 @@ export function VetWorkspaceView() {
         : "ALT 與 ALKP 輕微上升，其餘 CBC 血球計數皆位於 IDEXX 正常參考區間內，建議搭配護肝保健追蹤。"
     );
     showToast(
-      "已將 IDEXX PDF 自動轉為結構化表格",
-      `成功解析 ${parsed.length} 項檢驗數值與 IDEXX 正常／不正常底色標記！`
+      "已轉成血檢表格",
+      `已解析 ${parsed.length} 項數值。`
     );
   };
 
@@ -540,7 +549,7 @@ export function VetWorkspaceView() {
 
   const handleSaveLocalVetTable = () => {
     if (!activePet || currentStructuredMetrics.length === 0) {
-      showToast("表格尚無有效數值", "請先上傳 PDF 自動轉表格或填入數值。", "amber");
+      showToast("表格還沒有數值", "請上傳 PDF 或自行填入。", "amber");
       return;
     }
     const item: LocalSavedVetLabTable = {
@@ -560,14 +569,14 @@ export function VetWorkspaceView() {
       // ignore
     }
     showToast(
-      "已存成院所本地血檢表格",
-      `共儲存 ${currentStructuredMetrics.length} 項 IDEXX 結構化數據至本機院所表格庫。`
+      "已儲存血檢表格",
+      `已存 ${currentStructuredMetrics.length} 項。`
     );
   };
 
   const handlePushBloodTestToOwner = () => {
     if (!activePet || currentStructuredMetrics.length === 0) {
-      showToast("請先轉出或填寫至少一項血檢數值", "確認表格數值後即可一鍵上傳給飼主端。", "amber");
+      showToast("請先填一項數值", "確認後即可傳給飼主。", "amber");
       return;
     }
     const syncCode = sendVetBloodTestToOwner({
@@ -889,6 +898,55 @@ export function VetWorkspaceView() {
                   )}
                 </div>
               </div>
+            )}
+
+            {activePet && (
+              <form
+                data-testid="vet-rr-threshold"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const parsed = parseVetThresholdInput(rrAlertInput);
+                  if (!parsed.ok) {
+                    showToast("請輸入數字", "留空代表不提醒。", "amber");
+                    return;
+                  }
+                  setRestingRrAlert(activePet.id, parsed.value);
+                }}
+                className="rounded-xl border border-slate-200 bg-white p-4 space-y-2"
+              >
+                <p className="font-semibold text-slate-900">休息呼吸提醒值</p>
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  只給 {activePet.name}。飼主量到比這個數字更高時，畫面上只會出現請聯絡獸醫師的那一句。留空就不提醒。
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    inputMode="numeric"
+                    value={rrAlertInput}
+                    onChange={(event) => setRrAlertInput(event.target.value)}
+                    placeholder="次／分，可留空"
+                    className="w-40 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 tabular-nums"
+                  />
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-slate-900 px-3.5 py-2 font-semibold text-white"
+                  >
+                    儲存
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRrAlertInput("");
+                      setRestingRrAlert(activePet.id, null);
+                    }}
+                    className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-semibold text-slate-800"
+                  >
+                    清除
+                  </button>
+                </div>
+              </form>
             )}
           </div>
         )}
@@ -1306,7 +1364,7 @@ export function VetWorkspaceView() {
                                 populateVetTableFromMetrics(tbl.metrics);
                                 setVetLabComment(tbl.vetComment);
                                 setPdfFileName(tbl.fileName);
-                                showToast("已載入本地血檢表格", "可繼續編輯或直接上傳給飼主端。");
+                                showToast("已載入血檢表格", "可繼續編輯或傳送。");
                               }}
                               className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-brand-700 hover:bg-slate-50"
                             >

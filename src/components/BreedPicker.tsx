@@ -43,7 +43,7 @@ export function BreedPicker({
         }
         className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs focus:border-brand-700 focus:bg-white focus:outline-none"
       />
-      <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto py-0.5">
+      <div className="flex max-h-48 flex-wrap content-start gap-1.5 overflow-y-auto overscroll-contain px-0.5 pb-3 pt-0.5">
         {matches.map((name) => {
           const active = pressed.named === name;
           return (

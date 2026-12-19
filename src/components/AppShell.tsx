@@ -306,7 +306,7 @@ export function AppShell() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 pb-24 md:pb-12">
+    <div className="app-shell min-h-screen flex flex-col bg-slate-50">
       {/* Isolated Demo Mode Active Ribbon */}
       {isDemoActive && (
         <div className="bg-zinc-950 text-white border-b border-zinc-800 px-4 py-2 print:hidden">
@@ -538,9 +538,9 @@ export function AppShell() {
                 : "bg-zinc-950 text-white border-zinc-800"
             }`}
           >
-            <div className="text-xs space-y-0.5">
+            <div className="min-w-0 text-xs space-y-0.5">
               <p className="font-semibold">{toast.title}</p>
-              <p className="text-white/85 leading-relaxed">{toast.body}</p>
+              {toast.body ? <p className="text-white/90 leading-snug">{toast.body}</p> : null}
             </div>
             <button onClick={dismissToast} className="text-white/70 hover:text-white">
               <X className="h-4 w-4" />
@@ -616,7 +616,7 @@ export function AppShell() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-2.5 flex flex-col justify-between">
               <div className="space-y-2">
-                <span className="rounded bg-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                <span className="plan-badge-basic rounded px-2 py-0.5 text-[10px] font-semibold">
                   飼主基礎版
                 </span>
                 <h4 className="text-sm font-bold text-slate-950">PawRelay Free</h4>
@@ -628,7 +628,7 @@ export function AppShell() {
                   <li>接收合作獸醫院傳送之血檢與診後摘要</li>
                 </ul>
               </div>
-              <span className="block text-center rounded-lg bg-slate-200/80 py-1.5 text-[11px] font-semibold text-slate-700">
+              <span className="plan-status-current block text-center rounded-lg py-1.5 text-[11px] font-semibold">
                 目前啟用中
               </span>
             </div>
@@ -650,7 +650,7 @@ export function AppShell() {
               <button
                 type="button"
                 onClick={() => {
-                  showToast("已登記 Care+ 早鳥體驗意願", "正式金流開通時將第一時間發送早鳥優惠碼！");
+                  showToast("已登記早鳥意願", "開通時會寄早鳥優惠碼。");
                   setShowBusinessModal(false);
                 }}
                 className="w-full rounded-lg bg-brand-700 py-2 text-[11px] font-semibold text-white hover:bg-brand-800 transition"
@@ -678,7 +678,7 @@ export function AppShell() {
                 onClick={() => {
                   setMode("vet");
                   setShowBusinessModal(false);
-                  showToast("已切換至 Clinic Pro 獸醫師端工作台", "可直接體驗 PDF 血檢轉表格與傳送診後摘要！");
+                  showToast("已切到獸醫師端", "可試血檢轉表格與診後摘要。");
                 }}
                 className="w-full rounded-lg bg-white py-2 text-[11px] font-semibold text-zinc-950 hover:bg-zinc-200 transition"
               >
@@ -723,8 +723,8 @@ export function AppShell() {
                 onClick={() => {
                   setStoredGeminiKey(geminiKeyDraft);
                   showToast(
-                    geminiKeyDraft.trim() ? "已儲存本機 Gemini 金鑰" : "已切換為內建離線臨床引擎",
-                    "設定僅保存於您目前的瀏覽器中。"
+                    geminiKeyDraft.trim() ? "已儲存 Gemini 金鑰" : "已改用離線臨床引擎",
+                    "這項設定只留在這台裝置。"
                   );
                 }}
                 className="rounded-lg bg-slate-900 px-3 py-1.5 font-semibold text-white hover:bg-slate-800 shrink-0"

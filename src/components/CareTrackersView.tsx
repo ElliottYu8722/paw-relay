@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertOctagon,
@@ -32,6 +32,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { BreathingCounter, BreathingTrendChart } from "@/components/BreathingCounter";
 import { DisclaimerBanner } from "@/components/DisclaimerBanner";
 import { Modal, PhotoLightbox } from "@/components/Modal";
 import { NoPetOnboarding } from "@/components/NoPetOnboarding";
@@ -39,6 +40,13 @@ import { StoredImage } from "@/components/StoredImage";
 import { TRACKER_TEMPLATES, TrackerTemplate } from "@/data/trackerTemplates";
 import { saveImageToDb } from "@/lib/imageDb";
 import { compressImageFile } from "@/lib/imageUtils";
+import {
+  BreathState,
+  breathStateLabel,
+  isRespiratoryRateTracker,
+  respiratoryMetricKey,
+  toBreathChartRows,
+} from "@/lib/breathingRate";
 import { getLocalTime, getLocalToday, useAppStore } from "@/lib/store";
 import { CareTracker, TrackerMetricDef } from "@/types/pet";
 
@@ -62,6 +70,7 @@ export function CareTrackersView() {
     addTrackerEntry,
     deleteTrackerEntry,
     showToast,
+    breathingCounterToken,
   } = useAppStore();
 
   const petTrackers = useMemo(
@@ -141,6 +150,10 @@ export function CareTrackersView() {
 
   // Photo entry form
   const [photoNote, setPhotoNote] = useState("");
+  const [counterOpen, setCounterOpen] = useState(false);
+  const [breathFilter, setBreathFilter] = useState<"all" | BreathState>("all");
+  const [manualBreathState, setManualBreathState] = useState<BreathState>("asleep");
+  const seenBreathToken = useRef(0);
 
   useEffect(() => {
     if (!timerRunning) return;
@@ -171,6 +184,17 @@ export function CareTrackersView() {
       setTreatSite(activeTracker.treatmentDef.sites?.[0] || "");
     }
   }, [activeTracker?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!breathingCounterToken || breathingCounterToken === seenBreathToken.current) return;
+    const tracker = petTrackers.find((item) => isRespiratoryRateTracker(item));
+    if (!tracker) return;
+    seenBreathToken.current = breathingCounterToken;
+    setSelectedTrackerId(tracker.id);
+    const key = respiratoryMetricKey(tracker);
+    if (key) setSelectedMetricKey(key);
+    setCounterOpen(true);
+  }, [breathingCounterToken, petTrackers]);
 
   const activeEntries = useMemo(
     () =>
@@ -221,6 +245,44 @@ export function CareTrackersView() {
           context: e.contextNote || "",
         }))
     : [];
+
+  const respKey = activeTracker ? respiratoryMetricKey(activeTracker) : null;
+  const isRespMetric = Boolean(respKey && activeMetricDef?.key === respKey);
+  const breathRows = isRespMetric
+    ? toBreathChartRows(
+        metricEntriesAsc
+          .filter((entry) => entry.values && entry.values[respKey!] !== undefined)
+          .map((entry) => ({
+            label: `${entry.date.slice(5)} ${entry.time}`,
+            bpm: entry.values![respKey!],
+            state: entry.breathState,
+          }))
+      )
+    : [];
+
+  const saveBreathReading = (reading: {
+    state: BreathState;
+    bpm: number;
+    tapCount: number;
+    durationSec: 30 | 60;
+  }) => {
+    if (!activeTracker || !respKey) return;
+    const today = getLocalToday();
+    const time = getLocalTime();
+    addTrackerEntry({
+      trackerId: activeTracker.id,
+      petId: activePet.id,
+      date: today,
+      time,
+      timestamp: `${today} ${time}`,
+      entryType: "metric",
+      values: { [respKey]: reading.bpm },
+      breathState: reading.state,
+      durationSec: reading.durationSec,
+      contextNote: breathStateLabel(reading.state),
+      note: `${reading.tapCount} 次／${reading.durationSec} 秒`,
+    });
+  };
 
   const openCreateBuilder = () => {
     setEditingTrackerId(null);
@@ -392,6 +454,7 @@ export function CareTrackersView() {
     }
     const today = getLocalToday();
     const time = getLocalTime();
+    const loggedResp = respKey !== null && numericMap[respKey] !== undefined;
     addTrackerEntry({
       trackerId: activeTracker.id,
       petId: activePet.id,
@@ -400,7 +463,8 @@ export function CareTrackersView() {
       timestamp: `${today} ${time}`,
       entryType: "metric",
       values: numericMap,
-      contextNote: metricContext.trim() || undefined,
+      breathState: loggedResp ? manualBreathState : undefined,
+      contextNote: metricContext.trim() || (loggedResp ? breathStateLabel(manualBreathState) : undefined),
       note: metricNote.trim() || undefined,
     });
     setMetricInputValues({});
@@ -599,6 +663,21 @@ export function CareTrackersView() {
               )}
             </div>
             <div className="flex items-center gap-2">
+              {isRespiratoryRateTracker(activeTracker) && (
+                <button
+                  type="button"
+                  data-testid="open-breathing-counter"
+                  onClick={() => {
+                    const key = respiratoryMetricKey(activeTracker);
+                    if (key) setSelectedMetricKey(key);
+                    setCounterOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-white"
+                >
+                  <Timer className="h-3.5 w-3.5" />
+                  量呼吸次數
+                </button>
+              )}
               <button
                 onClick={() => openEditTracker(activeTracker)}
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:text-slate-950 hover:border-slate-400 transition"
@@ -681,13 +760,18 @@ export function CareTrackersView() {
                     數值趨勢追蹤（{activeMetricDef?.label}）
                   </h4>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    {activeMetricDef?.targetLow !== undefined || activeMetricDef?.targetHigh !== undefined
+                    {isRespMetric
+                      ? typeof activePet.restingRrAlertBpm === "number"
+                        ? `獸醫師提醒值：${activePet.restingRrAlertBpm} ${activeMetricDef?.unit ?? ""}`
+                        : "獸醫師尚未設定提醒值"
+                      : activeMetricDef?.targetLow !== undefined || activeMetricDef?.targetHigh !== undefined
                       ? `獸醫師設定目標：${activeMetricDef?.targetLow ?? "—"} ～ ${
                           activeMetricDef?.targetHigh ?? "—"
                         } ${activeMetricDef?.unit}`
                       : "目標區間待獸醫師設定（系統不自行產生臨床閾值）"}
                   </p>
                 </div>
+                {!isRespMetric && (
                 <button
                   onClick={() => {
                     setTargetEditLow(
@@ -703,9 +787,10 @@ export function CareTrackersView() {
                   <Settings2 className="h-3.5 w-3.5" />
                   設定醫師目標值
                 </button>
+                )}
               </div>
 
-              {showTargetEditor && activeMetricDef && (
+              {showTargetEditor && activeMetricDef && !isRespMetric && (
                 <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 flex flex-wrap items-end gap-2.5 text-xs">
                   <div>
                     <label className="block text-slate-500 mb-1">
@@ -758,7 +843,19 @@ export function CareTrackersView() {
                 ))}
               </div>
 
-              {chartData.length > 0 && activeMetricDef ? (
+              {isRespMetric && counterOpen && (
+                <BreathingCounter threshold={activePet.restingRrAlertBpm} onSave={saveBreathReading} />
+              )}
+
+              {isRespMetric ? (
+                <BreathingTrendChart
+                  rows={breathRows}
+                  unit={activeMetricDef?.unit || "次/分"}
+                  threshold={activePet.restingRrAlertBpm}
+                  filter={breathFilter}
+                  onFilter={setBreathFilter}
+                />
+              ) : chartData.length > 0 && activeMetricDef ? (
                 <div className="h-52 w-full">
                   <ResponsiveContainer width="100%" height="100%">
                     <LineChart data={chartData} margin={{ top: 10, right: 16, left: -12, bottom: 5 }}>
@@ -811,6 +908,25 @@ export function CareTrackersView() {
               )}
 
               <div className="space-y-2.5 pt-3 border-t border-slate-100 text-xs">
+                {isRespMetric && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] text-slate-500">手動補登狀態</span>
+                    {(["asleep", "awake_rest"] as const).map((option) => (
+                      <button
+                        key={option}
+                        type="button"
+                        onClick={() => setManualBreathState(option)}
+                        className={`rounded-lg border px-2.5 py-1 font-semibold ${
+                          manualBreathState === option
+                            ? "bg-slate-900 text-white border-slate-900"
+                            : "bg-white text-slate-700 border-slate-200"
+                        }`}
+                      >
+                        {breathStateLabel(option)}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   {activeTracker.metricDefs.map((def) => (
                     <div key={def.key}>
@@ -872,6 +988,9 @@ export function CareTrackersView() {
                                   className="rounded bg-slate-100 px-2 py-0.5 font-semibold text-brand-800"
                                 >
                                   {def.label} {e.values[def.key]} {def.unit}
+                                  {def.key === respKey && e.breathState
+                                    ? `・${breathStateLabel(e.breathState)}`
+                                    : ""}
                                 </span>
                               ) : null
                             )}

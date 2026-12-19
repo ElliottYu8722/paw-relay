@@ -23,11 +23,13 @@ import {
   Send,
   ShieldCheck,
 } from "lucide-react";
+import { BreathingGuide } from "@/components/BreathingCounter";
 import { DisclaimerBanner } from "@/components/DisclaimerBanner";
 import { Modal } from "@/components/Modal";
 import { NoPetOnboarding } from "@/components/NoPetOnboarding";
 import { QrMark } from "@/components/QrMark";
 import { VoiceButton } from "@/components/VoiceButton";
+import { isHeartRelatedEmergency } from "@/lib/breathingRate";
 import { encodeShare } from "@/lib/share";
 import { useAppStore } from "@/lib/store";
 import {
@@ -53,21 +55,21 @@ const LEVEL_META: Record<
     dot: "bg-rose-600",
     border: "border-l-rose-600",
     pill: "bg-rose-50 text-rose-700 border-rose-200",
-    title: "text-rose-950",
+    title: "action-title-red",
     label: "紅燈・立即就醫行動",
   },
   amber: {
     dot: "bg-amber-500",
     border: "border-l-amber-500",
     pill: "bg-amber-50 text-amber-800 border-amber-200",
-    title: "text-amber-950",
+    title: "action-title-amber",
     label: "黃燈・盡速預約或電聯諮詢",
   },
   green: {
     dot: "bg-emerald-600",
     border: "border-l-emerald-600",
     pill: "bg-emerald-50 text-emerald-800 border-emerald-200",
-    title: "text-emerald-950",
+    title: "action-title-green",
     label: "綠燈・居家密切觀察",
   },
 };
@@ -83,6 +85,7 @@ export function TriageView() {
     handovers,
     saveHandover,
     jumpToVetJournal,
+    openBreathingCounter,
     pendingDemoScenarioId,
     clearPendingDemoScenario,
     showToast,
@@ -287,6 +290,7 @@ export function TriageView() {
     });
     setCurrentResult(result);
     setStep("result");
+    window.scrollTo(0, 0);
   };
 
   const handleSyncToDiary = () => {
@@ -338,7 +342,7 @@ export function TriageView() {
     try {
       await navigator.clipboard.writeText(buildSoapPlainText(currentResult));
       setCopiedSoap(true);
-      showToast("已複製 30 秒交接單純文字", "可直接貼到 LINE 傳送給急診院所或家人。");
+      showToast("已複製交接單", "可貼到 LINE 傳給院所或家人。");
       setTimeout(() => setCopiedSoap(false), 2000);
     } catch {
       // ignore
@@ -582,6 +586,7 @@ export function TriageView() {
                     onClick={() => {
                       setCurrentResult(ho);
                       setStep("result");
+                      window.scrollTo(0, 0);
                     }}
                     className="w-full rounded-xl border border-slate-200/80 bg-slate-50/50 p-3.5 text-left hover:border-slate-300 hover:bg-white transition flex items-center justify-between gap-3"
                   >
@@ -922,7 +927,28 @@ export function TriageView() {
             </div>
           </section>
 
-          <section className="rounded-2xl bg-white border border-slate-200/90 shadow-elevated overflow-hidden">
+          {isHeartRelatedEmergency(currentResult) && (
+            <section
+              data-testid="breathing-triage-entry"
+              className="rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-6 shadow-hairline space-y-3"
+            >
+              <h4 className="text-sm font-semibold text-slate-950">休息呼吸次數</h4>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                可以現在量一次。量測結果會記在照護追蹤，不會改動上面的燈號。
+              </p>
+              <BreathingGuide />
+              <button
+                type="button"
+                onClick={openBreathingCounter}
+                className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-xs font-semibold text-white"
+              >
+                量休息呼吸次數
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </section>
+          )}
+
+          <section className="rounded-2xl bg-white border border-slate-200/90 shadow-elevated overflow-clip">
             <div className="bg-zinc-950 px-5 py-4 text-white flex flex-wrap items-center justify-between gap-3">
               <div>
                 <p className="text-[10px] font-semibold uppercase tracking-widest text-zinc-400">
@@ -1120,10 +1146,7 @@ export function TriageView() {
                       </div>
                       <button
                         onClick={() =>
-                          showToast(
-                            "先電聯確認收治",
-                            `示範院所 ${clinic.name}（${clinic.phone}），出發前請確認值班醫師可立即接診。`
-                          )
+                          showToast("請先電聯確認", `出發前請打 ${clinic.phone} 確認可收治。`)
                         }
                         className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-900 hover:text-white hover:border-slate-900 transition"
                       >

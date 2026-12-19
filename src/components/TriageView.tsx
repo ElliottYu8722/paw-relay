@@ -5,7 +5,6 @@ import {
   AlertCircle,
   AlertOctagon,
   ArrowRight,
-  BookOpenCheck,
   Camera,
   Car,
   Check,
@@ -82,7 +81,6 @@ export function TriageView() {
     trackerEntries,
     handovers,
     saveHandover,
-    jumpToVetJournal,
     openBreathingCounter,
     pendingDemoScenarioId,
     clearPendingDemoScenario,
@@ -1053,23 +1051,16 @@ export function TriageView() {
                 )}
               </div>
 
-              <div className="flex flex-wrap gap-2.5 pt-1">
+              <div className="pt-1">
                 <button
                   onClick={handleSyncToDiary}
                   disabled={currentResult.syncedToDiary}
-                  className="flex-1 min-w-[200px] inline-flex items-center justify-center gap-2 rounded-xl bg-brand-700 px-4 py-3 text-xs font-semibold text-white hover:bg-brand-800 disabled:bg-emerald-700 transition"
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-brand-700 px-4 py-3 text-xs font-semibold text-white hover:bg-brand-800 disabled:bg-emerald-700 transition"
                 >
                   <FileText className="h-4 w-4" strokeWidth={1.75} />
                   {currentResult.syncedToDiary
                     ? "已回寫今日健康日記與就診紀錄"
                     : "儲存並回寫至健康日記"}
-                </button>
-                <button
-                  onClick={() => jumpToVetJournal(currentResult.suggestedJournalQuery)}
-                  className="flex-1 min-w-[200px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-3 text-xs font-semibold text-slate-900 hover:bg-slate-50 transition"
-                >
-                  <BookOpenCheck className="h-4 w-4 text-brand-700" strokeWidth={1.75} />
-                  切換獸醫師端・查最新 JAVMA / JVIM 文獻
                 </button>
               </div>
             </div>

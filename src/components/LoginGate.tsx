@@ -5,9 +5,11 @@ import { Building2, Stethoscope, UserRound } from "lucide-react";
 import { lookupVet } from "@/lib/cloud/client";
 import { DEMO_CLINIC_LOGINS, DEMO_VET_LOGINS } from "@/lib/cloud/seed";
 import { useCloudSession } from "@/lib/cloud/session";
+import { useAppStore } from "@/lib/store";
 
 export function LoginGate() {
   const session = useCloudSession();
+  const { showToast } = useAppStore();
   const [code, setCode] = useState("");
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [looking, setLooking] = useState(false);
@@ -26,6 +28,23 @@ export function LoginGate() {
     } finally {
       setLooking(false);
     }
+  };
+
+  const handleLineLogin = () => {
+    const liff = (
+      window as Window & {
+        liff?: { login?: () => void; isLoggedIn?: () => boolean };
+      }
+    ).liff;
+    if (liff?.isLoggedIn?.()) {
+      showToast("LINE 已登入", "請選擇飼主、個人獸醫師或診所急診端。");
+      return;
+    }
+    if (liff?.login) {
+      liff.login();
+      return;
+    }
+    showToast("請從 LINE 開啟", "在 LINE 內開啟 PawRelay 即可使用 LINE 登入。");
   };
 
   return (
@@ -147,6 +166,13 @@ export function LoginGate() {
           </div>
         </article>
       </div>
+      <button
+        type="button"
+        onClick={handleLineLogin}
+        className="w-full rounded-xl border border-[#06C755] bg-white px-4 py-3 text-sm font-semibold text-slate-950 hover:bg-emerald-50 transition"
+      >
+        使用 LINE 登入
+      </button>
     </section>
   );
 }

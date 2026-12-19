@@ -59,6 +59,40 @@ import { TRIAGE_PRESET_SCENARIOS } from "@/lib/triageEngine";
 
 const PUBLIC_APP_URL = "https://elliottyu8722.github.io/paw-relay/";
 
+function ShellToast({
+  toast,
+  onDismiss,
+}: {
+  toast: { title: string; body: string; tone: "teal" | "red" | "amber" };
+  onDismiss: () => void;
+}) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="toast-fixed fixed top-20 right-4 left-4 sm:left-auto sm:w-96 z-[90] animate-fade print:hidden"
+    >
+      <div
+        className={`rounded-xl p-4 shadow-xl border flex items-start justify-between gap-3 ${
+          toast.tone === "red"
+            ? "bg-rose-600 text-white border-rose-500"
+            : toast.tone === "amber"
+            ? "bg-amber-600 text-white border-amber-500"
+            : "bg-zinc-950 text-white border-zinc-800"
+        }`}
+      >
+        <div className="min-w-0 text-xs space-y-0.5">
+          <p className="font-semibold">{toast.title}</p>
+          {toast.body ? <p className="text-white/90 leading-snug">{toast.body}</p> : null}
+        </div>
+        <button type="button" onClick={onDismiss} className="text-white/70 hover:text-white">
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 const OWNER_TABS: {
   id: OwnerTab;
   label: string;
@@ -80,6 +114,7 @@ export function AppShell() {
     enterDemoMode,
     exitDemoMode,
     setMode,
+    logout,
     ownerTab,
     setOwnerTab,
     pets,
@@ -165,8 +200,7 @@ export function AppShell() {
   }, [importVetSyncCode, setMode, setOwnerTab]);
 
   useEffect(() => {
-    if (session.role === "owner") setMode("owner");
-    if (session.role === "vet") setMode("vet");
+    if (session.role === "owner" || session.role === "vet") setMode(session.role);
   }, [session.role, setMode]);
 
   useEffect(() => {
@@ -430,7 +464,10 @@ export function AppShell() {
             {session.role && (
               <button
                 type="button"
-                onClick={session.logout}
+                onClick={() => {
+                  logout();
+                  session.logout();
+                }}
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
               >
                 <LogOut className="h-3.5 w-3.5" />
@@ -585,32 +622,7 @@ export function AppShell() {
         )}
       </header>
 
-      {/* Toast Notification */}
-      {toast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="toast-fixed fixed top-20 right-4 left-4 sm:left-auto sm:w-96 z-[90] animate-fade print:hidden"
-        >
-          <div
-            className={`rounded-xl p-4 shadow-xl border flex items-start justify-between gap-3 ${
-              toast.tone === "red"
-                ? "bg-rose-600 text-white border-rose-500"
-                : toast.tone === "amber"
-                ? "bg-amber-600 text-white border-amber-500"
-                : "bg-zinc-950 text-white border-zinc-800"
-            }`}
-          >
-            <div className="min-w-0 text-xs space-y-0.5">
-              <p className="font-semibold">{toast.title}</p>
-              {toast.body ? <p className="text-white/90 leading-snug">{toast.body}</p> : null}
-            </div>
-            <button onClick={dismissToast} className="text-white/70 hover:text-white">
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-      )}
+      {toast && <ShellToast toast={toast} onDismiss={dismissToast} />}
 
       {/* Main Content */}
       <main className="mx-auto w-full max-w-5xl flex-1 px-4 pt-6">
@@ -740,17 +752,15 @@ export function AppShell() {
                   <li>JAVMA / JVIM 最新實證文獻診間快速檢索</li>
                 </ul>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode("vet");
-                  setShowBusinessModal(false);
-                  showToast("已切到獸醫師端", "可試血檢轉表格與診後摘要。");
-                }}
-                className="w-full rounded-lg bg-white py-2 text-[11px] font-semibold text-zinc-950 hover:bg-zinc-200 transition"
-              >
-                立即體驗獸醫師端 SaaS
-              </button>
+              {session.role === "vet" && (
+                <button
+                  type="button"
+                  onClick={() => setShowBusinessModal(false)}
+                  className="w-full rounded-lg bg-white py-2 text-[11px] font-semibold text-zinc-950 hover:bg-zinc-200 transition"
+                >
+                  返回診間
+                </button>
+              )}
             </div>
           </div>
         </div>

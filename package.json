@@ -13,6 +13,7 @@
     "cap:sync": "npx cap sync"
   },
   "dependencies": {
+    "jsqr": "^1.4.0",
     "lucide-react": "^0.475.0",
     "lz-string": "^1.5.0",
     "next": "^15.2.0",

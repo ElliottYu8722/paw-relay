@@ -40,11 +40,13 @@ import {
   ImagingReportsView,
   type VetImagingSyncPayload,
 } from "@/components/ImagingReportsView";
+import { MedicalChatView } from "@/components/MedicalChatView";
 import { Modal } from "@/components/Modal";
 import { QrHandoffScanner } from "@/components/QrHandoffScanner";
 import { QrMark } from "@/components/QrMark";
 import { StoolScoreArt } from "@/components/ScoreArt";
 import { StoredImage } from "@/components/StoredImage";
+import { VisitDateOverview } from "@/components/VisitDateOverview";
 import { generateSmartPostVisitSummary } from "@/lib/ai/smartClient";
 import {
   createDelivery,
@@ -116,6 +118,8 @@ const QUICK_VET_QUERIES = [
 
 type VetCaseTab =
   | "friends_overview"
+  | "date_overview"
+  | "chat"
   | "send_visit"
   | "pdf_labs"
   | "imaging_reports"
@@ -206,21 +210,25 @@ export function VetWorkspaceView() {
     setVetDoctorName(cloudSession.vet.vetName);
   }, [cloudSession.vet]);
 
-  const pushOwnerCloud = (kind: "visit" | "care" | "lab" | "imaging", summary: string) => {
+  const pushOwnerCloud = (
+    kind: "visit" | "care" | "lab" | "imaging",
+    summary: string,
+    extraPayload?: Record<string, unknown>
+  ) => {
     if (!activePet || !cloudSession.vet) return;
     void createDelivery({
       petId: activePet.id,
       petName: activePet.name,
-      ownerName: activeMember.name,
+      ownerName: chartPatient?.ownerName || activePet.ownerName || activeMember.name,
       kind,
       targetType: "owner",
       targetId: activePet.id,
       senderRole: "vet",
       senderName: cloudSession.vet.vetName,
-      payload: { summary: summary.slice(0, 500) },
+      payload: { summary: summary.slice(0, 500), ...(extraPayload || {}) },
     })
-      .then(() => showToast("已送進雲端收件匣", "飼主可在另一台裝置打開雲端收件匣。"))
-      .catch(() => showToast("雲端收件匣暫時連不上", "這台裝置上的紀錄已保留。", "amber"));
+      .then(() => showToast("已同步至飼主端", "飼主在另一支手機打開即可直接檢視與播放。"))
+      .catch(() => showToast("雲端暫時連不上", "這台裝置上的紀錄已保留。", "amber"));
   };
 
   const [petFriendCodeInput, setPetFriendCodeInput] = useState("");
@@ -493,6 +501,9 @@ export function VetWorkspaceView() {
   // 2. Vet -> Owner Visit & Post-Visit Summary Form
   const [visitDate, setVisitDate] = useState(getLocalToday());
   const [visitComplaint, setVisitComplaint] = useState("");
+  const [visitDdx, setVisitDdx] = useState("");
+  const [visitAssessmentPlan, setVisitAssessmentPlan] = useState("");
+  const [visitRxPlan, setVisitRxPlan] = useState("");
   const [visitClinicalNotes, setVisitClinicalNotes] = useState("");
   const [visitCareInstructions, setVisitCareInstructions] = useState("");
   const [visitCostTier, setVisitCostTier] = useState<TreatmentCostTier>("基礎門診與居家照護");
@@ -808,6 +819,9 @@ export function VetWorkspaceView() {
         clinicName: vetClinicName.trim() || "合作動物醫院",
         vetName: vetDoctorName.trim() || "主治獸醫師",
         chiefComplaint: visitComplaint.trim(),
+        ddx: visitDdx.trim() || undefined,
+        assessmentPlan: visitAssessmentPlan.trim() || undefined,
+        rxPlan: visitRxPlan.trim() || undefined,
         clinicalNotes: visitClinicalNotes.trim() || "完成門診理學檢查與處置",
         careInstructions: visitCareInstructions.trim() || "依醫囑按時給藥並持續觀察",
         postVisitSummary: finalSummary,
@@ -1154,7 +1168,7 @@ export function VetWorkspaceView() {
                 }`}
               >
                 <Inbox className="h-3.5 w-3.5 text-brand-700" />
-                個人收件匣
+                醫病對話紀錄
                 {unreadInboxCount > 0 && (
                   <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
                     {unreadInboxCount}
@@ -1288,7 +1302,7 @@ export function VetWorkspaceView() {
           {homeTab === "inbox" && (
             <section className="rounded-2xl bg-white border border-slate-200/90 p-5 shadow-hairline space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold text-slate-950">個人收件匣（僅顯示傳給 {vetDoctorName} 的訊息）</h3>
+                <h3 className="text-sm font-semibold text-slate-950">醫病對話與急診訊息（傳給 {vetDoctorName}）</h3>
                 {vetInbox.error && <span className="text-xs text-rose-700">{vetInbox.error}</span>}
               </div>
               <DeliveryList deliveries={vetInbox.data || []} audience="vet" />
@@ -1348,10 +1362,12 @@ export function VetWorkspaceView() {
           )}
         </div>
 
-        {/* 5 Patient-Scoped Clinical Sub-Tabs */}
+        {/* Patient-Scoped Clinical Sub-Tabs */}
         <div className="flex flex-wrap gap-1.5 rounded-xl bg-slate-100 p-1 text-xs">
           {[
             { id: "friends_overview" as const, label: "總覽與用藥", icon: Activity },
+            { id: "date_overview" as const, label: "當日報告總覽", icon: FileText },
+            { id: "chat" as const, label: "醫病對話", icon: MessageSquare },
             { id: "send_visit" as const, label: "就診摘要", icon: Send },
             { id: "pdf_labs" as const, label: "血檢 PDF", icon: FileSpreadsheet },
             { id: "imaging_reports" as const, label: "影像＆DICOM", icon: FolderOpen },
@@ -1491,6 +1507,31 @@ export function VetWorkspaceView() {
           </div>
         )}
 
+        {/* === DATE BUNDLE CLINICAL OVERVIEW (DDx / A&P / Rx + Labs + Imaging) === */}
+        {caseTab === "date_overview" && activePet && (
+          <VisitDateOverview
+            role="vet"
+            petId={activePet.id}
+            onJumpToLabs={() => setCaseTab("pdf_labs")}
+            onJumpToImaging={() => setCaseTab("imaging_reports")}
+          />
+        )}
+
+        {/* === LINE-STYLE TWO-WAY MEDICAL CHAT (VET SIDE) === */}
+        {caseTab === "chat" && activePet && (
+          <MedicalChatView
+            role="vet"
+            petId={activePet.id}
+            petName={activePet.name}
+            ownerName={chartPatient?.ownerName || activePet.ownerName || "飼主"}
+            vetId={cloudSession.vet?.vetId}
+            vetName={vetDoctorName}
+            clinicName={vetClinicName}
+            onOpenImaging={() => setCaseTab("imaging_reports")}
+            onOpenRecords={() => setCaseTab("date_overview")}
+          />
+        )}
+
         {/* === TAB 2: VET SENDS VISIT RECORD + POST-VISIT SUMMARY TO OWNER === */}
         {caseTab === "send_visit" && (
           <div className="space-y-4 text-xs animate-fade">
@@ -1581,6 +1622,40 @@ export function VetWorkspaceView() {
                       onChange={(e) => setVisitCareInstructions(e.target.value)}
                       placeholder="例：持續佩戴頭套、早晚點眼藥水間隔 5 分鐘，記錄每日飲水與排便 Fecal Score..."
                       className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5"
+                    />
+                  </div>
+                </div>
+
+                {/* Structured Vet Clinical Fields: DDx / A&P / Rx (Vet-only, never exposed to Owner) */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">DDx（鑑別診斷・僅醫師可見）</label>
+                    <textarea
+                      rows={2}
+                      value={visitDdx}
+                      onChange={(e) => setVisitDdx(e.target.value)}
+                      placeholder="例：CKD IRIS Stage 2, pancreatitis r/o..."
+                      className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">A&amp;P（評估與計畫・僅醫師可見）</label>
+                    <textarea
+                      rows={2}
+                      value={visitAssessmentPlan}
+                      onChange={(e) => setVisitAssessmentPlan(e.target.value)}
+                      placeholder="例：SQ fluid 80ml SID, recheck BUN/CREA in 7d..."
+                      className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">Rx（處方用藥・僅醫師可見）</label>
+                    <textarea
+                      rows={2}
+                      value={visitRxPlan}
+                      onChange={(e) => setVisitRxPlan(e.target.value)}
+                      placeholder="例：Maropitant 1mg/kg PO SID × 3d..."
+                      className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs"
                     />
                   </div>
                 </div>
@@ -1945,7 +2020,9 @@ export function VetWorkspaceView() {
                 fileName: payload.downloadFileName,
               });
               setLatestSyncPacketCode(payload.syncCode);
-              pushOwnerCloud("imaging", payload.title || "影像報告已更新");
+              pushOwnerCloud("imaging", payload.title || "影像報告已更新", {
+                imagingBatches: payload.batches,
+              });
             }}
           />
         )}

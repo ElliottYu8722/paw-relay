@@ -20,6 +20,7 @@ export const DELIVERY_KIND_LABEL: Record<DeliveryKind, string> = {
   lab: "血檢報告",
   imaging: "影像報告",
   er_handover: "急診交接",
+  message: "對話訊息",
 };
 
 export const URGENCY_LABEL: Record<UrgencyLevel, string> = {

@@ -265,6 +265,10 @@ export interface ClinicVisit {
   vetName: string;
   chiefComplaint: string;
   clinicalNotes: string;
+  /** Vet-only structured clinical fields (never displayed on Owner views) */
+  ddx?: string;
+  assessmentPlan?: string;
+  rxPlan?: string;
   careInstructions: string;
   /** Plain-language post-visit summary sent from Vet to Owner */
   postVisitSummary?: string;

@@ -17,8 +17,8 @@ import {
   Trash2,
   UserCheck,
 } from "lucide-react";
-import { DeliveryList } from "@/components/DeliveryList";
 import { DisclaimerBanner } from "@/components/DisclaimerBanner";
+import { MedicalChatView } from "@/components/MedicalChatView";
 import { NoPetOnboarding } from "@/components/NoPetOnboarding";
 import { QrMark } from "@/components/QrMark";
 import { createLink, listDeliveries, lookupVet } from "@/lib/cloud/client";
@@ -324,22 +324,22 @@ export function ConnectAndChatView() {
             </div>
           </section>
 
-          <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-3 text-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-slate-950">雲端收件匣（從雲端同步醫師傳來的紀錄）</h3>
-              <button
-                type="button"
-                onClick={() => void inbox.refresh()}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 font-semibold text-slate-700"
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-                重新整理
-              </button>
-            </div>
-            <p className="text-slate-500">這份收件匣存在雲端。換一支手機打開同一個毛孩，也能看到醫師傳來的就診、照護、血檢與影像紀錄。</p>
-            {inbox.error && <p className="text-rose-700">{inbox.error}</p>}
-            <DeliveryList deliveries={inbox.data || []} audience="owner" />
-            <div className="flex flex-col sm:flex-row gap-2 pt-1">
+          {/* LINE-Style Two-Way Medical Chat (Text / Photo / Video / Voice / Report Cards) */}
+          <MedicalChatView
+            role="owner"
+            petId={activePet.id}
+            petName={activePet.name}
+            ownerName={activeMember.name}
+            vetId={petConnections[0]?.vetId}
+            vetName={petConnections[0]?.vetName}
+            clinicName={petConnections[0]?.clinicName}
+            onOpenImaging={() => setOwnerTab("imaging")}
+            onOpenRecords={() => setOwnerTab("diary")}
+          />
+
+          <section className="rounded-2xl bg-white border border-slate-200/80 p-4 shadow-hairline space-y-2 text-xs">
+            <p className="font-semibold text-slate-700">備用同步碼匯入（選用）</p>
+            <div className="flex flex-col sm:flex-row gap-2">
               <input
                 value={syncCodeInput}
                 onChange={(e) => setSyncCodeInput(e.target.value)}

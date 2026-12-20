@@ -8,7 +8,7 @@ export type DeliveryTargetType = (typeof TARGET_TYPES)[number];
 export const CLINIC_REPLIES = ["accepted", "redirect_suggested"] as const;
 export type ClinicReply = (typeof CLINIC_REPLIES)[number];
 
-export const DELIVERY_KINDS = ["visit", "care", "lab", "imaging", "er_handover"] as const;
+export const DELIVERY_KINDS = ["visit", "care", "lab", "imaging", "er_handover", "message"] as const;
 export type DeliveryKind = (typeof DELIVERY_KINDS)[number];
 
 export const URGENCY_LEVELS = ["red", "amber", "green"] as const;

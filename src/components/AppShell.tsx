@@ -49,9 +49,13 @@ import { Modal } from "@/components/Modal";
 import { PointsAndEduView } from "@/components/PointsAndEduView";
 import { TriageView } from "@/components/TriageView";
 import { VetWorkspaceView } from "@/components/VetWorkspaceView";
+import { VisitDateOverview } from "@/components/VisitDateOverview";
 import { getStoredGeminiKey, setStoredGeminiKey } from "@/lib/ai/smartClient";
+import { listDeliveries } from "@/lib/cloud/client";
 import { DEMO_CLINIC_LOGINS } from "@/lib/cloud/seed";
 import { useCloudSession } from "@/lib/cloud/session";
+import { useCloudPoll } from "@/lib/cloud/useCloudPoll";
+import type { VetImagingSyncBatch } from "@/components/ImagingReportsView";
 import { DEMO_MODE_ENABLED } from "@/lib/config";
 import { loggedInRoleChrome } from "@/lib/roleLock";
 import { computeHighRiskFactors, inferSpeciesFromBreed } from "@/lib/petUtils";
@@ -139,6 +143,7 @@ export function AppShell() {
     resetDemoData,
     triggerDemoScenario,
     importVetSyncCode,
+    ingestCloudImagingReports,
     exportWorkspaceJson,
     importWorkspaceJson,
     clearAllLocalData,
@@ -148,6 +153,33 @@ export function AppShell() {
   } = useAppStore();
   const session = useCloudSession();
   const [showMoreMenu, setShowMoreMenu] = useState(false);
+  const [recordsOverviewMode, setRecordsOverviewMode] = useState(false);
+
+  // Cross-device zero-QR cloud auto-sync for Vet -> Owner Imaging / DICOM deliveries
+  const ownerCloudSync = useCloudPoll(
+    session.ready && session.role === "owner" && Boolean(activePet?.id),
+    `owner-sync:${activePet?.id || "none"}`,
+    () => (activePet?.id ? listDeliveries("owner", activePet.id) : Promise.resolve([]))
+  );
+
+  useEffect(() => {
+    if (!ownerCloudSync.data || ownerCloudSync.data.length === 0) return;
+    const incomingBatches: VetImagingSyncBatch[] = [];
+    for (const del of ownerCloudSync.data) {
+      if (del.kind !== "imaging" || !del.payload || typeof del.payload !== "object") continue;
+      const batches = (del.payload as { imagingBatches?: unknown }).imagingBatches;
+      if (Array.isArray(batches)) {
+        for (const b of batches) {
+          if (b && typeof b === "object" && Array.isArray((b as VetImagingSyncBatch).photos)) {
+            incomingBatches.push(b as VetImagingSyncBatch);
+          }
+        }
+      }
+    }
+    if (incomingBatches.length > 0) {
+      ingestCloudImagingReports(incomingBatches);
+    }
+  }, [ownerCloudSync.data, ingestCloudImagingReports]);
 
   const [showPetModal, setShowPetModal] = useState(false);
   const [editingPetId, setEditingPetId] = useState<string | null>(null);
@@ -632,12 +664,27 @@ export function AppShell() {
           <div className="space-y-4">
             {/* Sub-tab switcher for grouped owner sections */}
             {activeOwnerGroup === "records" && (
-              <div className="inline-flex rounded-xl bg-slate-200/70 p-1 text-xs">
+              <div className="inline-flex flex-wrap rounded-xl bg-slate-200/70 p-1 text-xs">
                 <button
                   type="button"
-                  onClick={() => setOwnerTab("diary")}
+                  onClick={() => setRecordsOverviewMode(true)}
                   className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-semibold transition ${
-                    ownerTab === "diary"
+                    recordsOverviewMode
+                      ? "bg-white text-slate-950 shadow-hairline"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <Activity className="h-3.5 w-3.5 text-brand-700" />
+                  依日期總覽
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRecordsOverviewMode(false);
+                    setOwnerTab("diary");
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-semibold transition ${
+                    !recordsOverviewMode && ownerTab === "diary"
                       ? "bg-white text-slate-950 shadow-hairline"
                       : "text-slate-600 hover:text-slate-900"
                   }`}
@@ -652,9 +699,12 @@ export function AppShell() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setOwnerTab("imaging")}
+                  onClick={() => {
+                    setRecordsOverviewMode(false);
+                    setOwnerTab("imaging");
+                  }}
                   className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-semibold transition ${
-                    ownerTab === "imaging"
+                    !recordsOverviewMode && ownerTab === "imaging"
                       ? "bg-white text-slate-950 shadow-hairline"
                       : "text-slate-600 hover:text-slate-900"
                   }`}
@@ -700,8 +750,21 @@ export function AppShell() {
             )}
 
             {ownerTab === "triage" && <TriageView />}
-            {ownerTab === "diary" && <DiaryAndLabsView />}
-            {ownerTab === "imaging" && <ImagingReportsView role="owner" />}
+            {activeOwnerGroup === "records" && recordsOverviewMode && (
+              <VisitDateOverview
+                role="owner"
+                onJumpToLabs={() => {
+                  setRecordsOverviewMode(false);
+                  setOwnerTab("diary");
+                }}
+                onJumpToImaging={() => {
+                  setRecordsOverviewMode(false);
+                  setOwnerTab("imaging");
+                }}
+              />
+            )}
+            {ownerTab === "diary" && !recordsOverviewMode && <DiaryAndLabsView />}
+            {ownerTab === "imaging" && !recordsOverviewMode && <ImagingReportsView role="owner" />}
             {ownerTab === "meds" && <MedsAndFamilyView />}
             {ownerTab === "trackers" && <CareTrackersView />}
             {ownerTab === "connect" && <ConnectAndChatView />}

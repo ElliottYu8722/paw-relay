@@ -256,6 +256,17 @@ interface AppContextValue extends WorkspaceState {
       photos: ImagingPhotoItem[];
     }[]
   ) => void;
+  ingestCloudImagingReports: (
+    batches: {
+      id: string;
+      petId: string;
+      date: string;
+      modality: ImagingModality;
+      clinicName?: string;
+      vetName?: string;
+      photos: ImagingPhotoItem[];
+    }[]
+  ) => void;
   sendVetImagingReportsToOwner: (
     batches: {
       petId: string;
@@ -1491,6 +1502,49 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     );
   };
 
+  const ingestCloudImagingReports = (
+    batches: {
+      id: string;
+      petId: string;
+      date: string;
+      modality: ImagingModality;
+      clinicName?: string;
+      vetName?: string;
+      photos: ImagingPhotoItem[];
+    }[]
+  ) => {
+    const valid = batches.filter((b) => b.photos && b.photos.length > 0);
+    if (valid.length === 0) return;
+    setCurrentState((prev) => {
+      const existingReportIds = new Set(prev.imagingReports.map((r) => r.id));
+      const existingPhotoIds = new Set(prev.imagingReports.flatMap((r) => r.photos.map((p) => p.id)));
+      const fresh: ImagingReportRecord[] = [];
+      for (const b of valid) {
+        if (existingReportIds.has(b.id)) continue;
+        const newPhotos = b.photos.filter((p) => !existingPhotoIds.has(p.id));
+        if (newPhotos.length === 0) continue;
+        fresh.push({
+          id: b.id,
+          petId: b.petId,
+          date: b.date,
+          modality: b.modality,
+          photos: newPhotos,
+          createdByRole: "vet",
+          clinicName: b.clinicName,
+          vetName: b.vetName,
+          sentByVet: true,
+          unreadByOwner: true,
+          createdAt: `${b.date} ${getLocalTime()}`,
+        });
+      }
+      if (fresh.length === 0) return prev;
+      return {
+        ...prev,
+        imagingReports: [...fresh, ...prev.imagingReports],
+      };
+    });
+  };
+
   const sendVetImagingReportsToOwner = async (
     batches: {
       petId: string;
@@ -2332,6 +2386,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         sendVetVisitToOwner,
         toggleVisitAuth,
         addOwnerImagingReports,
+        ingestCloudImagingReports,
         sendVetImagingReportsToOwner,
         updateImagingPhotoMeta,
         deleteImagingPhoto,

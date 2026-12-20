@@ -77,11 +77,22 @@ interface DraftPhotoCard {
   annotation: string;
 }
 
+export interface VetImagingSyncBatch {
+  id: string;
+  petId: string;
+  date: string;
+  modality: ImagingModality;
+  clinicName?: string;
+  vetName?: string;
+  photos: ImagingPhotoItem[];
+}
+
 export interface VetImagingSyncPayload {
   title: string;
   syncCode: string;
   portablePackageJson: string;
   downloadFileName: string;
+  batches: VetImagingSyncBatch[];
 }
 
 interface ImagingReportsViewProps {
@@ -290,9 +301,19 @@ export function ImagingReportsView({
           continue;
         }
 
-        // 3. Standard Image
+        // 3. Standard Image (try Cloudflare R2 for cross-device sync, fallback to IndexedDB)
         const compressed = await compressImageFile(file, 1400, 0.82);
-        const photoRef = await saveImageToDb(compressed);
+        let photoRef: string;
+        try {
+          const imgBlob = await (await fetch(compressed)).blob();
+          const uploaded = await uploadCloudMedia(imgBlob, {
+            fileName: file.name || "image.jpg",
+            contentType: imgBlob.type || "image/jpeg",
+          });
+          photoRef = uploaded ? uploaded.url : await saveImageToDb(compressed);
+        } catch {
+          photoRef = await saveImageToDb(compressed);
+        }
         added.push({
           id: `img-ph-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           modality: defaultModality,
@@ -373,11 +394,21 @@ export function ImagingReportsView({
         }));
         const res = await sendVetImagingReportsToOwner(batches);
         const modLabel = batches.map((b) => b.modality).join("／");
+        const cloudBatches: VetImagingSyncBatch[] = batches.map((b, idx) => ({
+          id: `cloud-img-${Date.now()}-${idx}`,
+          petId: b.petId,
+          date: b.date,
+          modality: b.modality,
+          clinicName: b.clinicName,
+          vetName: b.vetName,
+          photos: b.photos.filter((p) => Boolean(p.photoRef)),
+        }));
         onVetSyncReady?.({
           title: `已傳送「${activePet.name}」${builderDate} 影像報告（${modLabel} 共 ${draftPhotos.length} 張）給飼主端`,
           syncCode: res.syncCode,
           portablePackageJson: res.portablePackageJson,
           downloadFileName: `PawRelay-影像報告-${activePet.name}-${builderDate}.pawimg.json`,
+          batches: cloudBatches,
         });
       } else {
         const batches = Array.from(grouped.entries()).map(([modality, photos]) => ({
@@ -453,10 +484,19 @@ export function ImagingReportsView({
 
     const modLabel = Array.from(new Set(dateRecords.map((r) => r.modality))).join("／");
     onVetSyncReady?.({
-      title: `已產生「${activePet.name}」${date} 影像報告（${modLabel}）跨手機傳送碼與原圖包`,
+      title: `已傳送「${activePet.name}」${date} 影像報告（${modLabel}）給飼主端`,
       syncCode,
       portablePackageJson: pkgJson,
       downloadFileName: `PawRelay-影像報告-${activePet.name}-${date}.pawimg.json`,
+      batches: dateRecords.map((r, idx) => ({
+        id: `cloud-img-${date}-${idx}`,
+        petId: activePet.id,
+        date: r.date,
+        modality: r.modality,
+        clinicName: r.clinicName,
+        vetName: r.vetName,
+        photos: r.photos,
+      })),
     });
   };
 

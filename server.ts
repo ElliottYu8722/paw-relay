@@ -3,6 +3,9 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { extname, join, normalize, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { forwardAi, MAX_BODY_BYTES, rejectAiEarly } from "./src/lib/ai/proxy.ts";
+import { handleCloud } from "./src/lib/cloud/http.ts";
+import { createMemoryCloudStore, normalizeSnapshot } from "./src/lib/cloud/store.ts";
+import type { CloudSnapshot } from "./src/lib/cloud/types.ts";
 import { handleCommunity } from "./src/lib/community/http.ts";
 import { normalizeHub, type HubState } from "./src/lib/community/engine.ts";
 import { memoryStore } from "./src/lib/community/store.ts";
@@ -10,6 +13,7 @@ import { memoryStore } from "./src/lib/community/store.ts";
 const PORT = Number(process.env.PORT || 41773);
 const DIST = resolve("out");
 const CHAT_FILE = resolve(".chat-dev.json");
+const CLOUD_FILE = resolve(".cloud-dev.json");
 
 function loadChatFile(): HubState | undefined {
   if (!existsSync(CHAT_FILE)) return undefined;
@@ -19,6 +23,27 @@ function loadChatFile(): HubState | undefined {
     return undefined;
   }
 }
+
+function loadCloudFile(): CloudSnapshot | null {
+  if (!existsSync(CLOUD_FILE)) return null;
+  try {
+    return normalizeSnapshot(JSON.parse(readFileSync(CLOUD_FILE, "utf8")) as CloudSnapshot);
+  } catch {
+    return null;
+  }
+}
+
+const cloudStore = createMemoryCloudStore({
+  snapshot: loadCloudFile(),
+  now: Date.now(),
+  onChange(snapshot) {
+    try {
+      writeFileSync(CLOUD_FILE, JSON.stringify(snapshot));
+    } catch {
+      // 寫不了檔就留在記憶體，本機雲端收件匣仍可用。
+    }
+  },
+});
 
 const chatStore = memoryStore(loadChatFile(), (state) => {
   try {
@@ -152,6 +177,28 @@ function readLimited(req: IncomingMessage, max: number): Promise<string> {
   });
 }
 
+async function handleCloudNode(req: IncomingMessage, res: ServerResponse) {
+  const host = req.headers.host || "127.0.0.1";
+  const headers = headersFrom(req);
+  let body: string | undefined;
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    try {
+      body = await readLimited(req, 96 * 1024);
+    } catch {
+      await writeNode(
+        res,
+        new Response(JSON.stringify({ error: "內容太長。" }), {
+          status: 413,
+          headers: { "Content-Type": "application/json; charset=utf-8" },
+        })
+      );
+      return;
+    }
+  }
+  const request = new Request(`http://${host}${req.url || "/"}`, { method: req.method, headers, body });
+  await writeNode(res, await handleCloud(request, cloudStore));
+}
+
 async function handleCommunityNode(req: IncomingMessage, res: ServerResponse) {
   const host = req.headers.host || "127.0.0.1";
   const headers = headersFrom(req);
@@ -177,6 +224,10 @@ async function handleCommunityNode(req: IncomingMessage, res: ServerResponse) {
 export function createAppServer() {
   return createServer((req, res) => {
     const path = (req.url || "").split("?")[0];
+    if (path.startsWith("/api/cloud")) {
+      void handleCloudNode(req, res);
+      return;
+    }
     if (path.startsWith("/api/chat") || path.startsWith("/api/board") || path.startsWith("/api/photos") || path.startsWith("/api/care")) {
       void handleCommunityNode(req, res);
       return;

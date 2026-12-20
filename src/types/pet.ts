@@ -269,6 +269,9 @@ export interface FriendConnection {
   clinicName: string;
   vetName: string;
   clinicCode: string;
+  /** Personal doctor code, for example DR-7K3P. Isolated from other vets at the same clinic. */
+  doctorCode?: string;
+  vetId?: string;
   clinicPhone?: string;
   specialty?: string;
   connectedAt: string;

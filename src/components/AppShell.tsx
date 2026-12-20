@@ -38,17 +38,22 @@ import {
 } from "lucide-react";
 import { BreedPicker } from "@/components/BreedPicker";
 import { CareTrackersView } from "@/components/CareTrackersView";
+import { ClinicDeskView } from "@/components/ClinicDeskView";
 import { ConnectAndChatView } from "@/components/ConnectAndChatView";
+import { LoginGate } from "@/components/LoginGate";
 import { DiaryAndLabsView } from "@/components/DiaryAndLabsView";
 import { ImagingReportsView } from "@/components/ImagingReportsView";
 import { MedsAndFamilyView } from "@/components/MedsAndFamilyView";
 import { Modal } from "@/components/Modal";
 import { PointsAndEduView } from "@/components/PointsAndEduView";
-import { RoleLoginGate } from "@/components/RoleLoginGate";
 import { TriageView } from "@/components/TriageView";
 import { VetWorkspaceView } from "@/components/VetWorkspaceView";
 import { getStoredGeminiKey, setStoredGeminiKey } from "@/lib/ai/smartClient";
+import { listPatients } from "@/lib/cloud/client";
+import { DEMO_CLINIC_LOGINS } from "@/lib/cloud/seed";
+import { useCloudSession } from "@/lib/cloud/session";
 import { DEMO_MODE_ENABLED } from "@/lib/config";
+import { loggedInRoleChrome } from "@/lib/roleLock";
 import { computeHighRiskFactors, inferSpeciesFromBreed } from "@/lib/petUtils";
 import { OwnerTab, useAppStore } from "@/lib/store";
 import { applyTheme, THEME_KEY, ThemeChoice } from "@/lib/theme";
@@ -110,11 +115,7 @@ export function AppShell() {
     isDemoActive,
     enterDemoMode,
     exitDemoMode,
-    mode,
     setMode,
-    sessionRole,
-    sessionHydrated,
-    loginAs,
     logout,
     ownerTab,
     setOwnerTab,
@@ -137,6 +138,8 @@ export function AppShell() {
     toast,
     dismissToast,
   } = useAppStore();
+  const session = useCloudSession();
+  const [linkedPetIds, setLinkedPetIds] = useState<string[] | null>(null);
 
   const [showPetModal, setShowPetModal] = useState(false);
   const [editingPetId, setEditingPetId] = useState<string | null>(null);
@@ -198,22 +201,34 @@ export function AppShell() {
     }
   }, [importVetSyncCode, setMode, setOwnerTab]);
 
-  const handleLineLogin = () => {
-    const liff = (
-      window as Window & {
-        liff?: { login?: () => void; isLoggedIn?: () => boolean };
-      }
-    ).liff;
-    if (liff?.isLoggedIn?.()) {
-      showToast("LINE 已登入", "請選擇飼主或獸醫師身分進入。");
+  useEffect(() => {
+    if (session.role === "owner" || session.role === "vet") setMode(session.role);
+  }, [session.role, setMode]);
+
+  useEffect(() => {
+    if (session.role !== "vet" || !session.vet) {
+      setLinkedPetIds(null);
       return;
     }
-    if (liff?.login) {
-      liff.login();
-      return;
-    }
-    showToast("請從 LINE 開啟", "在 LINE 內開啟 PawRelay 即可使用 LINE 登入。");
-  };
+    let stop = false;
+    listPatients(session.vet.vetId)
+      .then((rows) => {
+        if (!stop) setLinkedPetIds(rows.map((row) => row.petId));
+      })
+      .catch(() => {
+        if (!stop) setLinkedPetIds([]);
+      });
+    return () => {
+      stop = true;
+    };
+  }, [session.role, session.vet]);
+
+  useEffect(() => {
+    if (session.role !== "vet" || !linkedPetIds || linkedPetIds.length === 0) return;
+    if (linkedPetIds.includes(activePet?.id || "")) return;
+    const next = pets.find((pet) => linkedPetIds.includes(pet.id));
+    if (next) setActivePetId(next.id);
+  }, [session.role, linkedPetIds, activePet?.id, pets, setActivePetId]);
 
   const handleToggleTheme = () => {
     const next: ThemeChoice = themeChoice === "dark" ? "light" : "dark";
@@ -361,22 +376,17 @@ export function AppShell() {
     reader.readAsText(file);
   };
 
-  if (!sessionHydrated) {
-    return <div className="app-shell min-h-screen bg-slate-50" />;
-  }
-
-  if (!sessionRole) {
-    return (
-      <>
-        <RoleLoginGate
-          onLogin={(role) => loginAs(role)}
-          onDemo={(role) => loginAs(role, true)}
-          onLineLogin={handleLineLogin}
-        />
-        {toast && <ShellToast toast={toast} onDismiss={dismissToast} />}
-      </>
-    );
-  }
+  const visiblePets =
+    session.role === "vet" ? (linkedPetIds ? pets.filter((pet) => linkedPetIds.includes(pet.id)) : []) : pets;
+  const showWorkspace = session.ready && Boolean(session.role) && !session.gateOpen;
+  const roleChrome = session.role
+    ? loggedInRoleChrome({
+        role: session.role,
+        vetName: session.vet?.vetName,
+        doctorCode: session.vet?.doctorCode,
+        clinicName: DEMO_CLINIC_LOGINS.find((clinic) => clinic.id === session.clinicId)?.name,
+      })
+    : null;
 
   return (
     <div className="app-shell min-h-screen flex flex-col bg-slate-50">
@@ -422,31 +432,39 @@ export function AppShell() {
 
           {/* Right Controls */}
           <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-            <span
-              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
-                mode === "vet"
-                  ? "bg-slate-950 text-white"
-                  : "border border-brand-200 bg-brand-50 text-brand-800"
-              }`}
-            >
-              {mode === "vet" ? (
-                <Stethoscope className="h-3.5 w-3.5" strokeWidth={1.75} />
-              ) : null}
-              {mode === "vet" ? "獸醫師" : "飼主"}
-              {mode === "owner" && unreadOwnerCount > 0 && (
-                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
-                  {unreadOwnerCount}
+            {showWorkspace && roleChrome && (
+              <>
+                <span
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
+                    session.role === "vet"
+                      ? "bg-slate-950 text-white"
+                      : session.role === "clinic"
+                      ? "bg-rose-700 text-white"
+                      : "border border-brand-200 bg-brand-50 text-brand-800"
+                  }`}
+                >
+                  {session.role === "vet" ? <Stethoscope className="h-3.5 w-3.5" strokeWidth={1.75} /> : null}
+                  {session.role === "clinic" ? <Building2 className="h-3.5 w-3.5" strokeWidth={1.75} /> : null}
+                  {roleChrome.badge}
+                  {session.role === "owner" && unreadOwnerCount > 0 && (
+                    <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
+                      {unreadOwnerCount}
+                    </span>
+                  )}
                 </span>
-              )}
-            </span>
-            <button
-              type="button"
-              onClick={logout}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
-            >
-              <LogOut className="h-3.5 w-3.5" strokeWidth={1.75} />
-              登出
-            </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    logout();
+                    session.logout();
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
+                >
+                  <LogOut className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  {roleChrome.logoutLabel}
+                </button>
+              </>
+            )}
 
             <button
               onClick={() => setShowBusinessModal(true)}
@@ -504,56 +522,58 @@ export function AppShell() {
           </div>
         </div>
 
-        {mode === "owner" && (
-        <div className="mx-auto max-w-5xl px-4 pb-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar">
-          {pets.map((pet) => {
-            const active = pet.id === activePet?.id;
-            return (
-              <button
-                key={pet.id}
-                onClick={() => setActivePetId(pet.id)}
-                className={`shrink-0 inline-flex items-center gap-2 rounded-full pl-1.5 pr-3 py-1 text-xs font-medium border transition ${
-                  active
-                    ? "bg-slate-950 text-white border-slate-950"
-                    : "bg-white text-slate-700 border-slate-200/90 hover:border-slate-300"
-                }`}
-              >
-                <span
-                  className={`h-5 w-5 rounded-full text-[10px] font-semibold flex items-center justify-center ${
-                    active ? "bg-white/15 text-white" : "bg-slate-100 text-slate-700"
+        {showWorkspace && session.role !== "clinic" && (
+          <div className="mx-auto max-w-5xl px-4 pb-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar">
+            {visiblePets.map((pet) => {
+              const active = pet.id === activePet?.id;
+              return (
+                <button
+                  key={pet.id}
+                  onClick={() => setActivePetId(pet.id)}
+                  className={`shrink-0 inline-flex items-center gap-2 rounded-full pl-1.5 pr-3 py-1 text-xs font-medium border transition ${
+                    active
+                      ? "bg-slate-950 text-white border-slate-950"
+                      : "bg-white text-slate-700 border-slate-200/90 hover:border-slate-300"
                   }`}
                 >
-                  {pet.avatarEmoji.slice(0, 1)}
-                </span>
-                <span>{pet.name}</span>
-                <span className="text-[10px] text-slate-400">
-                  {pet.species === "cat" ? "貓" : "犬"}
-                </span>
+                  <span
+                    className={`h-5 w-5 rounded-full text-[10px] font-semibold flex items-center justify-center ${
+                      active ? "bg-white/15 text-white" : "bg-slate-100 text-slate-700"
+                    }`}
+                  >
+                    {pet.avatarEmoji.slice(0, 1)}
+                  </span>
+                  <span>{pet.name}</span>
+                  <span className="text-[10px] text-slate-400">{pet.species === "cat" ? "貓" : "犬"}</span>
+                </button>
+              );
+            })}
+            {activePet && session.role !== "vet" && (
+              <button
+                onClick={openEditPet}
+                title="編輯目前寵物資料、品種、體重與病史"
+                className="shrink-0 inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:border-slate-400 hover:text-slate-900 transition"
+              >
+                <Pencil className="h-3 w-3" />
+                編輯檔案
               </button>
-            );
-          })}
-          {activePet && (
-            <button
-              onClick={openEditPet}
-              title="編輯目前寵物資料、品種、體重與病史"
-              className="shrink-0 inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:border-slate-400 hover:text-slate-900 transition"
-            >
-              <Pencil className="h-3 w-3" />
-              編輯檔案
-            </button>
-          )}
-          <button
-            onClick={openAddPet}
-            className="shrink-0 inline-flex items-center gap-1 rounded-full border border-dashed border-slate-300 bg-white px-3 py-1 text-xs font-medium text-slate-600 hover:border-slate-400 hover:text-slate-900 transition"
-          >
-            <Plus className="h-3 w-3" />
-            {pets.length === 0 ? "建立我的第一隻毛孩" : "新增毛孩"}
-          </button>
-        </div>
+            )}
+            {session.role !== "vet" && (
+              <button
+                onClick={openAddPet}
+                className="shrink-0 inline-flex items-center gap-1 rounded-full border border-dashed border-slate-300 bg-white px-3 py-1 text-xs font-medium text-slate-600 hover:border-slate-400 hover:text-slate-900 transition"
+              >
+                <Plus className="h-3 w-3" />
+                {pets.length === 0 ? "建立我的第一隻毛孩" : "新增毛孩"}
+              </button>
+            )}
+            {session.role === "vet" && linkedPetIds && visiblePets.length === 0 && (
+              <span className="text-[11px] text-slate-500">這位醫師的雲端病患還沒出現在這台裝置。</span>
+            )}
+          </div>
         )}
 
-        {/* Desktop Secondary Navigation */}
-        {mode === "owner" && (
+        {showWorkspace && session.role === "owner" && (
           <div className="hidden md:block border-t border-slate-100 bg-white">
             <div className="mx-auto max-w-5xl px-4 flex gap-1 py-1">
               {OWNER_TABS.map((tab) => {
@@ -597,7 +617,11 @@ export function AppShell() {
 
       {/* Main Content */}
       <main className="mx-auto w-full max-w-5xl flex-1 px-4 pt-6">
-        {mode === "vet" ? (
+        {!session.ready ? null : !showWorkspace ? (
+          <LoginGate />
+        ) : session.role === "clinic" ? (
+          <ClinicDeskView />
+        ) : session.role === "vet" ? (
           <VetWorkspaceView />
         ) : (
           <>
@@ -613,7 +637,7 @@ export function AppShell() {
       </main>
 
       {/* Mobile Bottom Tab Bar (7 Balanced Columns) */}
-      {mode === "owner" && (
+      {showWorkspace && session.role === "owner" && (
         <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-slate-200/80 bg-white/90 backdrop-blur-md pb-[env(safe-area-inset-bottom)] print:hidden">
           <div className="grid grid-cols-7 px-1 py-1.5">
             {OWNER_TABS.map((tab) => {
@@ -719,7 +743,7 @@ export function AppShell() {
                   <li>JAVMA / JVIM 最新實證文獻診間快速檢索</li>
                 </ul>
               </div>
-              {mode === "vet" && (
+              {session.role === "vet" && (
                 <button
                   type="button"
                   onClick={() => setShowBusinessModal(false)}

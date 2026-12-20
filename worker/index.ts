@@ -1,4 +1,7 @@
 import { clientIpFromHeaders, proxyAiRequest } from "../src/lib/ai/proxy.ts";
+import { createD1CloudStore, type D1Database } from "../src/lib/cloud/d1.ts";
+import { handleCloud } from "../src/lib/cloud/http.ts";
+import { fallbackCloudStore } from "../src/lib/cloud/store.ts";
 
 export interface ChatBinding {
   idFromName(name: string): string;
@@ -11,6 +14,7 @@ export interface WorkerEnv {
   GEMINI_UPSTREAM?: string;
   BOARD_ADMIN_TOKEN?: string;
   CHAT?: ChatBinding;
+  DB?: D1Database;
 }
 
 export { CommunityHub } from "./hub.ts";
@@ -40,6 +44,14 @@ export async function handleWorkerRequest(request: Request, env: WorkerEnv, fetc
       ip: clientIpFromHeaders(request.headers),
       fetchImpl,
     });
+  }
+  if (path.startsWith("/api/cloud")) {
+    if (env.DB) return handleCloud(request, createD1CloudStore(env.DB));
+    if (env.CHAT) {
+      const stub = env.CHAT.get(env.CHAT.idFromName("community"));
+      return stub.fetch(request);
+    }
+    return handleCloud(request, fallbackCloudStore());
   }
   if (path.startsWith("/api/chat") || path.startsWith("/api/board") || path.startsWith("/api/photos") || path.startsWith("/api/care")) {
     if (!env.CHAT) {

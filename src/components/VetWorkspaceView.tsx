@@ -32,6 +32,7 @@ import {
   X,
 } from "lucide-react";
 import { IdexxBloodReportTable } from "@/components/BloodRangeChartAndTable";
+import { VetCloudBar } from "@/components/VetCloudBar";
 import { DisclaimerBanner } from "@/components/DisclaimerBanner";
 import {
   ImagingReportsView,
@@ -43,6 +44,9 @@ import { QrMark } from "@/components/QrMark";
 import { StoolScoreArt } from "@/components/ScoreArt";
 import { StoredImage } from "@/components/StoredImage";
 import { generateSmartPostVisitSummary } from "@/lib/ai/smartClient";
+import { createDelivery, listPatients } from "@/lib/cloud/client";
+import { useCloudPoll } from "@/lib/cloud/useCloudPoll";
+import { useCloudSession } from "@/lib/cloud/session";
 import { saveImageToDb } from "@/lib/imageDb";
 import { compressImageFile } from "@/lib/imageUtils";
 import { JournalFilterKey, searchVeterinaryJournals } from "@/lib/journalClient";
@@ -64,6 +68,7 @@ import { parseVetThresholdInput } from "@/lib/breathingRate";
 import {
   listPatientDirectory,
   lookupPetByFriendCode,
+  scopePatientsToVet,
   type PatientSortKey,
 } from "@/lib/patientDirectory";
 import { getLocalToday, useAppStore } from "@/lib/store";
@@ -124,7 +129,7 @@ const PATIENT_SORTS: { id: PatientSortKey; label: string }[] = [
   { id: "caseNo", label: "病例號" },
 ];
 
-function speciesLabel(species: string) {
+function speciesLabel(species?: string) {
   switch (species) {
     case "cat":
       return "貓";
@@ -145,6 +150,7 @@ export function VetWorkspaceView() {
   const {
     pets,
     activePet,
+    activeMember,
     setActivePetId,
     handovers,
     diaries,
@@ -162,14 +168,15 @@ export function VetWorkspaceView() {
     showToast,
     setRestingRrAlert,
   } = useAppStore();
+  const cloudSession = useCloudSession();
 
   const [caseTab, setCaseTab] = useState<VetCaseTab>("friends_overview");
   const [rrAlertInput, setRrAlertInput] = useState("");
 
   // Vet Clinic Identity (editable for realistic pitch/clinic deployment)
-  const [vetClinicName, setVetClinicName] = useState("桃園毛護動物專科醫院");
-  const [vetDoctorName, setVetDoctorName] = useState("王獸醫師");
-  const [vetClinicCode] = useState("VET-TY24H");
+  const [vetClinicName, setVetClinicName] = useState(cloudSession.vet?.clinicName || "桃園 24H 急診動物醫院");
+  const [vetDoctorName, setVetDoctorName] = useState(cloudSession.vet?.vetName || "李妍慧醫師");
+  const vetClinicCode = cloudSession.vet?.doctorCode || "DR-7K3P";
 
   // 1. Friend Binding & DJ1 Share Decoder state
   useEffect(() => {
@@ -177,6 +184,29 @@ export function VetWorkspaceView() {
       typeof activePet?.restingRrAlertBpm === "number" ? String(activePet.restingRrAlertBpm) : ""
     );
   }, [activePet?.id, activePet?.restingRrAlertBpm]);
+
+  useEffect(() => {
+    if (!cloudSession.vet) return;
+    setVetClinicName(cloudSession.vet.clinicName);
+    setVetDoctorName(cloudSession.vet.vetName);
+  }, [cloudSession.vet]);
+
+  const pushOwnerCloud = (kind: "visit" | "care" | "lab" | "imaging", summary: string) => {
+    if (!activePet || !cloudSession.vet) return;
+    void createDelivery({
+      petId: activePet.id,
+      petName: activePet.name,
+      ownerName: activeMember.name,
+      kind,
+      targetType: "owner",
+      targetId: activePet.id,
+      senderRole: "vet",
+      senderName: cloudSession.vet.vetName,
+      payload: { summary: summary.slice(0, 500) },
+    })
+      .then(() => showToast("已送進雲端收件匣", "飼主可在另一台裝置打開雲端收件匣。"))
+      .catch(() => showToast("雲端收件匣暫時連不上", "這台裝置上的紀錄已保留。", "amber"));
+  };
 
   const [petFriendCodeInput, setPetFriendCodeInput] = useState("");
   const [friendCodeError, setFriendCodeError] = useState<string | null>(null);
@@ -188,10 +218,20 @@ export function VetWorkspaceView() {
   const [patientSort, setPatientSort] = useState<PatientSortKey>("ownerName");
   const [identityOpen, setIdentityOpen] = useState(false);
 
-  const directoryRows = useMemo(
-    () => listPatientDirectory(pets, patientQuery, patientSort),
-    [pets, patientQuery, patientSort]
+  const cloudPatients = useCloudPoll(
+    Boolean(cloudSession.vet?.vetId),
+    cloudSession.vet?.vetId || "none",
+    () => listPatients(cloudSession.vet?.vetId || "")
   );
+  const scopedPatients = useMemo(
+    () => scopePatientsToVet(pets, cloudPatients.data ?? [], cloudSession.vet?.vetId || ""),
+    [pets, cloudPatients.data, cloudSession.vet?.vetId]
+  );
+  const directoryRows = useMemo(
+    () => listPatientDirectory(scopedPatients, patientQuery, patientSort),
+    [scopedPatients, patientQuery, patientSort]
+  );
+  const chartPatient = scopedPatients.find((pet) => pet.id === activePet?.id) ?? null;
   const showingChart = chartOpen && Boolean(activePet);
 
   const openPatientChart = (petId: string) => {
@@ -374,7 +414,7 @@ export function VetWorkspaceView() {
     const cleanCode = petFriendCodeInput.trim().toUpperCase();
     if (!cleanCode) return;
 
-    const lookup = lookupPetByFriendCode(pets, cleanCode);
+    const lookup = lookupPetByFriendCode(scopedPatients, cleanCode);
     if (!lookup.pet) {
       const message = lookup.error || "找不到符合的毛孩好友碼";
       setFriendCodeError(message);
@@ -468,6 +508,7 @@ export function VetWorkspaceView() {
     setLatestImagingPackage(null);
     setLatestSyncTitle(`已傳送「${activePet.name}」就診紀錄與診後摘要給飼主端`);
     setLatestSyncPacketCode(syncCode);
+    pushOwnerCloud("visit", finalSummary);
     setVisitComplaint("");
     setVisitClinicalNotes("");
     setVisitCareInstructions("");
@@ -645,6 +686,7 @@ export function VetWorkspaceView() {
     setLatestImagingPackage(null);
     setLatestSyncTitle(`已將「${activePet.name}」IDEXX 血檢報告（${currentStructuredMetrics.length} 項）上傳傳送給飼主端`);
     setLatestSyncPacketCode(syncCode);
+    pushOwnerCloud("lab", `${vetLabDate} 血檢報告已上傳，共 ${currentStructuredMetrics.length} 項。請在日記與血檢查看。`);
   };
 
   // === HANDLER 4: VET PUSHES VACCINE / PARASITE RECORD TO OWNER ===
@@ -689,12 +731,14 @@ export function VetWorkspaceView() {
     setLatestImagingPackage(null);
     setLatestSyncTitle(`已傳送「${vetPrevLabel.trim()}」預防保健紀錄給飼主端`);
     setLatestSyncPacketCode(syncCode);
+    pushOwnerCloud("care", `${vetPrevLabel.trim()} 已登錄。下次日期 ${vetPrevNextDue}。`);
     setVetPrevBatch("");
     setVetPrevNote("");
   };
 
   return (
     <div className="space-y-6 animate-fade">
+      <VetCloudBar />
       <section className="rounded-2xl bg-white border border-slate-200/80 px-4 py-3 shadow-hairline">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
@@ -771,11 +815,16 @@ export function VetWorkspaceView() {
               </button>
             ))}
           </div>
+          {cloudPatients.error && (
+            <p className="text-xs text-rose-700">{cloudPatients.error}</p>
+          )}
           {directoryRows.length === 0 ? (
             <p className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-8 text-center text-xs text-slate-500">
-              {pets.length === 0
-                ? "目前沒有病患。可先以 Demo 體驗載入示範病歷。"
-                : "沒有符合的病患。請改用飼主姓名、動物名稱或病例號再搜尋。"}
+              {cloudPatients.data
+                ? patientQuery.trim()
+                  ? "沒有符合的病患。請改用飼主姓名、動物名稱或病例號再搜尋。"
+                  : "這位醫師還沒有綁定病患。"
+                : "正在讀取這位醫師的病患。"}
             </p>
           ) : (
             <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden">
@@ -830,13 +879,13 @@ export function VetWorkspaceView() {
                   ({activePet.ageYears} 歲 / {activePet.weightKg} kg)
                 </span>
                 <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700">
-                  {activePet.caseNo || "未編病例號"}
+                  {chartPatient?.caseNo || activePet.caseNo || "未編病例號"}
                 </span>
                 <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700">
                   {activePet.friendCode || generatePetFriendCode(activePet.id, activePet.name)}
                 </span>
               </h3>
-              <p className="text-xs text-slate-500 mt-1">飼主 {activePet.ownerName || "未登記"}</p>
+              <p className="text-xs text-slate-500 mt-1">飼主 {chartPatient?.ownerName || activePet.ownerName || "未登記"}</p>
               </>
             ) : (
               <p className="text-sm text-slate-500 mt-0.5">尚未選擇病患。</p>
@@ -901,8 +950,9 @@ export function VetWorkspaceView() {
                   輸入飼主「毛孩好友碼」加為診間病患好友
                 </p>
                 <p className="text-[11px] text-slate-500">
-                  加好友後即可直接將血檢表格、就診紀錄與診後摘要傳送至飼主手機（已綁定{" "}
-                  <strong>{friendConnections.length}</strong> 位病患好友）。
+                  {cloudSession.vet
+                    ? `病患以個人代碼 ${cloudSession.vet.doctorCode} 為準。同院其他醫師的名單不會出現在這裡。`
+                    : `加好友後即可直接將血檢表格、就診紀錄與診後摘要傳送至飼主手機（已綁定 ${friendConnections.length} 位病患好友）。`}
                 </p>
                 <div className="flex gap-2">
                   <input
@@ -1552,6 +1602,7 @@ export function VetWorkspaceView() {
                 fileName: payload.downloadFileName,
               });
               setLatestSyncPacketCode(payload.syncCode);
+              pushOwnerCloud("imaging", payload.title || "影像報告已更新");
             }}
           />
         )}

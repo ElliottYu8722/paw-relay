@@ -5,6 +5,15 @@
   "name": "paw-relay-plus",
   "main": "worker/index.ts",
   "compatibility_date": "2026-12-01",
+  // Create the database once, then paste its id here:
+  // npx wrangler d1 create paw-relay-cloud
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "paw-relay-cloud",
+      "migrations_dir": "migrations"
+    }
+  ],
   "durable_objects": {
     "bindings": [{ "name": "CHAT", "class_name": "CommunityHub" }]
   },

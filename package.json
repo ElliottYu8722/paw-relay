@@ -8,11 +8,12 @@
     "serve": "npm run build && node --experimental-strip-types server.ts",
     "start": "next start",
     "deploy:cf": "npm run build && wrangler deploy",
-    "test": "node --experimental-strip-types --test src/lib/*.test.ts src/lib/ai/*.test.ts src/lib/community/*.test.ts src/lib/daily/*.test.ts server.test.ts worker/*.test.ts",
+    "test": "node --experimental-strip-types --test src/lib/*.test.ts src/lib/ai/*.test.ts src/lib/cloud/*.test.ts src/lib/community/*.test.ts src/lib/daily/*.test.ts server.test.ts worker/*.test.ts",
     "lint": "next lint",
     "cap:sync": "npx cap sync"
   },
   "dependencies": {
+    "jsqr": "^1.4.0",
     "lucide-react": "^0.475.0",
     "lz-string": "^1.5.0",
     "next": "^15.2.0",

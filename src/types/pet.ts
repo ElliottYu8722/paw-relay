@@ -32,6 +32,10 @@ export interface PetProfile {
   allergies: string[];
   highRiskFactors: string[];
   primaryClinic: string;
+  /** 飼主姓名，供獸醫師病患清單搜尋 */
+  ownerName?: string;
+  /** 病例號，例如 PR-2026-001 */
+  caseNo?: string;
   friendCode?: string;
   microchipId?: string;
   bcsScore?: number;
@@ -265,6 +269,9 @@ export interface FriendConnection {
   clinicName: string;
   vetName: string;
   clinicCode: string;
+  /** Personal doctor code, for example DR-7K3P. Isolated from other vets at the same clinic. */
+  doctorCode?: string;
+  vetId?: string;
   clinicPhone?: string;
   specialty?: string;
   connectedAt: string;
@@ -416,7 +423,6 @@ export interface RewardVoucherCatalogItem {
   pointsRequired: number;
   category: "兌換券" | "照護贈品" | "預防保健好禮";
   sponsorNote: string;
-  tbdNotice: string;
 }
 
 export interface RedeemedVoucher {
@@ -426,7 +432,7 @@ export interface RedeemedVoucher {
   pointsSpent: number;
   redeemedAt: string;
   voucherCode: string;
-  status: "待確認（合作品項核實中）";
+  status: "可使用";
 }
 
 export interface PointHistoryItem {
@@ -441,7 +447,7 @@ export interface PointHistoryItem {
     | "點數兌換申請";
   title: string;
   points: number; // positive for earned, negative for redeemed
-  verificationStatus: "院所已核實" | "系統已核實" | "待抽核" | "兌換待確認";
+  verificationStatus: "院所已核實" | "系統已核實" | "待抽核";
 }
 
 export interface JournalArticle {

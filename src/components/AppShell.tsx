@@ -21,6 +21,7 @@ import {
   KeyRound,
   LogOut,
   Moon,
+  MoreHorizontal,
   Pencil,
   Pill,
   PlayCircle,
@@ -49,7 +50,6 @@ import { PointsAndEduView } from "@/components/PointsAndEduView";
 import { TriageView } from "@/components/TriageView";
 import { VetWorkspaceView } from "@/components/VetWorkspaceView";
 import { getStoredGeminiKey, setStoredGeminiKey } from "@/lib/ai/smartClient";
-import { listPatients } from "@/lib/cloud/client";
 import { DEMO_CLINIC_LOGINS } from "@/lib/cloud/seed";
 import { useCloudSession } from "@/lib/cloud/session";
 import { DEMO_MODE_ENABLED } from "@/lib/config";
@@ -95,20 +95,28 @@ function ShellToast({
   );
 }
 
-const OWNER_TABS: {
-  id: OwnerTab;
+type OwnerNavGroupId = "triage" | "records" | "care" | "connect" | "points";
+
+const OWNER_NAV_GROUPS: {
+  id: OwnerNavGroupId;
   label: string;
   shortLabel: string;
+  defaultTab: OwnerTab;
+  tabs: OwnerTab[];
   icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
 }[] = [
-  { id: "triage", label: "急診分級", shortLabel: "急診", icon: ShieldAlert },
-  { id: "diary", label: "日記・血檢", shortLabel: "日記", icon: BookOpen },
-  { id: "imaging", label: "影像報告", shortLabel: "影像", icon: FolderOpen },
-  { id: "meds", label: "用藥・預防", shortLabel: "用藥", icon: Pill },
-  { id: "trackers", label: "照護追蹤", shortLabel: "追蹤", icon: HeartPulse },
-  { id: "connect", label: "醫病好友", shortLabel: "好友", icon: Handshake },
-  { id: "points", label: "共好點數", shortLabel: "點數", icon: Award },
+  { id: "triage", label: "急診", shortLabel: "急診", defaultTab: "triage", tabs: ["triage"], icon: ShieldAlert },
+  { id: "records", label: "病歷", shortLabel: "病歷", defaultTab: "diary", tabs: ["diary", "imaging"], icon: BookOpen },
+  { id: "care", label: "照護", shortLabel: "照護", defaultTab: "meds", tabs: ["meds", "trackers"], icon: HeartPulse },
+  { id: "connect", label: "醫病", shortLabel: "醫病", defaultTab: "connect", tabs: ["connect"], icon: Handshake },
+  { id: "points", label: "點數", shortLabel: "點數", defaultTab: "points", tabs: ["points"], icon: Award },
 ];
+
+function groupForOwnerTab(tab: OwnerTab): OwnerNavGroupId {
+  if (tab === "diary" || tab === "imaging") return "records";
+  if (tab === "meds" || tab === "trackers") return "care";
+  return tab;
+}
 
 export function AppShell() {
   const {
@@ -139,7 +147,7 @@ export function AppShell() {
     dismissToast,
   } = useAppStore();
   const session = useCloudSession();
-  const [linkedPetIds, setLinkedPetIds] = useState<string[] | null>(null);
+  const [showMoreMenu, setShowMoreMenu] = useState(false);
 
   const [showPetModal, setShowPetModal] = useState(false);
   const [editingPetId, setEditingPetId] = useState<string | null>(null);
@@ -204,31 +212,6 @@ export function AppShell() {
   useEffect(() => {
     if (session.role === "owner" || session.role === "vet") setMode(session.role);
   }, [session.role, setMode]);
-
-  useEffect(() => {
-    if (session.role !== "vet" || !session.vet) {
-      setLinkedPetIds(null);
-      return;
-    }
-    let stop = false;
-    listPatients(session.vet.vetId)
-      .then((rows) => {
-        if (!stop) setLinkedPetIds(rows.map((row) => row.petId));
-      })
-      .catch(() => {
-        if (!stop) setLinkedPetIds([]);
-      });
-    return () => {
-      stop = true;
-    };
-  }, [session.role, session.vet]);
-
-  useEffect(() => {
-    if (session.role !== "vet" || !linkedPetIds || linkedPetIds.length === 0) return;
-    if (linkedPetIds.includes(activePet?.id || "")) return;
-    const next = pets.find((pet) => linkedPetIds.includes(pet.id));
-    if (next) setActivePetId(next.id);
-  }, [session.role, linkedPetIds, activePet?.id, pets, setActivePetId]);
 
   const handleToggleTheme = () => {
     const next: ThemeChoice = themeChoice === "dark" ? "light" : "dark";
@@ -376,9 +359,8 @@ export function AppShell() {
     reader.readAsText(file);
   };
 
-  const visiblePets =
-    session.role === "vet" ? (linkedPetIds ? pets.filter((pet) => linkedPetIds.includes(pet.id)) : []) : pets;
   const showWorkspace = session.ready && Boolean(session.role) && !session.gateOpen;
+  const activeOwnerGroup = groupForOwnerTab(ownerTab);
   const roleChrome = session.role
     ? loggedInRoleChrome({
         role: session.role,
@@ -430,8 +412,8 @@ export function AppShell() {
             </div>
           </div>
 
-          {/* Right Controls */}
-          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+          {/* Right Controls (Decluttered) */}
+          <div className="flex items-center gap-1.5 sm:gap-2">
             {showWorkspace && roleChrome && (
               <>
                 <span
@@ -467,15 +449,6 @@ export function AppShell() {
             )}
 
             <button
-              onClick={() => setShowBusinessModal(true)}
-              title="商業訂閱與動物醫院 SaaS 合作方案"
-              className="inline-flex items-center gap-1 rounded-lg border border-brand-200 bg-brand-50/70 px-2.5 py-1.5 text-xs font-semibold text-brand-800 hover:bg-brand-100 transition"
-            >
-              <Crown className="h-3.5 w-3.5 text-brand-700" strokeWidth={1.75} />
-              <span className="hidden lg:inline">方案與院所合作</span>
-            </button>
-
-            <button
               onClick={handleToggleTheme}
               title={themeChoice === "dark" ? "切換淺色模式" : "切換深色護眼模式"}
               aria-label="切換深淺色外觀"
@@ -488,43 +461,83 @@ export function AppShell() {
               )}
             </button>
 
-            <button
-              onClick={() => setShowDataModal(true)}
-              title="資料備份、AI 金鑰與列印病歷"
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 transition"
-            >
-              <Database className="h-3.5 w-3.5 text-slate-500" strokeWidth={1.75} />
-              <span className="hidden md:inline">資料與設定</span>
-            </button>
-
-            <button
-              onClick={() => setShowInstallModal(true)}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 transition"
-            >
-              <Download className="h-3.5 w-3.5 text-brand-700" strokeWidth={1.75} />
-              <span className="hidden sm:inline">安裝</span>
-            </button>
-
-            {DEMO_MODE_ENABLED && (
+            <div className="relative">
               <button
-                onClick={() => setShowDemoMenu(true)}
-                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-                  isDemoActive
-                    ? "border-amber-400 bg-amber-50 text-amber-900"
-                    : "border-dashed border-slate-300 bg-slate-50 text-slate-600 hover:border-slate-400 hover:text-slate-900"
-                }`}
-                title="競賽與簡報用 Demo 沙盒工具"
+                type="button"
+                onClick={() => setShowMoreMenu((open) => !open)}
+                aria-label="更多設定與工具"
+                aria-expanded={showMoreMenu}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 transition"
               >
-                <FlaskConical className="h-3.5 w-3.5" strokeWidth={1.75} />
-                <span>Demo</span>
+                <MoreHorizontal className="h-3.5 w-3.5 text-slate-600" />
+                <span className="hidden sm:inline">設定</span>
               </button>
-            )}
+              {showMoreMenu && (
+                <>
+                  <button
+                    type="button"
+                    aria-label="關閉選單"
+                    onClick={() => setShowMoreMenu(false)}
+                    className="fixed inset-0 z-40 cursor-default"
+                  />
+                  <div className="absolute right-0 mt-1.5 w-48 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg z-50 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreMenu(false);
+                        setShowDataModal(true);
+                      }}
+                      className="w-full flex items-center gap-2 rounded-lg px-3 py-2 text-left font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      <Database className="h-3.5 w-3.5 text-slate-500" />
+                      資料備份與 AI 設定
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreMenu(false);
+                        setShowInstallModal(true);
+                      }}
+                      className="w-full flex items-center gap-2 rounded-lg px-3 py-2 text-left font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      <Download className="h-3.5 w-3.5 text-brand-700" />
+                      安裝至手機桌面
+                    </button>
+                    {DEMO_MODE_ENABLED && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMoreMenu(false);
+                          setShowDemoMenu(true);
+                        }}
+                        className="w-full flex items-center gap-2 rounded-lg px-3 py-2 text-left font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        <FlaskConical className="h-3.5 w-3.5 text-amber-600" />
+                        Demo 展示工具
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreMenu(false);
+                        setShowBusinessModal(true);
+                      }}
+                      className="w-full flex items-center gap-2 rounded-lg px-3 py-2 text-left font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      <Crown className="h-3.5 w-3.5 text-brand-700" />
+                      方案與院所合作
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
           </div>
         </div>
 
-        {showWorkspace && session.role !== "clinic" && (
-          <div className="mx-auto max-w-5xl px-4 pb-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar">
-            {visiblePets.map((pet) => {
+        {/* Owner-only pet switcher bar */}
+        {showWorkspace && session.role === "owner" && (
+          <div className="mx-auto max-w-5xl px-4 pb-2 flex items-center gap-2 overflow-x-auto no-scrollbar">
+            {pets.map((pet) => {
               const active = pet.id === activePet?.id;
               return (
                 <button
@@ -548,50 +561,42 @@ export function AppShell() {
                 </button>
               );
             })}
-            {activePet && session.role !== "vet" && (
+            {activePet && (
               <button
                 onClick={openEditPet}
                 title="編輯目前寵物資料、品種、體重與病史"
                 className="shrink-0 inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:border-slate-400 hover:text-slate-900 transition"
               >
                 <Pencil className="h-3 w-3" />
-                編輯檔案
+                編輯
               </button>
             )}
-            {session.role !== "vet" && (
-              <button
-                onClick={openAddPet}
-                className="shrink-0 inline-flex items-center gap-1 rounded-full border border-dashed border-slate-300 bg-white px-3 py-1 text-xs font-medium text-slate-600 hover:border-slate-400 hover:text-slate-900 transition"
-              >
-                <Plus className="h-3 w-3" />
-                {pets.length === 0 ? "建立我的第一隻毛孩" : "新增毛孩"}
-              </button>
-            )}
-            {session.role === "vet" && linkedPetIds && visiblePets.length === 0 && (
-              <span className="text-[11px] text-slate-500">這位醫師的雲端病患還沒出現在這台裝置。</span>
-            )}
+            <button
+              onClick={openAddPet}
+              className="shrink-0 inline-flex items-center gap-1 rounded-full border border-dashed border-slate-300 bg-white px-3 py-1 text-xs font-medium text-slate-600 hover:border-slate-400 hover:text-slate-900 transition"
+            >
+              <Plus className="h-3 w-3" />
+              {pets.length === 0 ? "建立我的第一隻毛孩" : "新增毛孩"}
+            </button>
           </div>
         )}
 
+        {/* Owner 5-tab Desktop Navigation */}
         {showWorkspace && session.role === "owner" && (
           <div className="hidden md:block border-t border-slate-100 bg-white">
             <div className="mx-auto max-w-5xl px-4 flex gap-1 py-1">
-              {OWNER_TABS.map((tab) => {
-                const Icon = tab.icon;
-                const active = ownerTab === tab.id;
+              {OWNER_NAV_GROUPS.map((group) => {
+                const Icon = group.icon;
+                const active = activeOwnerGroup === group.id;
                 const badgeCount =
-                  tab.id === "diary"
-                    ? unreadLabsAndVisitsCount
-                    : tab.id === "imaging"
-                    ? unreadImagingCount
-                    : 0;
+                  group.id === "records" ? unreadLabsAndVisitsCount + unreadImagingCount : 0;
                 return (
                   <button
-                    key={tab.id}
-                    onClick={() => setOwnerTab(tab.id)}
-                    className={`relative flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+                    key={group.id}
+                    onClick={() => setOwnerTab(group.defaultTab)}
+                    className={`relative flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition ${
                       active
-                        ? "text-slate-950 bg-slate-100/80"
+                        ? "text-slate-950 bg-slate-100/90"
                         : "text-slate-500 hover:text-slate-800 hover:bg-slate-50"
                     }`}
                   >
@@ -599,7 +604,7 @@ export function AppShell() {
                       className={`h-3.5 w-3.5 ${active ? "text-brand-700" : "text-slate-400"}`}
                       strokeWidth={1.75}
                     />
-                    <span>{tab.label}</span>
+                    <span>{group.label}</span>
                     {badgeCount > 0 && (
                       <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
                         {badgeCount}
@@ -616,7 +621,7 @@ export function AppShell() {
       {toast && <ShellToast toast={toast} onDismiss={dismissToast} />}
 
       {/* Main Content */}
-      <main className="mx-auto w-full max-w-5xl flex-1 px-4 pt-6">
+      <main className="mx-auto w-full max-w-5xl flex-1 px-4 pt-5 pb-24 md:pb-12">
         {!session.ready ? null : !showWorkspace ? (
           <LoginGate />
         ) : session.role === "clinic" ? (
@@ -624,7 +629,76 @@ export function AppShell() {
         ) : session.role === "vet" ? (
           <VetWorkspaceView />
         ) : (
-          <>
+          <div className="space-y-4">
+            {/* Sub-tab switcher for grouped owner sections */}
+            {activeOwnerGroup === "records" && (
+              <div className="inline-flex rounded-xl bg-slate-200/70 p-1 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setOwnerTab("diary")}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-semibold transition ${
+                    ownerTab === "diary"
+                      ? "bg-white text-slate-950 shadow-hairline"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <BookOpen className="h-3.5 w-3.5 text-brand-700" />
+                  就診・日記・血檢
+                  {unreadLabsAndVisitsCount > 0 && (
+                    <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
+                      {unreadLabsAndVisitsCount}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOwnerTab("imaging")}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-semibold transition ${
+                    ownerTab === "imaging"
+                      ? "bg-white text-slate-950 shadow-hairline"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <FolderOpen className="h-3.5 w-3.5 text-brand-700" />
+                  影像＆DICOM
+                  {unreadImagingCount > 0 && (
+                    <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
+                      {unreadImagingCount}
+                    </span>
+                  )}
+                </button>
+              </div>
+            )}
+
+            {activeOwnerGroup === "care" && (
+              <div className="inline-flex rounded-xl bg-slate-200/70 p-1 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setOwnerTab("meds")}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-semibold transition ${
+                    ownerTab === "meds"
+                      ? "bg-white text-slate-950 shadow-hairline"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <Pill className="h-3.5 w-3.5 text-brand-700" />
+                  用藥・預防針
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOwnerTab("trackers")}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-semibold transition ${
+                    ownerTab === "trackers"
+                      ? "bg-white text-slate-950 shadow-hairline"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <HeartPulse className="h-3.5 w-3.5 text-brand-700" />
+                  照護追蹤・呼吸計數
+                </button>
+              </div>
+            )}
+
             {ownerTab === "triage" && <TriageView />}
             {ownerTab === "diary" && <DiaryAndLabsView />}
             {ownerTab === "imaging" && <ImagingReportsView role="owner" />}
@@ -632,35 +706,31 @@ export function AppShell() {
             {ownerTab === "trackers" && <CareTrackersView />}
             {ownerTab === "connect" && <ConnectAndChatView />}
             {ownerTab === "points" && <PointsAndEduView />}
-          </>
+          </div>
         )}
       </main>
 
-      {/* Mobile Bottom Tab Bar (7 Balanced Columns) */}
+      {/* Mobile Bottom Tab Bar (5 Clean Columns) */}
       {showWorkspace && session.role === "owner" && (
-        <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-slate-200/80 bg-white/90 backdrop-blur-md pb-[env(safe-area-inset-bottom)] print:hidden">
-          <div className="grid grid-cols-7 px-1 py-1.5">
-            {OWNER_TABS.map((tab) => {
-              const Icon = tab.icon;
-              const active = ownerTab === tab.id;
+        <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-slate-200/80 bg-white/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)] print:hidden">
+          <div className="grid grid-cols-5 px-2 py-1.5">
+            {OWNER_NAV_GROUPS.map((group) => {
+              const Icon = group.icon;
+              const active = activeOwnerGroup === group.id;
               const badgeCount =
-                tab.id === "diary"
-                  ? unreadLabsAndVisitsCount
-                  : tab.id === "imaging"
-                  ? unreadImagingCount
-                  : 0;
+                group.id === "records" ? unreadLabsAndVisitsCount + unreadImagingCount : 0;
               return (
                 <button
-                  key={tab.id}
-                  onClick={() => setOwnerTab(tab.id)}
+                  key={group.id}
+                  onClick={() => setOwnerTab(group.defaultTab)}
                   className={`relative flex flex-col items-center justify-center gap-1 py-1.5 rounded-lg transition ${
                     active ? "text-brand-700" : "text-slate-400"
                   }`}
                 >
                   <Icon className="h-4 w-4" strokeWidth={active ? 2.2 : 1.75} />
-                  <span className="text-[10px] font-semibold">{tab.shortLabel}</span>
+                  <span className="text-[11px] font-semibold">{group.shortLabel}</span>
                   {badgeCount > 0 && (
-                    <span className="absolute top-1 right-1.5 h-2 w-2 rounded-full bg-rose-600" />
+                    <span className="absolute top-1 right-3 h-2 w-2 rounded-full bg-rose-600" />
                   )}
                 </button>
               );

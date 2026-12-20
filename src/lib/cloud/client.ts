@@ -5,6 +5,8 @@ import type {
   CreateLinkInput,
   Delivery,
   PatchDeliveryInput,
+  PetLookup,
+  RegisterVetInput,
   UpdateClinicStatusInput,
   VetLookup,
   VetPatientLink,
@@ -47,6 +49,37 @@ export async function updateClinicStatus(id: string, input: UpdateClinicStatusIn
 
 export function lookupVet(code: string): Promise<VetLookup> {
   return requestJson(`/api/cloud/vets/lookup?code=${encodeURIComponent(code.trim())}`);
+}
+
+export function registerVet(input: RegisterVetInput): Promise<VetLookup> {
+  return requestJson("/api/cloud/vets", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function lookupPetByFriendCodeCloud(friendCode: string): Promise<PetLookup> {
+  return requestJson(`/api/cloud/pets/lookup?friendCode=${encodeURIComponent(friendCode.trim())}`);
+}
+
+export async function uploadCloudMedia(
+  file: Blob,
+  meta: { fileName: string; contentType: string }
+): Promise<{ key: string; url: string; contentType: string; size: number } | null> {
+  try {
+    const response = await fetch("/api/cloud/media", {
+      method: "POST",
+      headers: {
+        "Content-Type": meta.contentType || "application/octet-stream",
+        "X-File-Name": encodeURIComponent(meta.fileName),
+      },
+      body: file,
+    });
+    if (!response.ok) return null;
+    return (await response.json()) as { key: string; url: string; contentType: string; size: number };
+  } catch {
+    return null;
+  }
 }
 
 export async function listPatients(vetId: string): Promise<VetPatientLink[]> {

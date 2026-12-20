@@ -108,3 +108,36 @@ export function lookupPetByFriendCode<T extends PatientDirectoryFields>(
   if (!pet) return { pet: null, error: FRIEND_CODE_NOT_FOUND };
   return { pet, error: null };
 }
+
+function normalizeSpecies(raw?: string): string {
+  const value = (raw || "").trim().toLowerCase();
+  if (value === "cat" || value.includes("貓")) return "cat";
+  if (value === "dog" || value.includes("犬") || value.includes("狗")) return "dog";
+  return value || "other";
+}
+
+/** Match an incoming DJ1 emergency handoff pet against existing patients. */
+export function matchHandoffToPatient<T extends PatientDirectoryFields & { species?: string }>(
+  patients: T[],
+  incoming: { name?: string; species?: string } | null | undefined
+): T | null {
+  const targetName = (incoming?.name || "").trim().toLocaleLowerCase("zh-Hant");
+  if (!targetName) return null;
+  const targetSpecies = normalizeSpecies(incoming?.species);
+  const exact = patients.find(
+    (p) =>
+      p.name.trim().toLocaleLowerCase("zh-Hant") === targetName &&
+      (!incoming?.species || normalizeSpecies(p.species) === targetSpecies)
+  );
+  if (exact) return exact;
+  return (
+    patients.find((p) => p.name.trim().toLocaleLowerCase("zh-Hant") === targetName) ?? null
+  );
+}
+
+/** Suggest a readable next clinic case number, e.g. PR-7K3P-02. */
+export function suggestNextCaseNo(doctorCode: string, existingCount: number): string {
+  const suffix = doctorCode.replace(/^DR-/i, "").replace(/[^A-Z0-9]/gi, "").toUpperCase() || "VET";
+  const seq = String(Math.max(1, existingCount + 1)).padStart(2, "0");
+  return `PR-${suffix}-${seq}`;
+}

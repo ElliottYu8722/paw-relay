@@ -315,17 +315,6 @@ export function ConnectAndChatView() {
                     {copiedFriendCode ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
                     {copiedFriendCode ? "已複製好友碼" : "複製好友碼"}
                   </button>
-                  <a
-                    href={`https://line.me/R/msg/text/?${encodeURIComponent(
-                      `您好，這是毛孩「${activePet.name}」的 PawRelay 醫病好友碼：${petFriendCode}，歡迎加為好友傳送診後摘要與血檢報告！`
-                    )}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500 transition"
-                  >
-                    <Send className="h-3.5 w-3.5" />
-                    LINE 傳給醫院
-                  </a>
                 </div>
               </div>
 

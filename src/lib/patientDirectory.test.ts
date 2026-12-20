@@ -7,8 +7,10 @@ import {
   filterPatientDirectory,
   listPatientDirectory,
   lookupPetByFriendCode,
+  matchHandoffToPatient,
   scopePatientsToVet,
   sortPatientDirectory,
+  suggestNextCaseNo,
 } from "./patientDirectory.ts";
 
 test("demo pets carry owner names and case numbers", () => {
@@ -102,4 +104,17 @@ test("a vet directory lists only that doctor's cloud patients, with the link's o
   assert.equal(chen[0]?.caseNo, "ZL-4B8N-01");
   assert.equal(listPatientDirectory(lee, "麻糬", "petName").length, 0);
   assert.deepEqual(listPatientDirectory(lee, "TY-7K3P", "caseNo").map((pet) => pet.id), ["pet-pudding"]);
+});
+
+test("matchHandoffToPatient matches existing case or returns null for new patient creation", () => {
+  const links = seedSnapshot(0).links;
+  const lee = scopePatientsToVet(INITIAL_PETS, links, "vet-lee");
+  const hit = matchHandoffToPatient(lee, { name: "布丁", species: "貓" });
+  assert.equal(hit?.id, "pet-pudding");
+
+  const miss = matchHandoffToPatient(lee, { name: "小白", species: "犬" });
+  assert.equal(miss, null);
+
+  assert.equal(suggestNextCaseNo("DR-7K3P", 1), "PR-7K3P-02");
+  assert.equal(suggestNextCaseNo("DR-9M2Q", 0), "PR-9M2Q-01");
 });

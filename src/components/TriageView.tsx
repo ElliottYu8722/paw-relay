@@ -338,7 +338,7 @@ export function TriageView() {
     try {
       await navigator.clipboard.writeText(buildSoapPlainText(currentResult));
       setCopiedSoap(true);
-      showToast("已複製交接單", "可貼到 LINE 傳給院所或家人。");
+      showToast("已複製交接單", "可直接傳給院所或家人。");
       setTimeout(() => setCopiedSoap(false), 2000);
     } catch {
       // ignore
@@ -965,17 +965,6 @@ export function TriageView() {
                   <QrCode className="h-3.5 w-3.5" />
                   診間掃碼交接
                 </button>
-                <a
-                  href={`https://line.me/R/msg/text/?${encodeURIComponent(
-                    buildSoapPlainText(currentResult)
-                  )}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-white transition"
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  LINE 傳送
-                </a>
                 <button
                   onClick={handleCopySoapText}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 px-3 py-1.5 text-xs font-medium text-white transition"

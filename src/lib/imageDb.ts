@@ -98,6 +98,90 @@ export async function getImageFromDb(ref: string): Promise<string | null> {
   }
 }
 
+export async function saveBlobToDb(blob: Blob): Promise<string> {
+  const db = await openMediaDb();
+  const id = `blob-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, "readwrite");
+    tx.objectStore(STORE_NAME).put(blob, id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  return `idb-blob://${id}`;
+}
+
+export async function getBlobFromDb(ref: string): Promise<Blob | null> {
+  if (!ref) return null;
+  if (ref.startsWith("/api/cloud/media/") || ref.startsWith("http://") || ref.startsWith("https://")) {
+    try {
+      const res = await fetch(ref);
+      if (!res.ok) return null;
+      return await res.blob();
+    } catch {
+      return null;
+    }
+  }
+  if (ref.startsWith("idb-blob://")) {
+    const id = ref.slice("idb-blob://".length);
+    try {
+      const db = await openMediaDb();
+      return await new Promise<Blob | null>((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, "readonly");
+        const req = tx.objectStore(STORE_NAME).get(id);
+        req.onsuccess = () => resolve(req.result instanceof Blob ? req.result : null);
+        req.onerror = () => reject(req.error);
+      });
+    } catch {
+      return null;
+    }
+  }
+  if (ref.startsWith("data:")) {
+    try {
+      const res = await fetch(ref);
+      return await res.blob();
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export function useStoredBlobUrl(ref?: string): string | null {
+  const [url, setUrl] = useState<string | null>(() =>
+    ref && (ref.startsWith("/api/cloud/media/") || ref.startsWith("http://") || ref.startsWith("https://") || ref.startsWith("data:"))
+      ? ref
+      : null
+  );
+
+  useEffect(() => {
+    if (!ref) {
+      setUrl(null);
+      return;
+    }
+    if (ref.startsWith("/api/cloud/media/") || ref.startsWith("http://") || ref.startsWith("https://") || ref.startsWith("data:")) {
+      setUrl(ref);
+      return;
+    }
+    if (!ref.startsWith("idb-blob://")) {
+      setUrl(null);
+      return;
+    }
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    getBlobFromDb(ref).then((blob) => {
+      if (cancelled || !blob) return;
+      objectUrl = URL.createObjectURL(blob);
+      setUrl(objectUrl);
+    });
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [ref]);
+
+  return url;
+}
+
 export async function clearAllImagesFromDb(): Promise<void> {
   try {
     const db = await openMediaDb();

@@ -13,6 +13,8 @@ import type {
   DeliveryTargetType,
   ErStatus,
   PatchDeliveryInput,
+  PetLookup,
+  RegisterVetInput,
   UpdateClinicStatusInput,
   UrgencyLevel,
   VetLookup,
@@ -342,6 +344,90 @@ export function createD1CloudStore(db: D1Database): CloudStore {
         clinicId: clinic.id,
         clinicName: clinic.name,
         clinicPhone: clinic.phone,
+      };
+    },
+    async registerVet(input: RegisterVetInput, now): Promise<VetLookup> {
+      await ensure();
+      const vetName = input.vetName.trim().slice(0, 40);
+      const clinicName = input.clinicName.trim().slice(0, 60);
+      if (!vetName || !clinicName) throw new CloudInputError("請填寫醫師姓名與院所名稱。");
+      const specialty = (input.specialty || "一般臨床").trim().slice(0, 40) || "一般臨床";
+      let clinic: ClinicRow | null = null;
+      if (input.clinicId) {
+        clinic = await db.prepare("SELECT * FROM clinics WHERE id = ?").bind(input.clinicId).first<ClinicRow>();
+      }
+      if (!clinic) {
+        clinic = await db.prepare("SELECT * FROM clinics WHERE name = ?").bind(clinicName).first<ClinicRow>();
+      }
+      if (!clinic) {
+        const clinicId = nid("clinic");
+        const createdAt = new Date(now).toISOString();
+        await db
+          .prepare(
+            `INSERT INTO clinics (id, name, phone, district, er_status, oxygen_cage, er_surgery, icu_ward, er_status_updated_at, er_status_updated_by)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .bind(clinicId, clinicName, "", "自訂院所", "available", 0, 0, 0, createdAt, vetName)
+          .run();
+        clinic = {
+          id: clinicId,
+          name: clinicName,
+          phone: "",
+          district: "自訂院所",
+          er_status: "available",
+          oxygen_cage: 0,
+          er_surgery: 0,
+          icu_ward: 0,
+          er_status_updated_at: createdAt,
+          er_status_updated_by: vetName,
+        };
+      }
+      const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+      let doctorCode = "";
+      for (let attempt = 0; attempt < 15; attempt += 1) {
+        let suffix = "";
+        for (let i = 0; i < 4; i += 1) {
+          suffix += chars[Math.floor(Math.random() * chars.length)];
+        }
+        const candidate = `DR-${suffix}`;
+        const taken = await db.prepare("SELECT id FROM vets WHERE doctor_code = ?").bind(candidate).first<{ id: string }>();
+        if (!taken) {
+          doctorCode = candidate;
+          break;
+        }
+      }
+      if (!doctorCode) doctorCode = `DR-${nid("").slice(-4).toUpperCase()}`;
+      const vetId = nid("vet");
+      await db
+        .prepare("INSERT INTO vets (id, clinic_id, name, doctor_code, specialty) VALUES (?, ?, ?, ?, ?)")
+        .bind(vetId, clinic.id, vetName, doctorCode, specialty)
+        .run();
+      return {
+        vetId,
+        vetName,
+        doctorCode,
+        clinicId: clinic.id,
+        clinicName: clinic.name,
+        clinicPhone: clinic.phone,
+      };
+    },
+    async lookupPetByFriendCode(friendCode: string): Promise<PetLookup | null> {
+      await ensure();
+      const clean = normalizeDoctorCode(friendCode);
+      if (!clean) return null;
+      const row = await db
+        .prepare("SELECT * FROM vet_patient_links WHERE UPPER(friend_code) = ? ORDER BY created_at DESC LIMIT 1")
+        .bind(clean)
+        .first<LinkRow>();
+      if (!row) return null;
+      return {
+        petId: row.pet_id,
+        petName: row.pet_name,
+        ownerName: row.owner_name,
+        caseNo: row.case_no,
+        species: row.species,
+        breed: row.breed,
+        friendCode: row.friend_code,
       };
     },
     async listPatients(vetId) {

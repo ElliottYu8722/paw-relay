@@ -18,10 +18,12 @@ import {
   FlaskConical,
   FolderOpen,
   Handshake,
+  Inbox,
   Loader2,
   MessageSquare,
   Plus,
   QrCode,
+  RefreshCw,
   Search,
   Send,
   Shield,
@@ -32,7 +34,7 @@ import {
   X,
 } from "lucide-react";
 import { IdexxBloodReportTable } from "@/components/BloodRangeChartAndTable";
-import { VetCloudBar } from "@/components/VetCloudBar";
+import { DeliveryList } from "@/components/DeliveryList";
 import { DisclaimerBanner } from "@/components/DisclaimerBanner";
 import {
   ImagingReportsView,
@@ -44,7 +46,13 @@ import { QrMark } from "@/components/QrMark";
 import { StoolScoreArt } from "@/components/ScoreArt";
 import { StoredImage } from "@/components/StoredImage";
 import { generateSmartPostVisitSummary } from "@/lib/ai/smartClient";
-import { createDelivery, listPatients } from "@/lib/cloud/client";
+import {
+  createDelivery,
+  createLink,
+  listDeliveries,
+  listPatients,
+  lookupPetByFriendCodeCloud,
+} from "@/lib/cloud/client";
 import { useCloudPoll } from "@/lib/cloud/useCloudPoll";
 import { useCloudSession } from "@/lib/cloud/session";
 import { saveImageToDb } from "@/lib/imageDb";
@@ -68,7 +76,9 @@ import { parseVetThresholdInput } from "@/lib/breathingRate";
 import {
   listPatientDirectory,
   lookupPetByFriendCode,
+  matchHandoffToPatient,
   scopePatientsToVet,
+  suggestNextCaseNo,
   type PatientSortKey,
 } from "@/lib/patientDirectory";
 import { getLocalToday, useAppStore } from "@/lib/store";
@@ -77,6 +87,7 @@ import {
   BloodMetricValue,
   JournalArticle,
   PreventionKind,
+  SoapHandover,
   TreatmentCostTier,
 } from "@/types/pet";
 
@@ -108,8 +119,9 @@ type VetCaseTab =
   | "send_visit"
   | "pdf_labs"
   | "imaging_reports"
-  | "prevention_diary"
-  | "pubmed";
+  | "prevention_diary";
+
+type VetHomeTab = "directory" | "inbox" | "pubmed";
 
 interface LocalSavedVetLabTable {
   id: string;
@@ -152,6 +164,8 @@ export function VetWorkspaceView() {
     activePet,
     activeMember,
     setActivePetId,
+    ensurePetRecord,
+    saveHandover,
     handovers,
     diaries,
     bloodTests,
@@ -170,6 +184,7 @@ export function VetWorkspaceView() {
   } = useAppStore();
   const cloudSession = useCloudSession();
 
+  const [homeTab, setHomeTab] = useState<VetHomeTab>("directory");
   const [caseTab, setCaseTab] = useState<VetCaseTab>("friends_overview");
   const [rrAlertInput, setRrAlertInput] = useState("");
 
@@ -210,9 +225,26 @@ export function VetWorkspaceView() {
 
   const [petFriendCodeInput, setPetFriendCodeInput] = useState("");
   const [friendCodeError, setFriendCodeError] = useState<string | null>(null);
+  const [addingFriend, setAddingFriend] = useState(false);
   const [djCodeInput, setDjCodeInput] = useState("");
   const [decodedDjShare, setDecodedDjShare] = useState<SharePayload | null>(null);
+  const [handoffOwnerInput, setHandoffOwnerInput] = useState("");
+  const [handoffCaseNoInput, setHandoffCaseNoInput] = useState("");
+  const [importingHandoff, setImportingHandoff] = useState(false);
   const [qrScannerOpen, setQrScannerOpen] = useState(false);
+  const [handoffModalOpen, setHandoffModalOpen] = useState(false);
+  const [friendModalOpen, setFriendModalOpen] = useState(false);
+  const [addPatientModalOpen, setAddPatientModalOpen] = useState(false);
+  const [creatingPatient, setCreatingPatient] = useState(false);
+  const [newPatientForm, setNewPatientForm] = useState({
+    ownerName: "",
+    petName: "",
+    species: "cat" as "cat" | "dog",
+    breed: "",
+    ageYears: "3",
+    weightKg: "4.5",
+    caseNo: "",
+  });
   const [chartOpen, setChartOpen] = useState(false);
   const [patientQuery, setPatientQuery] = useState("");
   const [patientSort, setPatientSort] = useState<PatientSortKey>("ownerName");
@@ -222,6 +254,11 @@ export function VetWorkspaceView() {
     Boolean(cloudSession.vet?.vetId),
     cloudSession.vet?.vetId || "none",
     () => listPatients(cloudSession.vet?.vetId || "")
+  );
+  const vetInbox = useCloudPoll(
+    Boolean(cloudSession.vet?.vetId),
+    `vet:${cloudSession.vet?.vetId || "none"}`,
+    () => listDeliveries("vet", cloudSession.vet?.vetId || "")
   );
   const scopedPatients = useMemo(
     () => scopePatientsToVet(pets, cloudPatients.data ?? [], cloudSession.vet?.vetId || ""),
@@ -235,9 +272,100 @@ export function VetWorkspaceView() {
   const showingChart = chartOpen && Boolean(activePet);
 
   const openPatientChart = (petId: string) => {
+    const linked = scopedPatients.find((p) => p.id === petId);
+    if (linked && !pets.some((p) => p.id === petId)) {
+      const normalizedSpecies = linked.species === "dog" ? "dog" : "cat";
+      ensurePetRecord({
+        id: linked.id,
+        name: linked.name || "未命名毛孩",
+        ownerName: linked.ownerName || "未登記",
+        caseNo: linked.caseNo,
+        friendCode: linked.friendCode,
+        species: normalizedSpecies,
+        breed: linked.breed || (normalizedSpecies === "cat" ? "米克斯貓" : "米克斯犬"),
+        ageYears: 3,
+        weightKg: normalizedSpecies === "cat" ? 4.5 : 8,
+        sex: "male",
+        neutered: true,
+        chronicConditions: [],
+        allergies: [],
+        highRiskFactors: [],
+        primaryClinic: vetClinicName,
+        avatarEmoji: (linked.name || "毛").slice(0, 1),
+      });
+    }
     setActivePetId(petId);
+    setCaseTab("friends_overview");
     setChartOpen(true);
   };
+
+  const openAddPatientModal = () => {
+    setNewPatientForm({
+      ownerName: "",
+      petName: "",
+      species: "cat",
+      breed: "",
+      ageYears: "3",
+      weightKg: "4.5",
+      caseNo: suggestNextCaseNo(vetClinicCode, scopedPatients.length),
+    });
+    setAddPatientModalOpen(true);
+  };
+
+  const handleCreatePatient = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const ownerName = newPatientForm.ownerName.trim();
+    const petName = newPatientForm.petName.trim();
+    if (!ownerName || !petName) return;
+    setCreatingPatient(true);
+    try {
+      const caseNo =
+        newPatientForm.caseNo.trim() || suggestNextCaseNo(vetClinicCode, scopedPatients.length);
+      const created = ensurePetRecord({
+        name: petName,
+        ownerName,
+        caseNo,
+        species: newPatientForm.species,
+        breed: newPatientForm.breed.trim() || (newPatientForm.species === "cat" ? "米克斯貓" : "米克斯犬"),
+        ageYears: Math.max(0, Number(newPatientForm.ageYears) || 1),
+        weightKg: Math.max(0.2, Number(newPatientForm.weightKg) || 4),
+        sex: "male",
+        neutered: true,
+        chronicConditions: [],
+        allergies: [],
+        highRiskFactors: [],
+        primaryClinic: vetClinicName,
+        avatarEmoji: petName.slice(0, 1),
+      });
+      if (cloudSession.vet) {
+        await createLink({
+          vetId: cloudSession.vet.vetId,
+          petId: created.id,
+          petName: created.name,
+          ownerName,
+          caseNo,
+          species: created.species,
+          breed: created.breed,
+          friendCode: created.friendCode || generatePetFriendCode(created.id, created.name),
+        });
+        await cloudPatients.refresh();
+      }
+      setAddPatientModalOpen(false);
+      setActivePetId(created.id);
+      setCaseTab("friends_overview");
+      setChartOpen(true);
+      showToast("已新增病患病歷", `${petName}（飼主 ${ownerName}・${caseNo}）已加入您的病患目錄。`);
+    } catch (err) {
+      showToast("新增病患失敗", err instanceof Error ? err.message : "請稍後再試。", "amber");
+    } finally {
+      setCreatingPatient(false);
+    }
+  };
+
+  const matchedHandoffPatient = useMemo(
+    () => (decodedDjShare ? matchHandoffToPatient(scopedPatients, decodedDjShare.pet) : null),
+    [decodedDjShare, scopedPatients]
+  );
 
   const applyHandoffCode = (raw: string) => {
     const parsed = decodeShare(raw);
@@ -247,7 +375,110 @@ export function VetWorkspaceView() {
     }
     setDjCodeInput(raw.trim());
     setDecodedDjShare(parsed);
-    showToast("已讀取交接碼", `已載入 ${parsed.pet?.name || "毛孩"} 的摘要。`);
+    setHandoffOwnerInput("");
+    setHandoffCaseNoInput(suggestNextCaseNo(vetClinicCode, scopedPatients.length));
+    setHandoffModalOpen(true);
+    showToast("已讀取急診交接碼", `已載入 ${parsed.pet?.name || "毛孩"} 的摘要。`);
+  };
+
+  const buildHandoverFromShare = (petId: string, share: SharePayload): SoapHandover => {
+    const level = share.level === "red" ? "red" : share.level === "yellow" ? "amber" : "green";
+    const triggers = (share.triggers || []).map((t) => t.text).filter(Boolean);
+    return {
+      id: `ho-qr-${Date.now()}`,
+      petId,
+      createdAt: share.at || new Date().toISOString(),
+      level,
+      actionTitle:
+        level === "red"
+          ? "紅燈急診・立即評估處置"
+          : level === "amber"
+          ? "黃燈優先・盡速門診檢查"
+          : "綠燈觀察・常規追蹤",
+      actionSummary: share.summary || share.complaint || "急診交接碼匯入摘要",
+      chiefComplaintTimeline: share.complaint || "急診交接碼匯入",
+      otherComplaintNote: share.otherNote,
+      keyObservations: [
+        ...(triggers.length > 0 ? triggers : []),
+        ...(share.otherNote ? [`飼主補充：${share.otherNote}`] : []),
+        ...(share.summary ? [share.summary] : []),
+      ],
+      authorizedHistory: {
+        chronicConditions: [],
+        activeMedsSummary: [],
+        allergies: [],
+      },
+      escalationConditions: [],
+      reevalWindow: level === "red" ? "立即檢傷" : "依門診評估",
+      recommendedClinics: [],
+      syncedToDiary: false,
+      suggestedJournalQuery: share.complaint || "veterinary emergency triage",
+    };
+  };
+
+  const handleImportHandoffIntoExisting = () => {
+    if (!decodedDjShare || !matchedHandoffPatient) return;
+    openPatientChart(matchedHandoffPatient.id);
+    saveHandover(buildHandoverFromShare(matchedHandoffPatient.id, decodedDjShare), false);
+    setHandoffModalOpen(false);
+    setDecodedDjShare(null);
+    setDjCodeInput("");
+    showToast("已帶入既有病歷", `急診交接摘要已寫入 ${matchedHandoffPatient.name} 的病歷。`);
+  };
+
+  const handleCreatePatientFromHandoff = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!decodedDjShare) return;
+    setImportingHandoff(true);
+    try {
+      const petName = decodedDjShare.pet?.name?.trim() || "急診新病患";
+      const ownerName = handoffOwnerInput.trim() || "急診飼主";
+      const rawSpecies = (decodedDjShare.pet?.species || "").toLowerCase();
+      const species: "cat" | "dog" = rawSpecies === "dog" || rawSpecies.includes("犬") || rawSpecies.includes("狗") ? "dog" : "cat";
+      const caseNo =
+        handoffCaseNoInput.trim() || suggestNextCaseNo(vetClinicCode, scopedPatients.length);
+      const created = ensurePetRecord({
+        name: petName,
+        ownerName,
+        caseNo,
+        species,
+        breed: decodedDjShare.pet?.breed || (species === "cat" ? "米克斯貓" : "米克斯犬"),
+        ageYears: decodedDjShare.pet?.ageYears ?? 3,
+        weightKg: decodedDjShare.pet?.weightKg ?? (species === "cat" ? 4.5 : 8),
+        sex: decodedDjShare.pet?.sex === "female" ? "female" : "male",
+        neutered: decodedDjShare.pet?.neutered ?? true,
+        chronicConditions: [],
+        allergies: [],
+        highRiskFactors: [],
+        primaryClinic: vetClinicName,
+        avatarEmoji: petName.slice(0, 1),
+      });
+      if (cloudSession.vet) {
+        await createLink({
+          vetId: cloudSession.vet.vetId,
+          petId: created.id,
+          petName: created.name,
+          ownerName,
+          caseNo,
+          species: created.species,
+          breed: created.breed,
+          friendCode: created.friendCode || generatePetFriendCode(created.id, created.name),
+        });
+        await cloudPatients.refresh();
+      }
+      saveHandover(buildHandoverFromShare(created.id, decodedDjShare), false);
+      setHandoffModalOpen(false);
+      setDecodedDjShare(null);
+      setDjCodeInput("");
+      setActivePetId(created.id);
+      setCaseTab("friends_overview");
+      setChartOpen(true);
+      showToast("已新建病歷並帶入交接", `${petName}（${caseNo}）已建立並匯入急診摘要。`);
+    } catch (err) {
+      showToast("建立病歷失敗", err instanceof Error ? err.message : "請稍後再試。", "amber");
+    } finally {
+      setImportingHandoff(false);
+    }
   };
 
   // Portable Sync Modal (shown whenever Vet sends Visit / Lab / Imaging / Prevention to Owner!)
@@ -408,41 +639,124 @@ export function VetWorkspaceView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vetJournalSeedQuery, journal, trialsOnly, consensusOnly, openAccessOnly, recentOnly, sort]);
 
-  // === HANDLER 1: VET ADDS PET FRIEND BY CODE ===
-  const handleVetAddPetFriend = (e: React.FormEvent) => {
+  // === HANDLER 1: VET ADDS PET FRIEND BY CODE (CLOUD + LOCAL AUTO-IMPORT) ===
+  const handleVetAddPetFriend = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanCode = petFriendCodeInput.trim().toUpperCase();
     if (!cleanCode) return;
 
-    const lookup = lookupPetByFriendCode(scopedPatients, cleanCode);
-    if (!lookup.pet) {
-      const message = lookup.error || "找不到符合的毛孩好友碼";
-      setFriendCodeError(message);
-      showToast(message, "請再確認好友碼是否正確。", "amber");
-      return;
-    }
-    const matchedPet = lookup.pet;
+    setAddingFriend(true);
     setFriendCodeError(null);
+    try {
+      // 1. Check all local pets first, then fallback to cloud pet registry lookup
+      const localMatch = lookupPetByFriendCode(pets, cleanCode).pet;
+      let resolved: {
+        petId: string;
+        petName: string;
+        ownerName: string;
+        caseNo: string;
+        species: "cat" | "dog";
+        breed: string;
+        friendCode: string;
+      } | null = null;
 
-    openPatientChart(matchedPet.id);
-    addFriendConnection({
-      petId: matchedPet.id,
-      petName: matchedPet.name,
-      petFriendCode: cleanCode,
-      clinicName: vetClinicName.trim() || "合作動物醫院",
-      vetName: vetDoctorName.trim() || "主治獸醫師",
-      clinicCode: vetClinicCode,
-      status: "connected",
-      initiatedBy: "vet",
-      permissions: {
-        shareHandover: true,
-        shareLabs: true,
-        shareMeds: true,
-        shareDiary: true,
-        sharePrevention: true,
-      },
-    });
-    setPetFriendCodeInput("");
+      if (localMatch) {
+        resolved = {
+          petId: localMatch.id,
+          petName: localMatch.name,
+          ownerName: localMatch.ownerName || activeMember.name || "飼主",
+          caseNo: localMatch.caseNo || suggestNextCaseNo(vetClinicCode, scopedPatients.length),
+          species: localMatch.species === "dog" ? "dog" : "cat",
+          breed: localMatch.breed || (localMatch.species === "dog" ? "米克斯犬" : "米克斯貓"),
+          friendCode: localMatch.friendCode || cleanCode,
+        };
+      } else {
+        try {
+          const cloudPet = await lookupPetByFriendCodeCloud(cleanCode);
+          const species: "cat" | "dog" = cloudPet.species === "dog" ? "dog" : "cat";
+          resolved = {
+            petId: cloudPet.petId,
+            petName: cloudPet.petName,
+            ownerName: cloudPet.ownerName || "飼主",
+            caseNo: suggestNextCaseNo(vetClinicCode, scopedPatients.length),
+            species,
+            breed: cloudPet.breed || (species === "dog" ? "米克斯犬" : "米克斯貓"),
+            friendCode: cloudPet.friendCode || cleanCode,
+          };
+        } catch {
+          resolved = null;
+        }
+      }
+
+      if (!resolved) {
+        const message = "找不到符合的毛孩好友碼，請確認飼主提供的 PAW-XXXXXX 代碼。";
+        setFriendCodeError(message);
+        showToast("找不到毛孩好友碼", "請確認代碼是否正確。", "amber");
+        return;
+      }
+
+      // Ensure local pet record exists so chart opens with full data immediately
+      const ensured = ensurePetRecord({
+        id: resolved.petId,
+        name: resolved.petName,
+        ownerName: resolved.ownerName,
+        caseNo: resolved.caseNo,
+        friendCode: resolved.friendCode,
+        species: resolved.species,
+        breed: resolved.breed,
+        ageYears: 3,
+        weightKg: resolved.species === "cat" ? 4.5 : 8,
+        sex: "male",
+        neutered: true,
+        chronicConditions: [],
+        allergies: [],
+        highRiskFactors: [],
+        primaryClinic: vetClinicName,
+        avatarEmoji: resolved.petName.slice(0, 1),
+      });
+
+      if (cloudSession.vet) {
+        await createLink({
+          vetId: cloudSession.vet.vetId,
+          petId: ensured.id,
+          petName: ensured.name,
+          ownerName: resolved.ownerName,
+          caseNo: resolved.caseNo,
+          species: ensured.species,
+          breed: ensured.breed,
+          friendCode: resolved.friendCode,
+        });
+        await cloudPatients.refresh();
+      }
+
+      addFriendConnection({
+        petId: ensured.id,
+        petName: ensured.name,
+        petFriendCode: resolved.friendCode,
+        clinicName: vetClinicName.trim() || "合作動物醫院",
+        vetName: vetDoctorName.trim() || "主治獸醫師",
+        clinicCode: vetClinicCode,
+        status: "connected",
+        initiatedBy: "vet",
+        permissions: {
+          shareHandover: true,
+          shareLabs: true,
+          shareMeds: true,
+          shareDiary: true,
+          sharePrevention: true,
+        },
+      });
+      setPetFriendCodeInput("");
+      setFriendModalOpen(false);
+      setActivePetId(ensured.id);
+      setCaseTab("friends_overview");
+      setChartOpen(true);
+      showToast("已加入病患好友", `已自動帶入 ${ensured.name}（飼主 ${resolved.ownerName}）的檔案。`);
+    } catch (err) {
+      setFriendCodeError(err instanceof Error ? err.message : "加入好友失敗");
+    } finally {
+      setAddingFriend(false);
+    }
   };
 
   const handleDecodeOwnerDjCode = () => {
@@ -736,141 +1050,267 @@ export function VetWorkspaceView() {
     setVetPrevNote("");
   };
 
+  const unreadInboxCount = (vetInbox.data || []).filter((d) => !d.readAt).length;
+
   return (
-    <div className="space-y-6 animate-fade">
-      <VetCloudBar />
-      <section className="rounded-2xl bg-white border border-slate-200/80 px-4 py-3 shadow-hairline">
+    <div className="space-y-5 animate-fade pb-12">
+      {/* Unified Vet Workbench Header (replaces duplicate VetCloudBar + Vet Header) */}
+      <section className="rounded-2xl bg-white border border-slate-200/90 px-5 py-4 shadow-hairline space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
-            <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-brand-700">
+            <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-brand-700">
               <Stethoscope className="h-3.5 w-3.5" strokeWidth={1.75} />
-              獸醫師診間
+              獸醫師診間工作台
             </p>
-            <h2 className="text-base font-semibold text-slate-950">
-              {showingChart && activePet ? `${activePet.name} 的病歷` : "病患清單"}
-            </h2>
-          </div>
-          <div className="flex items-center gap-2">
-            <div className="text-right">
-              <p className="text-xs font-semibold text-slate-900">{vetDoctorName}</p>
-              <p className="text-[11px] text-slate-500">
-                {vetClinicName}
-                <span className="ml-1 font-mono text-slate-400">{vetClinicCode}</span>
-              </p>
+            <div className="flex flex-wrap items-center gap-2 mt-0.5">
+              <h2 className="text-lg font-semibold text-slate-950">{vetDoctorName}</h2>
+              <span className="rounded-md bg-brand-50 border border-brand-200/70 px-2 py-0.5 font-mono text-xs font-semibold text-brand-800">
+                {vetClinicCode}
+              </span>
+              <span className="text-xs text-slate-500">{vetClinicName}</span>
             </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={openAddPatientModal}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-950 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              新增病患
+            </button>
+            <button
+              type="button"
+              onClick={() => setHandoffModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/70 px-3.5 py-2 text-xs font-semibold text-rose-800 hover:bg-rose-100/70 transition"
+            >
+              <QrCode className="h-3.5 w-3.5 text-rose-600" />
+              急診交接掃碼
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setFriendCodeError(null);
+                setFriendModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-brand-200 bg-brand-50/60 px-3.5 py-2 text-xs font-semibold text-brand-900 hover:bg-brand-100/60 transition"
+            >
+              <Handshake className="h-3.5 w-3.5 text-brand-700" />
+              好友碼加好友
+            </button>
             <button
               type="button"
               onClick={() => setIdentityOpen((open) => !open)}
-              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+              className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50"
             >
               {identityOpen ? "收合" : "編輯身分"}
             </button>
           </div>
         </div>
         {identityOpen && (
-          <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-slate-100">
             <input
               value={vetClinicName}
               onChange={(e) => setVetClinicName(e.target.value)}
               placeholder="院所名稱"
               aria-label="院所名稱"
-              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 focus:bg-white focus:outline-none"
             />
             <input
               value={vetDoctorName}
               onChange={(e) => setVetDoctorName(e.target.value)}
               placeholder="獸醫師姓名"
               aria-label="獸醫師姓名"
-              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 focus:bg-white focus:outline-none"
             />
           </div>
         )}
       </section>
 
+      {/* Top-Level Vet Homepage (No Forced Active Patient) */}
       {!showingChart && (
-        <section className="rounded-2xl bg-white border border-slate-200/80 p-4 sm:p-5 shadow-hairline space-y-4">
-          <div className="relative">
-            <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              value={patientQuery}
-              onChange={(e) => setPatientQuery(e.target.value)}
-              placeholder="搜尋飼主姓名、動物名稱或病例號"
-              aria-label="搜尋飼主姓名、動物名稱或病例號"
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 py-2.5 text-sm text-slate-900 focus:border-brand-700 focus:bg-white focus:outline-none"
-            />
-          </div>
-          <div className="flex flex-wrap gap-1.5" role="group" aria-label="排序">
-            {PATIENT_SORTS.map((option) => (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex rounded-xl bg-slate-200/70 p-1 text-xs">
               <button
-                key={option.id}
                 type="button"
-                onClick={() => setPatientSort(option.id)}
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold border transition ${
-                  patientSort === option.id
-                    ? "bg-slate-900 text-white border-slate-900"
-                    : "bg-white text-slate-600 border-slate-200 hover:border-slate-300"
+                onClick={() => setHomeTab("directory")}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 font-semibold transition ${
+                  homeTab === "directory"
+                    ? "bg-white text-slate-950 shadow-hairline"
+                    : "text-slate-600 hover:text-slate-900"
                 }`}
               >
-                {option.label}
+                <FolderOpen className="h-3.5 w-3.5 text-brand-700" />
+                病患目錄 ({scopedPatients.length})
               </button>
-            ))}
+              <button
+                type="button"
+                onClick={() => setHomeTab("inbox")}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 font-semibold transition ${
+                  homeTab === "inbox"
+                    ? "bg-white text-slate-950 shadow-hairline"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <Inbox className="h-3.5 w-3.5 text-brand-700" />
+                個人收件匣
+                {unreadInboxCount > 0 && (
+                  <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
+                    {unreadInboxCount}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setHomeTab("pubmed")}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 font-semibold transition ${
+                  homeTab === "pubmed"
+                    ? "bg-white text-slate-950 shadow-hairline"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <FlaskConical className="h-3.5 w-3.5 text-brand-700" />
+                PubMed 期刊檢索
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                void cloudPatients.refresh();
+                void vetInbox.refresh();
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              重新整理
+            </button>
           </div>
-          {cloudPatients.error && (
-            <p className="text-xs text-rose-700">{cloudPatients.error}</p>
-          )}
-          {directoryRows.length === 0 ? (
-            <p className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-8 text-center text-xs text-slate-500">
-              {cloudPatients.data
-                ? patientQuery.trim()
-                  ? "沒有符合的病患。請改用飼主姓名、動物名稱或病例號再搜尋。"
-                  : "這位醫師還沒有綁定病患。"
-                : "正在讀取這位醫師的病患。"}
-            </p>
-          ) : (
-            <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden">
-              {directoryRows.map((pet) => (
-                <li key={pet.id}>
-                  <button
-                    type="button"
-                    onClick={() => openPatientChart(pet.id)}
-                    className="w-full bg-white px-3.5 py-3 text-left hover:bg-slate-50 transition"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-slate-950">{pet.name}</p>
-                        <p className="mt-0.5 text-xs text-slate-500">
-                          飼主 {pet.ownerName || "未登記"} ・ {speciesLabel(pet.species)} / {pet.breed || "米克斯"}
-                        </p>
-                      </div>
-                      <span className="shrink-0 rounded-md bg-slate-100 px-2 py-1 font-mono text-[11px] font-semibold text-slate-700">
-                        {pet.caseNo || "未編病例號"}
-                      </span>
+
+          {homeTab === "directory" && (
+            <section className="rounded-2xl bg-white border border-slate-200/90 p-5 shadow-hairline space-y-4">
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                <div className="relative flex-1">
+                  <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    value={patientQuery}
+                    onChange={(e) => setPatientQuery(e.target.value)}
+                    placeholder="搜尋飼主姓名、動物名稱或病例號"
+                    aria-label="搜尋飼主姓名、動物名稱或病例號"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 py-2.5 text-sm text-slate-900 focus:border-brand-700 focus:bg-white focus:outline-none"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="排序">
+                  {PATIENT_SORTS.map((option) => (
+                    <button
+                      key={option.id}
+                      type="button"
+                      onClick={() => setPatientSort(option.id)}
+                      className={`rounded-xl px-3 py-2 text-xs font-semibold border transition ${
+                        patientSort === option.id
+                          ? "bg-slate-900 text-white border-slate-900"
+                          : "bg-white text-slate-600 border-slate-200 hover:border-slate-300"
+                      }`}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {cloudPatients.error && (
+                <p className="text-xs text-rose-700">{cloudPatients.error}</p>
+              )}
+              {directoryRows.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-4 py-10 text-center space-y-3">
+                  <p className="text-xs text-slate-500">
+                    {cloudPatients.data
+                      ? patientQuery.trim()
+                        ? "沒有符合的病患。請改用飼主姓名、動物名稱或病例號再搜尋。"
+                        : "目前沒有綁定病患。您可以直接新增病患、掃描急診交接碼，或輸入飼主提供的毛孩好友碼。"
+                      : "正在讀取病患目錄..."}
+                  </p>
+                  {!patientQuery.trim() && (
+                    <div className="flex flex-wrap justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={openAddPatientModal}
+                        className="inline-flex items-center gap-1 rounded-lg bg-slate-950 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        新增第一位病患
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setHandoffModalOpen(true)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                      >
+                        <QrCode className="h-3.5 w-3.5" />
+                        掃描急診交接碼
+                      </button>
                     </div>
-                  </button>
-                </li>
-              ))}
-            </ul>
+                  )}
+                </div>
+              ) : (
+                <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden">
+                  {directoryRows.map((pet) => (
+                    <li key={pet.id}>
+                      <button
+                        type="button"
+                        onClick={() => openPatientChart(pet.id)}
+                        className="w-full bg-white px-4 py-3.5 text-left hover:bg-slate-50 transition"
+                      >
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-slate-950">{pet.name}</p>
+                            <p className="mt-0.5 text-xs text-slate-500">
+                              飼主 {pet.ownerName || "未登記"} ・ {speciesLabel(pet.species)} / {pet.breed || "米克斯"}
+                            </p>
+                          </div>
+                          <div className="shrink-0 flex items-center gap-2">
+                            {pet.friendCode && (
+                              <span className="hidden sm:inline rounded-md bg-brand-50 px-2 py-1 font-mono text-[11px] font-medium text-brand-800">
+                                {pet.friendCode}
+                              </span>
+                            )}
+                            <span className="rounded-md bg-slate-100 px-2.5 py-1 font-mono text-[11px] font-semibold text-slate-700">
+                              {pet.caseNo || "未編病例號"}
+                            </span>
+                          </div>
+                        </div>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
           )}
-        </section>
+
+          {homeTab === "inbox" && (
+            <section className="rounded-2xl bg-white border border-slate-200/90 p-5 shadow-hairline space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-slate-950">個人收件匣（僅顯示傳給 {vetDoctorName} 的訊息）</h3>
+                {vetInbox.error && <span className="text-xs text-rose-700">{vetInbox.error}</span>}
+              </div>
+              <DeliveryList deliveries={vetInbox.data || []} audience="vet" />
+            </section>
+          )}
+        </div>
       )}
 
       {showingChart && (
-      <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-5">
-        <button
-          type="button"
-          onClick={() => setChartOpen(false)}
-          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
-        >
-          ← 返回病患清單
-        </button>
+      <section className="rounded-2xl bg-white border border-slate-200/90 p-5 sm:p-6 shadow-hairline space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              Active Patient Chart
-            </p>
+          <div className="space-y-1.5">
+            <button
+              type="button"
+              onClick={() => setChartOpen(false)}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              ← 返回病患目錄
+            </button>
             {activePet ? (
               <>
-              <h3 className="text-base font-semibold text-slate-950 mt-0.5 flex flex-wrap items-center gap-2">
+              <h3 className="text-base font-semibold text-slate-950 flex flex-wrap items-center gap-2">
                 <span>
                   {activePet.name} ・ {activePet.species === "cat" ? "貓" : "犬"} /{" "}
                   {activePet.breed || "米克斯"}
@@ -881,41 +1321,41 @@ export function VetWorkspaceView() {
                 <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700">
                   {chartPatient?.caseNo || activePet.caseNo || "未編病例號"}
                 </span>
-                <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700">
+                <span className="rounded-md bg-brand-50 px-2 py-0.5 font-mono text-[11px] text-brand-800">
                   {activePet.friendCode || generatePetFriendCode(activePet.id, activePet.name)}
                 </span>
               </h3>
-              <p className="text-xs text-slate-500 mt-1">飼主 {chartPatient?.ownerName || activePet.ownerName || "未登記"}</p>
+              <p className="text-xs text-slate-500">飼主 {chartPatient?.ownerName || activePet.ownerName || "未登記"}</p>
               </>
             ) : (
-              <p className="text-sm text-slate-500 mt-0.5">尚未選擇病患。</p>
+              <p className="text-sm text-slate-500">尚未選擇病患。</p>
             )}
           </div>
 
           {latestHandover && (
             <button
               onClick={() => {
-                setCaseTab("pubmed");
+                setChartOpen(false);
+                setHomeTab("pubmed");
                 setQuery(latestHandover.suggestedJournalQuery);
                 runSearch(latestHandover.suggestedJournalQuery);
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-800 transition"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-brand-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-brand-800 transition"
             >
               <BookOpenCheck className="h-3.5 w-3.5" />
-              帶入主訴查最新文獻
+              帶入主訴查文獻
             </button>
           )}
         </div>
 
-        {/* 6 Vet Clinical Sub-Tabs */}
-        <div className="flex flex-wrap gap-1.5 rounded-xl bg-slate-100 p-1.5 text-xs">
+        {/* 5 Patient-Scoped Clinical Sub-Tabs */}
+        <div className="flex flex-wrap gap-1.5 rounded-xl bg-slate-100 p-1 text-xs">
           {[
-            { id: "friends_overview" as const, label: "1. 加好友＆急診交接", icon: Handshake },
-            { id: "send_visit" as const, label: "2. 傳送就診紀錄＆診後摘要", icon: Send },
-            { id: "pdf_labs" as const, label: "3. 血檢 PDF 轉表格＆上傳飼主", icon: FileSpreadsheet },
-            { id: "imaging_reports" as const, label: "4. 影像報告建立＆傳送飼主", icon: FolderOpen },
-            { id: "prevention_diary" as const, label: `5. 預防針・驅蟲＆日記 (${petDiaries.length})`, icon: Shield },
-            { id: "pubmed" as const, label: "6. PubMed 期刊實證檢索", icon: FlaskConical },
+            { id: "friends_overview" as const, label: "總覽與用藥", icon: Activity },
+            { id: "send_visit" as const, label: "就診摘要", icon: Send },
+            { id: "pdf_labs" as const, label: "血檢 PDF", icon: FileSpreadsheet },
+            { id: "imaging_reports" as const, label: "影像＆DICOM", icon: FolderOpen },
+            { id: "prevention_diary" as const, label: `預防與日記 (${petDiaries.length})`, icon: Shield },
           ].map((t) => {
             const Icon = t.icon;
             const active = caseTab === t.id;
@@ -923,7 +1363,7 @@ export function VetWorkspaceView() {
               <button
                 key={t.id}
                 onClick={() => setCaseTab(t.id)}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 font-semibold transition ${
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 font-semibold transition ${
                   active
                     ? "bg-white text-slate-950 shadow-hairline"
                     : "text-slate-600 hover:text-slate-900"
@@ -936,106 +1376,9 @@ export function VetWorkspaceView() {
           })}
         </div>
 
-        {/* === TAB 1: VET <-> OWNER ADD FRIEND & HANDOVER / MEDS === */}
+        {/* === TAB 1: PATIENT OVERVIEW, HANDOVER SUMMARY & MEDS === */}
         {caseTab === "friends_overview" && (
           <div className="space-y-4 text-xs animate-fade">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {/* Add Owner / Pet Friend by PAW-XXXXXX Code */}
-              <form
-                onSubmit={handleVetAddPetFriend}
-                className="rounded-xl border border-brand-200 bg-brand-50/40 p-4 space-y-2.5"
-              >
-                <p className="font-semibold text-slate-900 flex items-center gap-1.5">
-                  <Handshake className="h-4 w-4 text-brand-700" />
-                  輸入飼主「毛孩好友碼」加為診間病患好友
-                </p>
-                <p className="text-[11px] text-slate-500">
-                  {cloudSession.vet
-                    ? `病患以個人代碼 ${cloudSession.vet.doctorCode} 為準。同院其他醫師的名單不會出現在這裡。`
-                    : `加好友後即可直接將血檢表格、就診紀錄與診後摘要傳送至飼主手機（已綁定 ${friendConnections.length} 位病患好友）。`}
-                </p>
-                <div className="flex gap-2">
-                  <input
-                    value={petFriendCodeInput}
-                    onChange={(e) => {
-                      setPetFriendCodeInput(e.target.value);
-                      setFriendCodeError(null);
-                    }}
-                    placeholder={
-                      activePet
-                        ? `例：${activePet.friendCode || generatePetFriendCode(activePet.id, activePet.name)}`
-                        : "輸入 PAW-XXXXXX"
-                    }
-                    className="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono uppercase"
-                  />
-                  <button
-                    type="submit"
-                    className="rounded-lg bg-slate-900 px-3.5 py-2 font-semibold text-white hover:bg-slate-800 shrink-0"
-                  >
-                    加為好友
-                  </button>
-                </div>
-                {friendCodeError && (
-                  <p className="text-[11px] font-medium text-rose-700">{friendCodeError}</p>
-                )}
-              </form>
-
-              {/* Decode Owner DJ1 Emergency Share Code */}
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-2.5">
-                <p className="font-semibold text-slate-900 flex items-center gap-1.5">
-                  <QrCode className="h-4 w-4 text-brand-700" />
-                  急診櫃檯快速解讀交接碼（DJ1.*）
-                </p>
-                <p className="text-[11px] text-slate-500">
-                  飼主出示急診交接 QR 或傳送 <code className="font-mono">DJ1.*</code> 字串時，掃描或貼上即可展開摘要。
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <input
-                    value={djCodeInput}
-                    onChange={(e) => setDjCodeInput(e.target.value)}
-                    placeholder="貼上 DJ1. 開頭的急診交接碼..."
-                    className="min-w-[12rem] flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleDecodeOwnerDjCode}
-                    className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-semibold text-slate-800 hover:bg-slate-100 shrink-0"
-                  >
-                    解讀
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setQrScannerOpen(true)}
-                    className="rounded-lg bg-slate-900 px-3.5 py-2 font-semibold text-white hover:bg-slate-800 shrink-0 inline-flex items-center gap-1"
-                  >
-                    <QrCode className="h-3.5 w-3.5" />
-                    掃描 QR
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {decodedDjShare && (
-              <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-4 space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-rose-950">
-                    櫃檯掃碼交接病患：{decodedDjShare.pet?.name}（{decodedDjShare.pet?.species}／{decodedDjShare.pet?.weightKg}kg）
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setDecodedDjShare(null)}
-                    className="text-slate-400 hover:text-slate-700"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
-                <p className="text-slate-800">{decodedDjShare.complaint}</p>
-                {decodedDjShare.otherNote && (
-                  <p className="text-brand-800 font-medium">補充主訴：{decodedDjShare.otherNote}</p>
-                )}
-              </div>
-            )}
-
             {activePet && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="rounded-xl bg-slate-50/80 border border-slate-200/70 p-4 space-y-2">
@@ -1846,8 +2189,12 @@ export function VetWorkspaceView() {
           </div>
         )}
 
-        {/* === TAB 5: LIVE PUBMED JOURNAL & CLINICAL TRIAL ENGINE === */}
-        {caseTab === "pubmed" && (
+      </section>
+      )}
+
+      {/* Top-Level PubMed Journal Search (accessible without opening a patient) */}
+      {!showingChart && homeTab === "pubmed" && (
+        <section className="rounded-2xl bg-white border border-slate-200/90 p-5 sm:p-6 shadow-hairline space-y-4">
           <div className="space-y-5 animate-fade">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-slate-950 flex items-center gap-2">
@@ -2081,15 +2428,252 @@ export function VetWorkspaceView() {
               </div>
             )}
           </div>
-        )}
       </section>
       )}
+
+      {/* Modal 1: Add New Patient (Owner / Pet / Case No) */}
+      <Modal
+        open={addPatientModalOpen}
+        onClose={() => setAddPatientModalOpen(false)}
+        title="新增病患病歷"
+        eyebrow="同步寫入個人雲端病患目錄"
+        headerIcon={<Plus className="h-4 w-4 text-brand-700" />}
+      >
+        <form onSubmit={handleCreatePatient} className="space-y-3.5 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">飼主姓名 *</label>
+              <input
+                required
+                value={newPatientForm.ownerName}
+                onChange={(e) => setNewPatientForm((prev) => ({ ...prev, ownerName: e.target.value }))}
+                placeholder="例如：林小姐"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 focus:bg-white focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">動物名稱 *</label>
+              <input
+                required
+                value={newPatientForm.petName}
+                onChange={(e) => setNewPatientForm((prev) => ({ ...prev, petName: e.target.value }))}
+                placeholder="例如：布丁"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 focus:bg-white focus:outline-none"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">病例號</label>
+              <input
+                value={newPatientForm.caseNo}
+                onChange={(e) => setNewPatientForm((prev) => ({ ...prev, caseNo: e.target.value }))}
+                placeholder="PR-7K3P-02"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono focus:bg-white focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">物種</label>
+              <select
+                value={newPatientForm.species}
+                onChange={(e) =>
+                  setNewPatientForm((prev) => ({ ...prev, species: e.target.value as "cat" | "dog" }))
+                }
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2"
+              >
+                <option value="cat">貓</option>
+                <option value="dog">犬</option>
+              </select>
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">品種</label>
+              <input
+                value={newPatientForm.breed}
+                onChange={(e) => setNewPatientForm((prev) => ({ ...prev, breed: e.target.value }))}
+                placeholder={newPatientForm.species === "cat" ? "米克斯貓" : "柴犬"}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 focus:bg-white focus:outline-none"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">年齡（歲）</label>
+              <input
+                type="number"
+                step="0.5"
+                min="0"
+                value={newPatientForm.ageYears}
+                onChange={(e) => setNewPatientForm((prev) => ({ ...prev, ageYears: e.target.value }))}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">體重（kg）</label>
+              <input
+                type="number"
+                step="0.1"
+                min="0.2"
+                value={newPatientForm.weightKg}
+                onChange={(e) => setNewPatientForm((prev) => ({ ...prev, weightKg: e.target.value }))}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 tabular-nums"
+              />
+            </div>
+          </div>
+          <button
+            type="submit"
+            disabled={creatingPatient || !newPatientForm.ownerName.trim() || !newPatientForm.petName.trim()}
+            className="w-full rounded-xl bg-slate-950 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-40 transition"
+          >
+            {creatingPatient ? "建立中..." : "建立病患並開啟病歷"}
+          </button>
+        </form>
+      </Modal>
+
+      {/* Modal 2: Emergency Handoff Code (Match Existing or Auto-Create New Patient) */}
+      <Modal
+        open={handoffModalOpen}
+        onClose={() => setHandoffModalOpen(false)}
+        title="急診交接碼接收（DJ1.*）"
+        eyebrow="有病例自動帶入・無病例一鍵建檔"
+        headerIcon={<QrCode className="h-4 w-4 text-rose-600" />}
+      >
+        <div className="space-y-4 text-xs">
+          <div className="flex flex-wrap gap-2">
+            <input
+              value={djCodeInput}
+              onChange={(e) => setDjCodeInput(e.target.value)}
+              placeholder="貼上 DJ1. 開頭的急診交接碼..."
+              className="min-w-[12rem] flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono focus:bg-white focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={handleDecodeOwnerDjCode}
+              disabled={!djCodeInput.trim()}
+              className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-40"
+            >
+              解讀
+            </button>
+            <button
+              type="button"
+              onClick={() => setQrScannerOpen(true)}
+              className="rounded-xl bg-slate-950 px-3.5 py-2 font-semibold text-white hover:bg-slate-800 inline-flex items-center gap-1"
+            >
+              <QrCode className="h-3.5 w-3.5" />
+              鏡頭掃描
+            </button>
+          </div>
+
+          {decodedDjShare && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-4 space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="font-semibold text-rose-950">
+                    交接病患：{decodedDjShare.pet?.name || "急診毛孩"}（{decodedDjShare.pet?.species || "未填"}
+                    {decodedDjShare.pet?.weightKg ? `・${decodedDjShare.pet.weightKg}kg` : ""}）
+                  </p>
+                  {decodedDjShare.complaint && (
+                    <p className="text-slate-800 mt-1">{decodedDjShare.complaint}</p>
+                  )}
+                  {decodedDjShare.otherNote && (
+                    <p className="text-brand-800 font-medium mt-1">補充：{decodedDjShare.otherNote}</p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDecodedDjShare(null)}
+                  className="text-slate-400 hover:text-slate-700"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {matchedHandoffPatient ? (
+                <div className="rounded-xl border border-emerald-200 bg-white p-3 space-y-2">
+                  <p className="font-semibold text-emerald-900">
+                    已比對到既有病例：{matchedHandoffPatient.name}（飼主 {matchedHandoffPatient.ownerName || "未登記"}・{matchedHandoffPatient.caseNo || "未編病例號"}）
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleImportHandoffIntoExisting}
+                    className="w-full rounded-xl bg-emerald-600 py-2.5 text-xs font-semibold text-white hover:bg-emerald-700 transition"
+                  >
+                    帶入既有病例並開啟病歷
+                  </button>
+                </div>
+              ) : (
+                <form onSubmit={handleCreatePatientFromHandoff} className="rounded-xl border border-slate-200 bg-white p-3 space-y-2.5">
+                  <p className="font-semibold text-slate-900">
+                    您的病患目錄尚無此病例，可直接建立新病歷並匯入急診摘要：
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      value={handoffOwnerInput}
+                      onChange={(e) => setHandoffOwnerInput(e.target.value)}
+                      placeholder="飼主姓名（選填，預設：急診飼主）"
+                      className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
+                    />
+                    <input
+                      value={handoffCaseNoInput}
+                      onChange={(e) => setHandoffCaseNoInput(e.target.value)}
+                      placeholder="病例號"
+                      className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={importingHandoff}
+                    className="w-full rounded-xl bg-rose-600 py-2.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50 transition"
+                  >
+                    {importingHandoff ? "建檔中..." : "建立新病患並帶入急診交接"}
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
+        </div>
+      </Modal>
+
+      {/* Modal 3: Add Owner / Pet by Friend Code (Auto-Populates Pet Profile) */}
+      <Modal
+        open={friendModalOpen}
+        onClose={() => setFriendModalOpen(false)}
+        title="輸入毛孩好友碼加好友"
+        eyebrow="自動帶入飼主與寵物資料"
+        headerIcon={<Handshake className="h-4 w-4 text-brand-700" />}
+      >
+        <form onSubmit={handleVetAddPetFriend} className="space-y-3.5 text-xs">
+          <p className="text-slate-600 leading-relaxed">
+            輸入飼主提供的 <code className="font-mono font-semibold">PAW-XXXXXX</code> 好友碼，系統會自動帶入毛孩與飼主基本資料並加入您的專屬病患目錄。
+          </p>
+          <div className="flex gap-2">
+            <input
+              value={petFriendCodeInput}
+              onChange={(e) => {
+                setPetFriendCodeInput(e.target.value.toUpperCase());
+                setFriendCodeError(null);
+              }}
+              placeholder="例如 PAW-MCH112"
+              className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 font-mono uppercase focus:bg-white focus:border-brand-700 focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={addingFriend || !petFriendCodeInput.trim()}
+              className="rounded-xl bg-slate-950 px-4 py-2.5 font-semibold text-white hover:bg-slate-800 disabled:opacity-40 shrink-0"
+            >
+              {addingFriend ? "查詢中..." : "加入並帶入"}
+            </button>
+          </div>
+          {friendCodeError && (
+            <p className="text-[11px] font-medium text-rose-700">{friendCodeError}</p>
+          )}
+        </form>
+      </Modal>
 
       <Modal
         open={qrScannerOpen}
         onClose={() => setQrScannerOpen(false)}
         title="掃描急診交接 QR"
-        eyebrow="相機、LINE 或相簿"
+        eyebrow="鏡頭掃描或相簿匯入"
         headerIcon={<QrCode className="h-4 w-4 text-brand-700" />}
       >
         {qrScannerOpen && (
@@ -2111,8 +2695,8 @@ export function VetWorkspaceView() {
           setLatestSyncPacketCode(null);
           setLatestImagingPackage(null);
         }}
-        title="已即時傳送給飼主端！"
-        eyebrow="Real-Time & Cross-Device Delivery"
+        title="已送進雲端收件匣！"
+        eyebrow="In-App Cloud Sync"
       >
         {latestSyncPacketCode && (
           <div className="space-y-4 text-xs">
@@ -2122,7 +2706,7 @@ export function VetWorkspaceView() {
                 {latestSyncTitle}
               </p>
               <p className="text-[11px] text-emerald-800">
-                飼主可在自己的裝置開啟「影像報告」或「日記・血檢」查看原圖與完整紀錄，未讀項目會標示提醒。若飼主使用另一支手機，請掃描下方 QR、傳送 LINE 連結，或傳送含原圖的影像包。
+                已透過程式內建雲端同步送達飼主端「病歷／醫病收件匣」。若飼主在現場，也可直接掃描下方 QR 或複製同步碼。
               </p>
             </div>
 
@@ -2130,32 +2714,9 @@ export function VetWorkspaceView() {
               <QrMark
                 text={buildVetSyncShareUrl(latestSyncPacketCode)}
                 sizeClass="h-40 w-40"
-                label="跨手機傳送 QR"
+                label="現場掃描同步 QR"
               />
             </div>
-
-            {latestImagingPackage && (
-              <button
-                type="button"
-                onClick={() => {
-                  const blob = new Blob([latestImagingPackage.json], {
-                    type: "application/json;charset=utf-8",
-                  });
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement("a");
-                  a.href = url;
-                  a.download = latestImagingPackage.fileName;
-                  document.body.appendChild(a);
-                  a.click();
-                  document.body.removeChild(a);
-                  URL.revokeObjectURL(url);
-                }}
-                className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-brand-300 bg-brand-50 py-2.5 font-semibold text-brand-900 hover:bg-brand-100 transition"
-              >
-                <Download className="h-3.5 w-3.5 text-brand-700" />
-                下載含高畫質原圖影像報告包 (.json) 供跨機傳送
-              </button>
-            )}
 
             <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2">
               <span className="flex-1 truncate font-mono text-[11px] text-slate-700 px-1">
@@ -2174,20 +2735,6 @@ export function VetWorkspaceView() {
                 {copiedSyncCode ? "已複製" : "複製同步碼"}
               </button>
             </div>
-
-            <a
-              href={`https://line.me/R/msg/text/?${encodeURIComponent(
-                `【${vetClinicName} 診後通知】${latestSyncTitle}\n點擊連結立即同步至您的 PawRelay 健康護照：\n${buildVetSyncShareUrl(
-                  latestSyncPacketCode
-                )}`
-              )}`}
-              target="_blank"
-              rel="noreferrer"
-              className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 py-2.5 font-semibold text-white hover:bg-emerald-500 transition"
-            >
-              <Send className="h-3.5 w-3.5" />
-              透過 LINE 傳送一鍵同步連結給飼主
-            </a>
           </div>
         )}
       </Modal>

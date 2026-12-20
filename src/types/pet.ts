@@ -208,12 +208,27 @@ export interface BloodTestReport {
 
 export type ImagingModality = "CT" | "MRI" | "X光" | "超音波" | "外觀";
 
+export interface ImagingDicomMeta {
+  modalityCode?: string;
+  studyDate?: string;
+  rows?: number;
+  columns?: number;
+  numberOfFrames?: number;
+  fps?: number;
+  transferSyntax?: string;
+}
+
 export interface ImagingPhotoItem {
   id: string;
-  /** Stored image reference: idb://..., api-photo://..., or data:image/... */
+  /** Stored media reference: idb://..., idb-blob://..., /api/cloud/media/..., api-photo://..., or data:... */
   photoRef?: string;
   /** Optional server relay photo ID (/api/photos/:id) for cross-device sync */
   remotePhotoId?: string;
+  /** Media type: image (default), ultrasound/clinical video, or DICOM (.dcm) */
+  mediaKind?: "image" | "video" | "dicom";
+  fileName?: string;
+  mimeType?: string;
+  dicomMeta?: ImagingDicomMeta;
   /** 照片上方小標題，例如：胸腔左側躺 */
   title: string;
   /** 照片下方註解，例如：bronchiointerstitial pattern +++ */

@@ -107,6 +107,25 @@ export async function handleCloud(request: Request, store: CloudStore, now = Dat
       return json(200, vet);
     }
 
+    if (path === "/api/cloud/vets" && request.method === "POST") {
+      const vet = await store.registerVet(
+        {
+          vetName: String(body.vetName || ""),
+          clinicName: String(body.clinicName || ""),
+          clinicId: typeof body.clinicId === "string" ? body.clinicId : undefined,
+          specialty: typeof body.specialty === "string" ? body.specialty : undefined,
+        },
+        now
+      );
+      return json(200, vet);
+    }
+
+    if (path === "/api/cloud/pets/lookup" && request.method === "GET") {
+      const pet = await store.lookupPetByFriendCode(url.searchParams.get("friendCode") || "");
+      if (!pet) return json(404, { error: "雲端找不到這組毛孩好友碼。" });
+      return json(200, pet);
+    }
+
     const patientsPath = path.match(/^\/api\/cloud\/vets\/([^/]+)\/patients$/);
     if (patientsPath && request.method === "GET") {
       const patients = await store.listPatients(decodeURIComponent(patientsPath[1]));

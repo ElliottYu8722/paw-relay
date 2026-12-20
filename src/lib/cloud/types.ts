@@ -52,6 +52,23 @@ export interface VetLookup {
   clinicPhone: string;
 }
 
+export interface PetLookup {
+  petId: string;
+  petName: string;
+  ownerName: string;
+  caseNo: string;
+  species: string;
+  breed: string;
+  friendCode: string;
+}
+
+export interface RegisterVetInput {
+  vetName: string;
+  clinicName: string;
+  clinicId?: string;
+  specialty?: string;
+}
+
 export interface VetPatientLink {
   id: string;
   vetId: string;

@@ -7,16 +7,6 @@ type QrDetector = {
   detect: (source: CanvasImageSource) => Promise<{ rawValue?: string }[]>;
 };
 
-type LiffScan = {
-  scanCodeV2?: () => Promise<{ value?: string } | null>;
-};
-
-function readLiff(): LiffScan | null {
-  if (typeof window === "undefined") return null;
-  const liff = (window as Window & { liff?: LiffScan }).liff;
-  return liff?.scanCodeV2 ? liff : null;
-}
-
 function createBarcodeDetector(): QrDetector | null {
   if (typeof window === "undefined") return null;
   const Ctor = (window as Window & {
@@ -169,19 +159,6 @@ export function QrHandoffScanner({ onScan }: { onScan: (text: string) => void })
     };
 
     const boot = async () => {
-      const liff = readLiff();
-      if (liff?.scanCodeV2) {
-        setStatus("正在使用 LINE 掃碼");
-        try {
-          const result = await liff.scanCodeV2();
-          if (!stopped && result?.value) {
-            finish(result.value);
-            return;
-          }
-        } catch {
-          if (!stopped) setCameraError("LINE 掃碼未完成，已改用相機。");
-        }
-      }
       if (!stopped) await startCamera();
     };
 

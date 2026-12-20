@@ -25,11 +25,14 @@ import {
   X,
   ZoomIn,
 } from "lucide-react";
+import { DicomViewer } from "@/components/DicomViewer";
 import { DisclaimerBanner } from "@/components/DisclaimerBanner";
-import { PhotoLightbox } from "@/components/Modal";
+import { Modal, PhotoLightbox } from "@/components/Modal";
 import { NoPetOnboarding } from "@/components/NoPetOnboarding";
 import { StoredImage } from "@/components/StoredImage";
-import { saveImageToDb } from "@/lib/imageDb";
+import { uploadCloudMedia } from "@/lib/cloud/client";
+import { isDicomFile, parseDicomBuffer } from "@/lib/dicom";
+import { saveBlobToDb, saveImageToDb, useStoredBlobUrl } from "@/lib/imageDb";
 import { compressImageFile } from "@/lib/imageUtils";
 import {
   buildClinicalDemoImagingSvg,
@@ -42,12 +45,34 @@ import {
 import { generatePetFriendCode } from "@/lib/petUtils";
 import { getLocalTime, getLocalToday, useAppStore } from "@/lib/store";
 import { encodeVetSyncPacket } from "@/lib/syncPacket";
-import type { ImagingModality, ImagingPhotoItem } from "@/types/pet";
+import type { ImagingDicomMeta, ImagingModality, ImagingPhotoItem } from "@/types/pet";
+
+function StoredVideo({
+  photoRef,
+  className = "max-h-[256px] w-full rounded-lg bg-black",
+}: {
+  photoRef?: string;
+  className?: string;
+}) {
+  const url = useStoredBlobUrl(photoRef);
+  if (!url) {
+    return (
+      <div className="flex h-44 w-full items-center justify-center rounded-lg bg-slate-950 text-xs text-slate-300">
+        載入超音波影片中...
+      </div>
+    );
+  }
+  return <video src={url} controls playsInline preload="metadata" className={className} />;
+}
 
 interface DraftPhotoCard {
   id: string;
   modality: ImagingModality;
   photoRef: string;
+  mediaKind?: "image" | "video" | "dicom";
+  fileName?: string;
+  mimeType?: string;
+  dicomMeta?: ImagingDicomMeta;
   title: string;
   annotation: string;
 }
@@ -114,8 +139,9 @@ export function ImagingReportsView({
   const [editAnnotation, setEditAnnotation] = useState<string>("");
   const [isComposingInline, setIsComposingInline] = useState(false);
 
-  // Fullscreen Lightbox
+  // Fullscreen Lightbox (Images) & Fullscreen Media Modal (DICOM / Video)
   const [zoomPhotoUrl, setZoomPhotoUrl] = useState<string | null>(null);
+  const [activeMediaModal, setActiveMediaModal] = useState<ImagingPhotoItem | null>(null);
 
   // Clear unread badge when Owner views Imaging Reports
   useEffect(() => {
@@ -205,18 +231,80 @@ export function ImagingReportsView({
     const added: DraftPhotoCard[] = [];
     for (const file of files) {
       try {
+        const baseTitle = file.name.replace(/\.[^.]+$/, "").trim();
+        const cleanTitle =
+          baseTitle && !/^(IMG|DSC|image|photo)[-_]?\d+$/i.test(baseTitle) ? baseTitle : "";
+
+        // 1. Check DICOM (.dcm / .dicom / DICM header)
+        const headerSlice = new Uint8Array(await file.slice(0, 136).arrayBuffer());
+        if (isDicomFile(file, headerSlice)) {
+          const buf = await file.arrayBuffer();
+          let detectedModality: ImagingModality = defaultModality;
+          let dicomMeta: ImagingDicomMeta | undefined;
+          let seriesTitle = cleanTitle;
+          try {
+            const parsed = parseDicomBuffer(buf);
+            detectedModality = parsed.mappedModality;
+            dicomMeta = parsed.meta;
+            if (parsed.meta.studyDate) setBuilderDate(parsed.meta.studyDate);
+            if (!seriesTitle && parsed.seriesDescription) seriesTitle = parsed.seriesDescription;
+          } catch {
+            // Keep file saved as DICOM even if metadata parse fails
+          }
+          const uploaded = await uploadCloudMedia(file, {
+            fileName: file.name,
+            contentType: "application/dicom",
+          });
+          const photoRef = uploaded ? uploaded.url : await saveBlobToDb(file);
+          added.push({
+            id: `img-dcm-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            modality: detectedModality,
+            photoRef,
+            mediaKind: "dicom",
+            fileName: file.name,
+            mimeType: "application/dicom",
+            dicomMeta,
+            title: seriesTitle || `${detectedModality} DICOM`,
+            annotation: "",
+          });
+          continue;
+        }
+
+        // 2. Check Ultrasound / Clinical Video (.mp4 / .mov / .webm)
+        if (file.type.startsWith("video/") || /\.(mp4|mov|webm|m4v)$/i.test(file.name)) {
+          const uploaded = await uploadCloudMedia(file, {
+            fileName: file.name,
+            contentType: file.type || "video/mp4",
+          });
+          const photoRef = uploaded ? uploaded.url : await saveBlobToDb(file);
+          added.push({
+            id: `img-vid-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            modality: defaultModality === "外觀" ? "超音波" : defaultModality === "X光" ? "超音波" : defaultModality,
+            photoRef,
+            mediaKind: "video",
+            fileName: file.name,
+            mimeType: file.type || "video/mp4",
+            title: cleanTitle || "超音波動態影片",
+            annotation: "",
+          });
+          continue;
+        }
+
+        // 3. Standard Image
         const compressed = await compressImageFile(file, 1400, 0.82);
         const photoRef = await saveImageToDb(compressed);
-        const baseTitle = file.name.replace(/\.[^.]+$/, "").trim();
         added.push({
           id: `img-ph-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           modality: defaultModality,
           photoRef,
-          title: baseTitle && !/^(IMG|DSC|image|photo)[-_]?\d+$/i.test(baseTitle) ? baseTitle : "",
+          mediaKind: "image",
+          fileName: file.name,
+          mimeType: file.type || "image/jpeg",
+          title: cleanTitle,
           annotation: "",
         });
       } catch {
-        showToast("部分圖片讀取失敗", "請改用 JPG、PNG 或 WebP。", "amber");
+        showToast("部分檔案讀取失敗", "請確認檔案格式（JPG/PNG/MP4/MOV/WebM/DCM）。", "amber");
       }
     }
     if (added.length > 0) {
@@ -260,6 +348,10 @@ export function ImagingReportsView({
         const item: ImagingPhotoItem = {
           id: d.id,
           photoRef: d.photoRef,
+          mediaKind: d.mediaKind || "image",
+          fileName: d.fileName,
+          mimeType: d.mimeType,
+          dicomMeta: d.dicomMeta,
           title: d.title.trim(),
           annotation: d.annotation.trim() || undefined,
           createdAt: nowTime,
@@ -329,7 +421,7 @@ export function ImagingReportsView({
     URL.revokeObjectURL(url);
     showToast(
       "已匯出影像報告",
-      "可用 LINE 或郵件傳給對方。"
+      "已透過程式內建雲端收件匣同步。"
     );
   };
 
@@ -465,31 +557,14 @@ export function ImagingReportsView({
                 </button>
               </>
             ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={() => openBuilderFor(today, "外觀")}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 transition shadow-hairline"
-                >
-                  <Plus className="h-4 w-4" />
-                  飼主新增影像報告
-                </button>
-                <button
-                  type="button"
-                  onClick={() => importPkgInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
-                >
-                  <Upload className="h-3.5 w-3.5 text-brand-700" />
-                  匯入院方影像檔 (.json)
-                </button>
-                <input
-                  ref={importPkgInputRef}
-                  type="file"
-                  accept="application/json,.json"
-                  onChange={handleImportPackageFile}
-                  className="hidden"
-                />
-              </>
+              <button
+                type="button"
+                onClick={() => openBuilderFor(today, "超音波")}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 transition shadow-hairline"
+              >
+                <Plus className="h-4 w-4" />
+                新增影像／影片／DICOM
+              </button>
             )}
           </div>
         </div>
@@ -677,12 +752,12 @@ export function ImagingReportsView({
                 className="inline-flex items-center gap-1.5 rounded-xl bg-brand-700 px-4 py-2.5 font-semibold text-white hover:bg-brand-800 transition shadow-hairline"
               >
                 <Camera className="h-4 w-4" />
-                選擇影像照片（支援多張）
+                選擇照片、超音波影片或 DICOM (.dcm)
               </button>
               <input
                 ref={multiPhotoInputRef}
                 type="file"
-                accept="image/*"
+                accept="image/*,video/mp4,video/quicktime,video/webm,.dcm,.dicom,application/dicom"
                 multiple
                 onChange={handleSelectPhotoFiles}
                 className="hidden"
@@ -771,21 +846,27 @@ export function ImagingReportsView({
                       </div>
                     </div>
 
-                    {/* 2. PHOTO PREVIEW */}
-                    <div
-                      className={`relative rounded-xl overflow-hidden border ${
-                        meta.darkViewerFrame
-                          ? "bg-slate-950 border-slate-800"
-                          : "bg-slate-100 border-slate-200"
-                      } flex items-center justify-center h-48`}
-                    >
-                      <StoredImage
-                        photoRef={draft.photoRef}
-                        alt={draft.title || `${draft.modality} 影像`}
-                        onClick={(url) => setZoomPhotoUrl(url)}
-                        className="max-h-48 w-full object-contain cursor-zoom-in"
-                      />
-                    </div>
+                    {/* 2. MEDIA PREVIEW (Image / Video / DICOM) */}
+                    {draft.mediaKind === "dicom" ? (
+                      <DicomViewer photoRef={draft.photoRef} fileName={draft.fileName} role={role} compact />
+                    ) : draft.mediaKind === "video" ? (
+                      <StoredVideo photoRef={draft.photoRef} className="max-h-48 w-full rounded-xl bg-black" />
+                    ) : (
+                      <div
+                        className={`relative rounded-xl overflow-hidden border ${
+                          meta.darkViewerFrame
+                            ? "bg-slate-950 border-slate-800"
+                            : "bg-slate-100 border-slate-200"
+                        } flex items-center justify-center h-48`}
+                      >
+                        <StoredImage
+                          photoRef={draft.photoRef}
+                          alt={draft.title || `${draft.modality} 影像`}
+                          onClick={(url) => setZoomPhotoUrl(url)}
+                          className="max-h-48 w-full object-contain cursor-zoom-in"
+                        />
+                      </div>
+                    )}
 
                     {/* 3. BELOW PHOTO: 註解 (Annotation) */}
                     <div className="space-y-1.5">
@@ -1208,26 +1289,57 @@ export function ImagingReportsView({
                                       )}
                                     </div>
 
-                                    {/* 2. THE PHOTO */}
+                                    {/* 2. THE MEDIA (Image / Ultrasound Video / DICOM) */}
                                     {entry.photo.photoRef ? (
-                                      <div
-                                        className={`group relative rounded-xl overflow-hidden border ${
-                                          meta.darkViewerFrame
-                                            ? "bg-slate-950 border-slate-800"
-                                            : "bg-slate-100 border-slate-200"
-                                        } flex items-center justify-center min-h-[196px] max-h-[260px]`}
-                                      >
-                                        <StoredImage
-                                          photoRef={entry.photo.photoRef}
-                                          alt={entry.photo.title || `${entry.modality} 影像`}
-                                          onClick={(url) => setZoomPhotoUrl(url)}
-                                          className="max-h-[256px] w-full object-contain cursor-zoom-in"
-                                        />
-                                        <span className="pointer-events-none absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-md bg-black/65 px-2 py-0.5 text-[10px] font-medium text-white opacity-80 group-hover:opacity-100 transition">
-                                          <ZoomIn className="h-3 w-3" />
-                                          點擊放大檢視
-                                        </span>
-                                      </div>
+                                      entry.photo.mediaKind === "dicom" ? (
+                                        <div className="space-y-1.5">
+                                          <DicomViewer
+                                            photoRef={entry.photo.photoRef}
+                                            fileName={entry.photo.fileName}
+                                            role={role}
+                                            compact
+                                          />
+                                          <button
+                                            type="button"
+                                            onClick={() => setActiveMediaModal(entry.photo)}
+                                            className="w-full inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-slate-50 py-1.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 transition"
+                                          >
+                                            <ZoomIn className="h-3.5 w-3.5 text-brand-700" />
+                                            開啟完整 DICOM 檢視器（播放／窗寬窗位）
+                                          </button>
+                                        </div>
+                                      ) : entry.photo.mediaKind === "video" ? (
+                                        <div className="space-y-1.5">
+                                          <StoredVideo photoRef={entry.photo.photoRef} />
+                                          <button
+                                            type="button"
+                                            onClick={() => setActiveMediaModal(entry.photo)}
+                                            className="w-full inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-slate-50 py-1.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 transition"
+                                          >
+                                            <ZoomIn className="h-3.5 w-3.5 text-brand-700" />
+                                            全螢幕檢視超音波影片
+                                          </button>
+                                        </div>
+                                      ) : (
+                                        <div
+                                          className={`group relative rounded-xl overflow-hidden border ${
+                                            meta.darkViewerFrame
+                                              ? "bg-slate-950 border-slate-800"
+                                              : "bg-slate-100 border-slate-200"
+                                          } flex items-center justify-center min-h-[196px] max-h-[260px]`}
+                                        >
+                                          <StoredImage
+                                            photoRef={entry.photo.photoRef}
+                                            alt={entry.photo.title || `${entry.modality} 影像`}
+                                            onClick={(url) => setZoomPhotoUrl(url)}
+                                            className="max-h-[256px] w-full object-contain cursor-zoom-in"
+                                          />
+                                          <span className="pointer-events-none absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-md bg-black/65 px-2 py-0.5 text-[10px] font-medium text-white opacity-80 group-hover:opacity-100 transition">
+                                            <ZoomIn className="h-3 w-3" />
+                                            點擊放大檢視
+                                          </span>
+                                        </div>
+                                      )
                                     ) : (
                                       <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-5 text-center space-y-2">
                                         <p className="text-xs font-medium text-slate-600">
@@ -1325,6 +1437,36 @@ export function ImagingReportsView({
       )}
 
       <PhotoLightbox url={zoomPhotoUrl} onClose={() => setZoomPhotoUrl(null)} />
+
+      <Modal
+        open={Boolean(activeMediaModal)}
+        onClose={() => setActiveMediaModal(null)}
+        maxWidthClass="max-w-3xl"
+        title={activeMediaModal?.title || "臨床影像檢視器"}
+        eyebrow={activeMediaModal?.mediaKind === "dicom" ? "DICOM Cine-Loop & Window/Level Viewer" : "Ultrasound Video Player"}
+      >
+        {activeMediaModal && (
+          <div className="space-y-3">
+            {activeMediaModal.mediaKind === "dicom" ? (
+              <DicomViewer
+                photoRef={activeMediaModal.photoRef}
+                fileName={activeMediaModal.fileName}
+                role={role}
+              />
+            ) : (
+              <StoredVideo
+                photoRef={activeMediaModal.photoRef}
+                className="max-h-[70vh] w-full rounded-xl bg-black"
+              />
+            )}
+            {activeMediaModal.annotation && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-800 whitespace-pre-line">
+                {activeMediaModal.annotation}
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

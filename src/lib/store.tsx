@@ -208,6 +208,7 @@ interface AppContextValue extends WorkspaceState {
 
   // Pet CRUD
   addPet: (pet: Omit<PetProfile, "id">) => void;
+  ensurePetRecord: (pet: Omit<PetProfile, "id"> & { id?: string }) => PetProfile;
   updatePet: (petId: string, updates: Partial<Omit<PetProfile, "id">>) => void;
   deletePet: (petId: string) => void;
 
@@ -655,6 +656,45 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }));
     setActivePetId(newPet.id);
     showToast("已建立健康檔", `${newPet.name} 已建立。`);
+  };
+
+  const ensurePetRecord = (petData: Omit<PetProfile, "id"> & { id?: string }): PetProfile => {
+    const today = getLocalToday();
+    const existing = petData.id ? currentState.pets.find((p) => p.id === petData.id) : undefined;
+    if (existing) {
+      const needsPatch =
+        (petData.ownerName && !existing.ownerName) ||
+        (petData.caseNo && !existing.caseNo) ||
+        (petData.friendCode && !existing.friendCode);
+      if (needsPatch) {
+        updatePet(existing.id, {
+          ownerName: existing.ownerName || petData.ownerName,
+          caseNo: existing.caseNo || petData.caseNo,
+          friendCode: existing.friendCode || petData.friendCode,
+        });
+      }
+      return existing;
+    }
+    const id = petData.id || `pet-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const newPet: PetProfile = sanitizePetHighRiskFactors({
+      ...petData,
+      id,
+      avatarEmoji: (petData.avatarEmoji || petData.name || "毛").slice(0, 1),
+      friendCode: petData.friendCode || generatePetFriendCode(id, petData.name),
+      weightHistory: [{ date: today, weightKg: petData.weightKg }],
+    });
+    setCurrentState((prev) => {
+      if (prev.pets.some((p) => p.id === id)) return prev;
+      return {
+        ...prev,
+        pets: [...prev.pets, newPet],
+        auditLogs: [
+          appendAudit(activeMember.name, "建立病患病歷", `${newPet.name}（病例號 ${newPet.caseNo || "未編"}・好友碼 ${newPet.friendCode}）`),
+          ...prev.auditLogs,
+        ],
+      };
+    });
+    return newPet;
   };
 
   const updatePet = (petId: string, updates: Partial<Omit<PetProfile, "id">>) => {
@@ -2267,6 +2307,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         showToast,
         dismissToast: () => setToast(null),
         addPet,
+        ensurePetRecord,
         updatePet,
         deletePet,
         addFamilyMember,

@@ -8,6 +8,21 @@ export interface ChatBinding {
   get(id: string): { fetch(request: Request): Promise<Response> };
 }
 
+export interface R2ObjectLike {
+  body: ReadableStream | ArrayBuffer | string;
+  httpMetadata?: { contentType?: string };
+  size?: number;
+}
+
+export interface R2BucketLike {
+  put(
+    key: string,
+    value: ArrayBuffer | ReadableStream | string,
+    options?: { httpMetadata?: { contentType?: string } }
+  ): Promise<unknown>;
+  get(key: string): Promise<R2ObjectLike | null>;
+}
+
 export interface WorkerEnv {
   ASSETS: { fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> };
   GEMINI_API_KEY?: string;
@@ -15,6 +30,7 @@ export interface WorkerEnv {
   BOARD_ADMIN_TOKEN?: string;
   CHAT?: ChatBinding;
   DB?: D1Database;
+  MEDIA?: R2BucketLike;
 }
 
 export { CommunityHub } from "./hub.ts";
@@ -43,6 +59,51 @@ export async function handleWorkerRequest(request: Request, env: WorkerEnv, fetc
       upstream: env.GEMINI_UPSTREAM,
       ip: clientIpFromHeaders(request.headers),
       fetchImpl,
+    });
+  }
+  if (path === "/api/cloud/media" && request.method === "POST") {
+    if (!env.MEDIA) {
+      return new Response(JSON.stringify({ error: "尚未綁定 R2 媒體儲存空間，已改用本機儲存。" }), {
+        status: 501,
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+      });
+    }
+    const contentType = request.headers.get("content-type") || "application/octet-stream";
+    const buf = await request.arrayBuffer();
+    if (buf.byteLength === 0 || buf.byteLength > 50 * 1024 * 1024) {
+      return new Response(JSON.stringify({ error: "檔案大小須介於 1B 至 50MB 之間。" }), {
+        status: 413,
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+      });
+    }
+    const key = `media-${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
+    await env.MEDIA.put(key, buf, { httpMetadata: { contentType } });
+    return new Response(
+      JSON.stringify({
+        key,
+        url: `/api/cloud/media/${key}`,
+        contentType,
+        size: buf.byteLength,
+      }),
+      { status: 200, headers: { "Content-Type": "application/json; charset=utf-8" } }
+    );
+  }
+  const mediaMatch = path.match(/^\/api\/cloud\/media\/([a-zA-Z0-9._-]+)$/);
+  if (mediaMatch && request.method === "GET") {
+    if (!env.MEDIA) {
+      return new Response(JSON.stringify({ error: "媒體儲存空間未啟用。" }), {
+        status: 404,
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+      });
+    }
+    const obj = await env.MEDIA.get(mediaMatch[1]);
+    if (!obj) return new Response("Not Found", { status: 404 });
+    return new Response(obj.body as BodyInit, {
+      status: 200,
+      headers: {
+        "Content-Type": obj.httpMetadata?.contentType || "application/octet-stream",
+        "Cache-Control": "public, max-age=31536000, immutable",
+      },
     });
   }
   if (path.startsWith("/api/cloud")) {

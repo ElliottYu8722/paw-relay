@@ -425,3 +425,76 @@ test("worker serves cloud routes without a D1 binding", async () => {
   const missing = await handleWorkerRequest(new Request("http://127.0.0.1/api/other", { method: "POST", body: "{}" }), env);
   assert.equal(missing.status, 404);
 });
+
+test("registerVet creates a clean doctor with 0 patients and pet friendCode lookup auto-resolves", async () => {
+  const store = createMemoryCloudStore({ now: NOW });
+  const regRes = await handleCloud(
+    new Request("http://127.0.0.1/api/cloud/vets", {
+      method: "POST",
+      body: JSON.stringify({ vetName: "王小明醫師", clinicName: "台北示範動物醫院" }),
+    }),
+    store,
+    NOW
+  );
+  assert.equal(regRes.status, 200);
+  const newVet = (await regRes.json()) as { vetId: string; doctorCode: string; vetName: string; clinicName: string };
+  assert.match(newVet.doctorCode, /^DR-[A-Z0-9]{4}$/);
+  assert.equal(newVet.vetName, "王小明醫師");
+
+  const patientsRes = await handleCloud(
+    new Request(`http://127.0.0.1/api/cloud/vets/${newVet.vetId}/patients`),
+    store,
+    NOW
+  );
+  const patientsBody = (await patientsRes.json()) as { patients: unknown[] };
+  assert.equal(patientsBody.patients.length, 0);
+
+  const petLookupRes = await handleCloud(
+    new Request("http://127.0.0.1/api/cloud/pets/lookup?friendCode=PAW-MCH112"),
+    store,
+    NOW
+  );
+  assert.equal(petLookupRes.status, 200);
+  const petBody = (await petLookupRes.json()) as { petId: string; petName: string; ownerName: string };
+  assert.equal(petBody.petId, "pet-mochi");
+  assert.equal(petBody.petName, "麻糬");
+  assert.equal(petBody.ownerName, "陳先生");
+});
+
+test("worker media endpoints upload and stream binary DICOM/video via R2 binding", async () => {
+  const bucket = new Map<string, { body: ArrayBuffer; contentType: string }>();
+  const env: WorkerEnv = {
+    ASSETS: { async fetch() { return new Response("ok"); } },
+    MEDIA: {
+      async put(key, value, options) {
+        bucket.set(key, {
+          body: value as ArrayBuffer,
+          contentType: options?.httpMetadata?.contentType || "application/octet-stream",
+        });
+      },
+      async get(key) {
+        const hit = bucket.get(key);
+        if (!hit) return null;
+        return { body: hit.body, httpMetadata: { contentType: hit.contentType }, size: hit.body.byteLength };
+      },
+    },
+  };
+  const payload = new Uint8Array([1, 2, 3, 4, 5]);
+  const up = await handleWorkerRequest(
+    new Request("http://127.0.0.1/api/cloud/media", {
+      method: "POST",
+      headers: { "Content-Type": "application/dicom" },
+      body: payload,
+    }),
+    env
+  );
+  assert.equal(up.status, 200);
+  const upBody = (await up.json()) as { url: string; size: number };
+  assert.equal(upBody.size, 5);
+
+  const down = await handleWorkerRequest(new Request(`http://127.0.0.1${upBody.url}`), env);
+  assert.equal(down.status, 200);
+  assert.equal(down.headers.get("content-type"), "application/dicom");
+  const bytes = new Uint8Array(await down.arrayBuffer());
+  assert.deepEqual(Array.from(bytes), [1, 2, 3, 4, 5]);
+});

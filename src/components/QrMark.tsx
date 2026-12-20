@@ -30,7 +30,7 @@ export function QrMark({
   if (!cells) {
     return (
       <div className="inline-flex max-w-[220px] items-center justify-center rounded-xl border border-slate-200 bg-slate-50 p-3 text-center text-[11px] leading-relaxed text-slate-500 shadow-hairline">
-        報告內容較多超過單張 QR 容量，請使用下方「複製同步碼」、LINE 連結或下載影像檔傳送
+        報告內容較多超過單張 QR 容量，請使用下方「複製同步碼」或程式內建雲端收件匣傳送
       </div>
     );
   }

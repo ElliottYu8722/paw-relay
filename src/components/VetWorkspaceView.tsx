@@ -73,7 +73,7 @@ import {
   resolveDefecation,
   resolveUrination,
 } from "@/lib/petUtils";
-import { decodeShare, type SharePayload } from "@/lib/share";
+import { decodeShare, encodeShare, type SharePayload } from "@/lib/share";
 import { parseVetThresholdInput } from "@/lib/breathingRate";
 import {
   listPatientDirectory,
@@ -2517,6 +2517,26 @@ export function VetWorkspaceView() {
         headerIcon={<Plus className="h-4 w-4 text-brand-700" />}
       >
         <form onSubmit={handleCreatePatient} className="space-y-3.5 text-xs">
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-dashed border-brand-300 bg-brand-50/50 px-3 py-2">
+            <span className="text-[11px] text-brand-900">簡報／Demo 展示可直接一鍵帶入示範新病患</span>
+            <button
+              type="button"
+              onClick={() =>
+                setNewPatientForm({
+                  ownerName: "張先生",
+                  petName: "豆豆",
+                  species: "dog",
+                  breed: "柴犬",
+                  ageYears: "5",
+                  weightKg: "9.6",
+                  caseNo: suggestNextCaseNo(vetClinicCode, scopedPatients.length),
+                })
+              }
+              className="shrink-0 rounded-lg bg-brand-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-brand-800 transition"
+            >
+              帶入示範新病患
+            </button>
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block font-semibold text-slate-700 mb-1">飼主姓名 *</label>
@@ -2640,6 +2660,36 @@ export function VetWorkspaceView() {
             </button>
           </div>
 
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-rose-200 bg-rose-50/40 px-3 py-2">
+            <span className="text-[11px] text-rose-900">Demo 展示：模擬掃入新病患紅燈急診碼</span>
+            <button
+              type="button"
+              onClick={() => {
+                const demoCode = encodeShare({
+                  v: 1,
+                  kind: "previsit",
+                  at: new Date().toISOString(),
+                  level: "red",
+                  pet: {
+                    name: "波波",
+                    species: "貓",
+                    sex: "male",
+                    neutered: true,
+                    ageYears: 6,
+                    weightKg: 5.2,
+                    breed: "英國短毛貓",
+                  },
+                  complaint: "突然張口呼吸、休息呼吸 52 次/分、牙齦偏淡",
+                  otherNote: "30 分鐘前開始躲在床底喘氣，已出發前往急診",
+                });
+                applyHandoffCode(demoCode);
+              }}
+              className="shrink-0 rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-700 transition"
+            >
+              載入 Demo 急診碼
+            </button>
+          </div>
+
           {decodedDjShare && (
             <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-4 space-y-3">
               <div className="flex items-start justify-between gap-2">
@@ -2743,6 +2793,29 @@ export function VetWorkspaceView() {
           {friendCodeError && (
             <p className="text-[11px] font-medium text-rose-700">{friendCodeError}</p>
           )}
+          <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-3 space-y-2">
+            <p className="text-[11px] font-semibold text-slate-600">Demo 好友碼快速帶入（點擊自動填入）：</p>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { code: "PAW-MCH112", label: "麻糬（陳先生）" },
+                { code: "PAW-ODI608", label: "歐弟（林小姐）" },
+                { code: "PAW-PUD301", label: "布丁（林小姐）" },
+              ].map((item) => (
+                <button
+                  key={item.code}
+                  type="button"
+                  onClick={() => {
+                    setPetFriendCodeInput(item.code);
+                    setFriendCodeError(null);
+                  }}
+                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:border-brand-600 hover:text-brand-800 transition"
+                >
+                  <span className="font-mono font-semibold text-brand-800 mr-1">{item.code}</span>
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
         </form>
       </Modal>
 

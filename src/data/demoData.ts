@@ -463,6 +463,27 @@ export const INITIAL_DIARIES: DiaryEntry[] = [
 
 export const INITIAL_BLOOD_TESTS: BloodTestReport[] = [
   {
+    id: "bt-pudding-1205",
+    petId: "pet-pudding",
+    date: "2026-12-05",
+    labName: "IDEXX Catalyst One + ProCyte Dx（急診快檢）",
+    sourceType: "院所上傳",
+    verifiedBy: "李妍慧醫師",
+    referenceStandard: "IDEXX",
+    sentByVet: true,
+    unreadByOwner: false,
+    clinicName: "桃園 24H 急診動物醫院",
+    vetName: "李妍慧醫師",
+    vetComment: "腎指數輕度上升，已啟動輸液並同步附當日胸腹 X 光與膀胱超音波。",
+    metrics: [
+      { code: "BUN", name: "尿素氮", category: "腎臟與電解質", value: 41, unit: "mg/dL", refLow: 16, refHigh: 36 },
+      { code: "CREA", name: "肌酸酐", category: "腎臟與電解質", value: 2.3, unit: "mg/dL", refLow: 0.8, refHigh: 2.4 },
+      { code: "SDMA", name: "對稱二甲基精胺酸", category: "腎臟與電解質", value: 16, unit: "µg/dL", refLow: 0, refHigh: 14 },
+      { code: "K", name: "鉀離子", category: "腎臟與電解質", value: 4.8, unit: "mmol/L", refLow: 3.5, refHigh: 5.8 },
+      { code: "WBC", name: "白血球", category: "血球計數", value: 14.2, unit: "K/µL", refLow: 2.87, refHigh: 17.02 },
+    ],
+  },
+  {
     id: "bt-1",
     petId: "pet-mochi",
     date: "2026-09-10",
@@ -565,12 +586,36 @@ export const INITIAL_BLOOD_TESTS: BloodTestReport[] = [
 
 export const INITIAL_VISITS: ClinicVisit[] = [
   {
+    id: "v-pudding-1205",
+    petId: "pet-pudding",
+    date: "2026-12-05",
+    clinicName: "桃園 24H 急診動物醫院",
+    vetName: "李妍慧醫師",
+    chiefComplaint: "頻繁進出貓砂盆、排尿量變少伴隨焦躁",
+    ddx: "1. Feline Idiopathic Cystitis (FIC) — 首要懷疑\n2. Urethral plug / partial obstruction (r/o)\n3. Urinary tract infection (secondary)",
+    assessmentPlan: "1. 胸腹 X 光排除顯影性結石；膀胱超音波見中度懸浮沉積物，無完全阻塞\n2. 靜脈／皮下輸液補水＋止痛放鬆處置\n3. 48 小時內密切追蹤排尿頻率與尿塊大小，7 天回診複查尿檢與腎指數",
+    rxPlan: "1. Prazosin 0.5 mg PO q12h × 5d（尿道平滑肌放鬆）\n2. Buprenorphine 0.02 mg/kg OTM q8-12h × 3d（止痛）\n3. 處方濕食＋增加飲水站",
+    clinicalNotes: "已完成急診血檢、胸腹 X 光與膀胱超音波；排尿通暢，無高血鉀風險，可返家照護並追蹤。",
+    careInstructions: "回家後請增加濕食與飲水，保持貓砂盆乾淨並減少環境壓力；每天記錄排尿次數，若超過 12 小時沒有排尿或出現哀嚎請立即回診。",
+    postVisitSummary:
+      "【布丁 12/05 看診照護重點】\n1. 今日已完成血檢與影像檢查，確認目前排尿通道暢通，精神狀態穩定。\n2. 回家後請多補充水分（濕食拌水、多放水碗），並維持貓砂盆整潔安靜。\n3. 請每天幫布丁記錄排尿次數與尿塊大小；若發現蹲很久尿不出來、精神明顯變差或吐，請立刻聯絡我們回診。",
+    costTier: "進階檢驗與影像診斷",
+    nextFollowUpDate: "2026-12-12",
+    attachments: ["12/05 急診血檢", "12/05 胸腹 X 光", "12/05 膀胱超音波"],
+    authorizedForEmergency: true,
+    sentByVet: true,
+    unreadByOwner: false,
+  },
+  {
     id: "v-1",
     petId: "pet-pudding",
     date: "2026-11-30",
     clinicName: "藝文特區暖心獸醫診所（示範）",
     vetName: "陳獸醫師",
     chiefComplaint: "右眼瞇眼、分泌物增加",
+    ddx: "1. Superficial corneal ulcer (OD)\n2. Feline herpesvirus-1 (FHV-1) keratitis r/o",
+    assessmentPlan: "1. 螢光染色陽性、IOP 正常\n2. 局部抗生素點眼＋人工淚液保護＋全程配戴頭套\n3. 12/08 回診重新染色評估上皮癒合",
+    rxPlan: "1. Tobramycin 0.3% eye drops OD q8h × 7d\n2. Hyaluronate 0.1% eye drops OD q6-8h（與前藥間隔 5-10 分鐘）",
     clinicalNotes: "院所記載：右眼表層角膜螢光染色呈陽性，眼壓正常，開立點眼照護處方並配戴伊莉莎白頭套。",
     careInstructions: "每日早晚點右眼（OD）眼藥水兩次，兩種眼藥水請間隔 5–10 分鐘；全程戴頭套避免抓揉眼睛。",
     postVisitSummary:

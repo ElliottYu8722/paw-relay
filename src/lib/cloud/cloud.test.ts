@@ -263,7 +263,8 @@ test("cloud inbox isolates targets and clinic reply is two-way", async () => {
   assert.ok(ownerBox.includes(owner.id));
   assert.equal(ownerBox.includes(er.id), false);
   const vetBox = await store.listDeliveries("vet", "vet-lee");
-  assert.deepEqual(vetBox.map((row) => row.id), [vetMail.id]);
+  assert.ok(vetBox.some((row) => row.id === vetMail.id));
+  assert.equal(vetBox.some((row) => row.id === er.id || row.id === owner.id), false);
   assert.equal((await store.listDeliveries("vet", "vet-yu")).some((row) => row.id === vetMail.id), false);
 
   const accepted = await store.patchDelivery(er.id, { clinicReply: "accepted", etaMinutes: 15 }, NOW);

@@ -50,8 +50,10 @@ import { TriageView } from "@/components/TriageView";
 import { VetWorkspaceView } from "@/components/VetWorkspaceView";
 import { getStoredGeminiKey, setStoredGeminiKey } from "@/lib/ai/smartClient";
 import { listPatients } from "@/lib/cloud/client";
+import { DEMO_CLINIC_LOGINS } from "@/lib/cloud/seed";
 import { useCloudSession } from "@/lib/cloud/session";
 import { DEMO_MODE_ENABLED } from "@/lib/config";
+import { loggedInRoleChrome } from "@/lib/roleLock";
 import { computeHighRiskFactors, inferSpeciesFromBreed } from "@/lib/petUtils";
 import { OwnerTab, useAppStore } from "@/lib/store";
 import { applyTheme, THEME_KEY, ThemeChoice } from "@/lib/theme";
@@ -377,6 +379,14 @@ export function AppShell() {
   const visiblePets =
     session.role === "vet" ? (linkedPetIds ? pets.filter((pet) => linkedPetIds.includes(pet.id)) : []) : pets;
   const showWorkspace = session.ready && Boolean(session.role) && !session.gateOpen;
+  const roleChrome = session.role
+    ? loggedInRoleChrome({
+        role: session.role,
+        vetName: session.vet?.vetName,
+        doctorCode: session.vet?.doctorCode,
+        clinicName: DEMO_CLINIC_LOGINS.find((clinic) => clinic.id === session.clinicId)?.name,
+      })
+    : null;
 
   return (
     <div className="app-shell min-h-screen flex flex-col bg-slate-50">
@@ -422,57 +432,38 @@ export function AppShell() {
 
           {/* Right Controls */}
           <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-            <div className="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200/70">
-              <button
-                onClick={() => session.loginOwner(false)}
-                className={`relative rounded-md px-2.5 sm:px-3 py-1.5 text-xs font-semibold transition ${
-                  session.role === "owner" && !session.gateOpen
-                    ? "bg-white text-slate-950 shadow-hairline"
-                    : "text-slate-500 hover:text-slate-900"
-                }`}
-              >
-                飼主
-                {unreadOwnerCount > 0 && session.role === "owner" && (
-                  <span className="ml-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
-                    {unreadOwnerCount}
-                  </span>
-                )}
-              </button>
-              <button
-                onClick={() => (session.vet ? session.loginVet(session.vet, false) : session.openGate())}
-                className={`rounded-md px-2.5 sm:px-3 py-1.5 text-xs font-semibold transition inline-flex items-center gap-1 ${
-                  session.role === "vet" && !session.gateOpen
-                    ? "bg-slate-950 text-white shadow-hairline"
-                    : "text-slate-500 hover:text-slate-900"
-                }`}
-              >
-                <Stethoscope className="h-3.5 w-3.5" strokeWidth={1.75} />
-                個人獸醫師
-              </button>
-              <button
-                onClick={() => (session.clinicId ? session.loginClinic(session.clinicId, false) : session.openGate())}
-                className={`rounded-md px-2.5 sm:px-3 py-1.5 text-xs font-semibold transition inline-flex items-center gap-1 ${
-                  session.role === "clinic" && !session.gateOpen
-                    ? "bg-rose-700 text-white shadow-hairline"
-                    : "text-slate-500 hover:text-slate-900"
-                }`}
-              >
-                <Building2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                診所急診
-              </button>
-            </div>
-            {session.role && (
-              <button
-                type="button"
-                onClick={() => {
-                  logout();
-                  session.logout();
-                }}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                切換身分
-              </button>
+            {showWorkspace && roleChrome && (
+              <>
+                <span
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
+                    session.role === "vet"
+                      ? "bg-slate-950 text-white"
+                      : session.role === "clinic"
+                      ? "bg-rose-700 text-white"
+                      : "border border-brand-200 bg-brand-50 text-brand-800"
+                  }`}
+                >
+                  {session.role === "vet" ? <Stethoscope className="h-3.5 w-3.5" strokeWidth={1.75} /> : null}
+                  {session.role === "clinic" ? <Building2 className="h-3.5 w-3.5" strokeWidth={1.75} /> : null}
+                  {roleChrome.badge}
+                  {session.role === "owner" && unreadOwnerCount > 0 && (
+                    <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
+                      {unreadOwnerCount}
+                    </span>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    logout();
+                    session.logout();
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
+                >
+                  <LogOut className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  {roleChrome.logoutLabel}
+                </button>
+              </>
             )}
 
             <button

@@ -10,6 +10,24 @@ export interface PatientDirectoryFields {
   friendCode?: string;
 }
 
+/** A cloud link that belongs to one vet. Other vets at the same clinic are excluded. */
+export interface VetPatientScopeLink {
+  vetId: string;
+  petId: string;
+  petName: string;
+  ownerName: string;
+  caseNo: string;
+  species?: string;
+  breed?: string;
+  friendCode?: string;
+}
+
+export interface ScopedVetPatient extends PatientDirectoryFields {
+  species?: string;
+  breed?: string;
+  hasLocalChart: boolean;
+}
+
 export const FRIEND_CODE_NOT_FOUND = "找不到符合的毛孩好友碼";
 
 export function filterPatientDirectory<T extends PatientDirectoryFields>(
@@ -45,6 +63,32 @@ export function listPatientDirectory<T extends PatientDirectoryFields>(
   sort: PatientSortKey
 ): T[] {
   return sortPatientDirectory(filterPatientDirectory(pets, query), sort);
+}
+
+/**
+ * The vet directory is the logged-in doctor's cloud links only.
+ * Owner name and case number come from that link, not from another vet's local chart.
+ */
+export function scopePatientsToVet<T extends PatientDirectoryFields & { species?: string; breed?: string }>(
+  localPets: T[],
+  links: VetPatientScopeLink[],
+  vetId: string
+): ScopedVetPatient[] {
+  return links
+    .filter((link) => link.vetId === vetId)
+    .map((link) => {
+      const local = localPets.find((pet) => pet.id === link.petId);
+      return {
+        id: link.petId,
+        name: link.petName || local?.name || "",
+        ownerName: link.ownerName,
+        caseNo: link.caseNo,
+        friendCode: link.friendCode || local?.friendCode,
+        species: link.species || local?.species,
+        breed: link.breed || local?.breed,
+        hasLocalChart: Boolean(local),
+      };
+    });
 }
 
 /**

@@ -44,7 +44,8 @@ import { QrMark } from "@/components/QrMark";
 import { StoolScoreArt } from "@/components/ScoreArt";
 import { StoredImage } from "@/components/StoredImage";
 import { generateSmartPostVisitSummary } from "@/lib/ai/smartClient";
-import { createDelivery } from "@/lib/cloud/client";
+import { createDelivery, listPatients } from "@/lib/cloud/client";
+import { useCloudPoll } from "@/lib/cloud/useCloudPoll";
 import { useCloudSession } from "@/lib/cloud/session";
 import { saveImageToDb } from "@/lib/imageDb";
 import { compressImageFile } from "@/lib/imageUtils";
@@ -67,6 +68,7 @@ import { parseVetThresholdInput } from "@/lib/breathingRate";
 import {
   listPatientDirectory,
   lookupPetByFriendCode,
+  scopePatientsToVet,
   type PatientSortKey,
 } from "@/lib/patientDirectory";
 import { getLocalToday, useAppStore } from "@/lib/store";
@@ -127,7 +129,7 @@ const PATIENT_SORTS: { id: PatientSortKey; label: string }[] = [
   { id: "caseNo", label: "病例號" },
 ];
 
-function speciesLabel(species: string) {
+function speciesLabel(species?: string) {
   switch (species) {
     case "cat":
       return "貓";
@@ -216,10 +218,20 @@ export function VetWorkspaceView() {
   const [patientSort, setPatientSort] = useState<PatientSortKey>("ownerName");
   const [identityOpen, setIdentityOpen] = useState(false);
 
-  const directoryRows = useMemo(
-    () => listPatientDirectory(pets, patientQuery, patientSort),
-    [pets, patientQuery, patientSort]
+  const cloudPatients = useCloudPoll(
+    Boolean(cloudSession.vet?.vetId),
+    cloudSession.vet?.vetId || "none",
+    () => listPatients(cloudSession.vet?.vetId || "")
   );
+  const scopedPatients = useMemo(
+    () => scopePatientsToVet(pets, cloudPatients.data ?? [], cloudSession.vet?.vetId || ""),
+    [pets, cloudPatients.data, cloudSession.vet?.vetId]
+  );
+  const directoryRows = useMemo(
+    () => listPatientDirectory(scopedPatients, patientQuery, patientSort),
+    [scopedPatients, patientQuery, patientSort]
+  );
+  const chartPatient = scopedPatients.find((pet) => pet.id === activePet?.id) ?? null;
   const showingChart = chartOpen && Boolean(activePet);
 
   const openPatientChart = (petId: string) => {
@@ -402,7 +414,7 @@ export function VetWorkspaceView() {
     const cleanCode = petFriendCodeInput.trim().toUpperCase();
     if (!cleanCode) return;
 
-    const lookup = lookupPetByFriendCode(pets, cleanCode);
+    const lookup = lookupPetByFriendCode(scopedPatients, cleanCode);
     if (!lookup.pet) {
       const message = lookup.error || "找不到符合的毛孩好友碼";
       setFriendCodeError(message);
@@ -803,11 +815,16 @@ export function VetWorkspaceView() {
               </button>
             ))}
           </div>
+          {cloudPatients.error && (
+            <p className="text-xs text-rose-700">{cloudPatients.error}</p>
+          )}
           {directoryRows.length === 0 ? (
             <p className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-8 text-center text-xs text-slate-500">
-              {pets.length === 0
-                ? "目前沒有病患。可先以 Demo 體驗載入示範病歷。"
-                : "沒有符合的病患。請改用飼主姓名、動物名稱或病例號再搜尋。"}
+              {cloudPatients.data
+                ? patientQuery.trim()
+                  ? "沒有符合的病患。請改用飼主姓名、動物名稱或病例號再搜尋。"
+                  : "這位醫師還沒有綁定病患。"
+                : "正在讀取這位醫師的病患。"}
             </p>
           ) : (
             <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden">
@@ -862,13 +879,13 @@ export function VetWorkspaceView() {
                   ({activePet.ageYears} 歲 / {activePet.weightKg} kg)
                 </span>
                 <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700">
-                  {activePet.caseNo || "未編病例號"}
+                  {chartPatient?.caseNo || activePet.caseNo || "未編病例號"}
                 </span>
                 <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700">
                   {activePet.friendCode || generatePetFriendCode(activePet.id, activePet.name)}
                 </span>
               </h3>
-              <p className="text-xs text-slate-500 mt-1">飼主 {activePet.ownerName || "未登記"}</p>
+              <p className="text-xs text-slate-500 mt-1">飼主 {chartPatient?.ownerName || activePet.ownerName || "未登記"}</p>
               </>
             ) : (
               <p className="text-sm text-slate-500 mt-0.5">尚未選擇病患。</p>

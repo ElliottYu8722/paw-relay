@@ -91,7 +91,7 @@ const DIARY_TAG_OPTIONS = [
   "用藥反應",
 ];
 
-export function DiaryAndLabsView() {
+export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "records" }) {
   const {
     activePet,
     diaries,
@@ -103,7 +103,6 @@ export function DiaryAndLabsView() {
     addDiaryEntry,
     updateDiaryEntry,
     deleteDiaryEntry,
-    addDiaryMessage,
     addBloodTest,
     updateBloodTest,
     deleteBloodTest,
@@ -112,11 +111,15 @@ export function DiaryAndLabsView() {
     showToast,
   } = useAppStore();
 
-  const [subTab, setSubTab] = useState<SubTab>("diary");
+  const [subTab, setSubTab] = useState<SubTab>(mode === "records" ? "blood" : "diary");
+  const effectiveSubTab: SubTab =
+    mode === "diary"
+      ? "diary"
+      : mode === "records" && (subTab === "diary" || subTab === "imaging")
+      ? "blood"
+      : subTab;
   const [activeTagFilter, setActiveTagFilter] = useState<string>("全部");
   const [selectedDiaryId, setSelectedDiaryId] = useState<string | null>(null);
-  const [replyText, setReplyText] = useState("");
-  const [isComposingReply, setIsComposingReply] = useState(false);
   const [showDailyTrends, setShowDailyTrends] = useState(false);
   const diaryNoteRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -197,11 +200,11 @@ export function DiaryAndLabsView() {
   );
 
   useEffect(() => {
-    if ((subTab === "blood" && unreadBloodCount > 0) || (subTab === "visits" && unreadVisitCount > 0)) {
+    if ((effectiveSubTab === "blood" && unreadBloodCount > 0) || (effectiveSubTab === "visits" && unreadVisitCount > 0)) {
       const id = setTimeout(() => markOwnerItemsRead(), 1200);
       return () => clearTimeout(id);
     }
-  }, [subTab, unreadBloodCount, unreadVisitCount, markOwnerItemsRead]);
+  }, [effectiveSubTab, unreadBloodCount, unreadVisitCount, markOwnerItemsRead]);
 
   const petDiaries = useMemo(
     () => (activePet ? diaries.filter((d) => d.petId === activePet.id) : []),
@@ -420,12 +423,6 @@ export function DiaryAndLabsView() {
     }
     setShowDiaryForm(false);
     setEditingDiaryId(null);
-  };
-
-  const handleSendMessage = () => {
-    if (!currentDiary || !replyText.trim()) return;
-    addDiaryMessage(currentDiary.id, replyText);
-    setReplyText("");
   };
 
   // === OWNER BLOOD TEST FLOWS (1. Photo/PDF OCR, 2. Manual IDEXX Input ignoring empty fields!) ===
@@ -675,40 +672,52 @@ export function DiaryAndLabsView() {
     [activeLabCatFilter]
   );
 
-  return (
-    <div className="space-y-5 animate-fade">
-      {/* Sub Tabs with Unread Badges from Vet */}
-      <div className="inline-grid grid-cols-2 sm:grid-cols-4 w-full sm:w-auto gap-1 rounded-xl bg-slate-200/70 p-1">
-        {[
+  const visibleSubTabs =
+    mode === "diary"
+      ? []
+      : mode === "records"
+      ? [
+          { id: "blood" as const, label: "IDEXX 血檢", badge: unreadBloodCount, icon: Activity },
+          { id: "visits" as const, label: "就診＆診後摘要", badge: unreadVisitCount, icon: ClipboardList },
+        ]
+      : [
           { id: "diary" as const, label: "健康日記", badge: 0, icon: Calendar },
           { id: "blood" as const, label: "IDEXX 血檢", badge: unreadBloodCount, icon: Activity },
           { id: "imaging" as const, label: "影像報告", badge: unreadImagingCount, icon: FolderOpen },
           { id: "visits" as const, label: "就診＆診後摘要", badge: unreadVisitCount, icon: ClipboardList },
-        ].map((item) => {
-          const Icon = item.icon;
-          const active = subTab === item.id;
-          return (
-            <button
-              key={item.id}
-              onClick={() => setSubTab(item.id)}
-              className={`relative flex items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
-                active ? "bg-white text-slate-950 shadow-hairline" : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-              <span>{item.label}</span>
-              {item.badge > 0 && (
-                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
-                  {item.badge}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
+        ];
+
+  return (
+    <div className="space-y-5 animate-fade">
+      {/* Sub Tabs with Unread Badges from Vet */}
+      {visibleSubTabs.length > 0 && (
+        <div className="inline-flex flex-wrap gap-1 rounded-xl bg-slate-200/70 p-1">
+          {visibleSubTabs.map((item) => {
+            const Icon = item.icon;
+            const active = effectiveSubTab === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => setSubTab(item.id)}
+                className={`relative flex items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+                  active ? "bg-white text-slate-950 shadow-hairline" : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                <span>{item.label}</span>
+                {item.badge > 0 && (
+                  <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* === TAB 1: HEALTH DIARY (with Fecal Score 1–7, Urine CC optional, Weight & BCS 1–9) === */}
-      {subTab === "diary" && (
+      {effectiveSubTab === "diary" && (
         <div className="space-y-5">
           <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-3.5">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1449,72 +1458,6 @@ export function DiaryAndLabsView() {
                   </div>
                 )
               )}
-
-              {/* IME-Safe Two-Way Clinic Comments */}
-              <div className="pt-4 border-t border-slate-100 space-y-3">
-                <p className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
-                  <MessageSquare className="h-3.5 w-3.5 text-brand-700" strokeWidth={1.75} />
-                  醫病雙向留言紀錄（獸醫師端可即時檢視並回覆）
-                </p>
-
-                <div className="space-y-2">
-                  {currentDiary.messages.length === 0 && (
-                    <p className="text-xs text-slate-400">尚無留言紀錄。</p>
-                  )}
-                  {currentDiary.messages.map((m) => (
-                    <div
-                      key={m.id}
-                      className={`rounded-xl p-3.5 text-xs ${
-                        m.senderRole === "owner"
-                          ? "bg-slate-50 border border-slate-200/70 text-slate-800 ml-4"
-                          : "bg-brand-50/60 border border-brand-200/70 text-slate-900 mr-4"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between mb-1">
-                        <span className="font-semibold flex items-center gap-1.5">
-                          {m.senderName}
-                          {m.senderRole !== "owner" && (
-                            <span className="rounded bg-brand-700 px-1.5 py-0.5 text-[9px] font-medium text-white">
-                              院所端
-                            </span>
-                          )}
-                        </span>
-                        <span className="text-[10px] text-slate-400 tabular-nums">{m.timestamp}</span>
-                      </div>
-                      <p className="leading-relaxed text-slate-700">{m.content}</p>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="flex gap-2">
-                  <input
-                    value={replyText}
-                    onChange={(e) => setReplyText(e.target.value)}
-                    onCompositionStart={() => setIsComposingReply(true)}
-                    onCompositionEnd={() => setIsComposingReply(false)}
-                    onKeyDown={(e) => {
-                      if (
-                        e.key === "Enter" &&
-                        !isComposingReply &&
-                        !e.nativeEvent.isComposing &&
-                        e.keyCode !== 229
-                      ) {
-                        e.preventDefault();
-                        handleSendMessage();
-                      }
-                    }}
-                    placeholder="輸入留言內容（支援注音選字，按 Enter 或點擊送出）..."
-                    className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs focus:border-brand-700 focus:bg-white focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleSendMessage}
-                    className="rounded-lg bg-slate-900 px-3.5 py-2 text-white hover:bg-slate-800 transition"
-                  >
-                    <Send className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
             </section>
           ) : (
             <div className="rounded-2xl bg-white p-10 text-center space-y-1.5 border border-slate-200/80">
@@ -1526,7 +1469,7 @@ export function DiaryAndLabsView() {
       )}
 
       {/* === TAB 2: IDEXX BLOOD TEST TRACKER (Normal & Abnormal Shaded Ranges + 2 Owner Buttons + Vet Push) === */}
-      {subTab === "blood" && (
+      {effectiveSubTab === "blood" && (
         <div className="space-y-5">
           <DisclaimerBanner compact label="IDEXX Catalyst / ProCyte 參考區間整理・實際判讀以原檢驗獸醫師說明為準" />
 
@@ -1954,7 +1897,7 @@ export function DiaryAndLabsView() {
       )}
 
       {/* === TAB 3: CLINIC VISITS & VET-PUSHED POST-VISIT SUMMARIES === */}
-      {subTab === "visits" && (
+      {effectiveSubTab === "visits" && (
         <div className="space-y-4">
           <DisclaimerBanner compact label="就診紀錄與獸醫師傳送之診後白話摘要" />
 
@@ -2161,7 +2104,7 @@ export function DiaryAndLabsView() {
       )}
 
       {/* === TAB 4: IMAGING REPORTS (CT / MRI / X光 / 超音波 / 外觀) === */}
-      {subTab === "imaging" && <ImagingReportsView role="owner" />}
+      {effectiveSubTab === "imaging" && <ImagingReportsView role="owner" />}
 
       {/* Modals */}
       <Modal

@@ -290,6 +290,9 @@ export function BreathingCounter({
           <p className="text-xs text-slate-600">
             {breathStateLabel(state)}・{durationSec} 秒・點了 {taps} 次
           </p>
+          <p className="text-[11px] font-medium text-brand-800">
+            已自動帶入下方「呼吸次數」欄位，可直接修改數值或點「新增紀錄」儲存。
+          </p>
           {alertText && (
             <p role="status" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-950">
               {alertText}

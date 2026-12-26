@@ -70,6 +70,7 @@ const REALTIME_CHANNEL_NAME = "paw_relay_realtime_v1";
 export type AppMode = "owner" | "vet";
 export type OwnerTab =
   | "triage"
+  | "records"
   | "diary"
   | "imaging"
   | "meds"
@@ -590,7 +591,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const res = importVetSyncCode(syncParam);
     if (res.ok) {
       setMode("owner");
-      setOwnerTab(res.hasImaging ? "imaging" : "diary");
+      setOwnerTab(res.hasImaging ? "imaging" : "records");
       const cleanUrl = `${window.location.pathname}${window.location.hash}`;
       window.history.replaceState({}, "", cleanUrl);
     }

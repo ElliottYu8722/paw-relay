@@ -1,21 +1,23 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
   Building2,
   Check,
+  ChevronDown,
+  ChevronRight,
   Copy,
   Handshake,
   Link2,
   MessageCircle,
-  RefreshCw,
-  Send,
+  QrCode,
   ShieldCheck,
   Stethoscope,
   Trash2,
   UserCheck,
+  UserPlus,
 } from "lucide-react";
 import { DisclaimerBanner } from "@/components/DisclaimerBanner";
 import { MedicalChatView } from "@/components/MedicalChatView";
@@ -65,6 +67,9 @@ export function ConnectAndChatView() {
 
   const [subTab, setSubTab] = useState<"friends" | "board">("friends");
   const [copiedFriendCode, setCopiedFriendCode] = useState(false);
+  const [showPetQr, setShowPetQr] = useState(false);
+  const [expandedDoctorIds, setExpandedDoctorIds] = useState<Record<string, boolean>>({});
+  const autoConnectedKeysRef = useRef<Set<string>>(new Set());
 
   const [doctorCodeInput, setDoctorCodeInput] = useState("");
   const [lookup, setLookup] = useState<VetLookup | null>(null);
@@ -104,6 +109,68 @@ export function ConnectAndChatView() {
   const inbox = useCloudPoll(Boolean(activePet) && subTab === "friends", activePet?.id || "none", () =>
     listDeliveries("owner", activePet?.id || "")
   );
+
+  // Auto-connect any vet who has already sent a message/report to this pet so the owner never has to add them again
+  useEffect(() => {
+    if (!activePet || !inbox.data || inbox.data.length === 0) return;
+    const currentPetFriendCode =
+      activePet.friendCode || generatePetFriendCode(activePet.id, activePet.name);
+
+    for (const del of inbox.data) {
+      if (del.senderRole !== "vet") continue;
+      const payload = (del.payload && typeof del.payload === "object" ? del.payload : {}) as {
+        vetId?: string;
+        vetName?: string;
+        clinicName?: string;
+      };
+      const senderName = (payload.vetName || del.senderName || "").trim();
+      const matchedDemo = DEMO_VET_LOGINS.find(
+        (v) =>
+          (payload.vetId && v.vetId === payload.vetId) ||
+          (senderName && (v.vetName === senderName || senderName.includes(v.vetName)))
+      );
+      const resolvedVetId = payload.vetId || matchedDemo?.vetId || `vet-auto-${senderName || del.id}`;
+      const resolvedVetName = matchedDemo?.vetName || senderName || "主治獸醫師";
+      const resolvedClinicName = payload.clinicName || matchedDemo?.clinicName || "連線動物醫院";
+      const resolvedDoctorCode = matchedDemo?.doctorCode || "CLOUD-AUTO";
+
+      const alreadyLinked = petConnections.some(
+        (conn) =>
+          (conn.vetId && conn.vetId === resolvedVetId) ||
+          (conn.doctorCode && resolvedDoctorCode !== "CLOUD-AUTO" && conn.doctorCode === resolvedDoctorCode) ||
+          conn.vetName === resolvedVetName
+      );
+      const dedupeKey = `${activePet.id}:${resolvedVetId}:${resolvedVetName}`;
+      if (alreadyLinked || autoConnectedKeysRef.current.has(dedupeKey)) continue;
+
+      autoConnectedKeysRef.current.add(dedupeKey);
+      addFriendConnection({
+        petId: activePet.id,
+        petName: activePet.name,
+        petFriendCode: currentPetFriendCode,
+        clinicCode: resolvedDoctorCode,
+        doctorCode: resolvedDoctorCode,
+        vetId: resolvedVetId,
+        clinicName: resolvedClinicName,
+        vetName: resolvedVetName,
+        clinicPhone: matchedDemo?.clinicPhone,
+        status: "connected",
+        initiatedBy: "vet",
+        permissions: {
+          shareHandover: true,
+          shareLabs: true,
+          shareImaging: true,
+          shareMeds: true,
+          shareDiary: true,
+          sharePrevention: true,
+        },
+      });
+    }
+  }, [activePet, inbox.data, petConnections, addFriendConnection]);
+
+  const toggleDoctorExpanded = (connId: string) => {
+    setExpandedDoctorIds((prev) => ({ ...prev, [connId]: !prev[connId] }));
+  };
 
   if (!activePet) {
     return <NoPetOnboarding contextTitle="醫病加好友、診後摘要接收與社群交流" />;
@@ -286,81 +353,58 @@ export function ConnectAndChatView() {
         </button>
       </div>
 
-      {/* === TAB 1: VET <-> OWNER FRIEND BINDING & PORTABLE SYNC === */}
+      {/* === TAB 1: VET <-> OWNER FRIEND BINDING & PER-DOCTOR COLLAPSIBLE CHATS === */}
       {subTab === "friends" && (
         <div className="space-y-5">
-          {/* Pet's Exclusive Friend Card & QR Code */}
-          <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline">
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-5">
-              <div className="space-y-2 max-w-xl">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-700">
-                  Vet-Owner Two-Way Friend Code
-                </p>
-                <h2 className="text-lg font-semibold text-slate-950">
-                  {activePet.name} 的專屬醫病好友碼
+          {/* 1. Top: Add Doctor Friend (+ Compact Pet Friend Code / QR Toggle) */}
+          <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-4 text-xs">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-950 flex items-center gap-1.5">
+                  <UserPlus className="h-4 w-4 text-brand-700" />
+                  加入獸醫師好友
                 </h2>
-                <p className="text-xs text-slate-500 leading-relaxed">
-                  看診時出示此好友碼或 QR Code 給獸醫師，加為好友後獸醫師即可直接將<strong>就診紀錄、診後白話摘要、IDEXX 血檢報告與預防針紀錄</strong>一鍵傳送至您的手機！
+                <p className="text-slate-500 mt-0.5">
+                  輸入獸醫師代碼即可綁定；若獸醫師已主動傳訊給您，系統會自動連線並歸類在下方清單，不需重複加好友。
                 </p>
-
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <span className="rounded-xl bg-slate-950 px-4 py-2 font-mono text-sm font-bold tracking-wider text-white">
-                    {petFriendCode}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleCopyPetCode}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 transition"
-                  >
-                    {copiedFriendCode ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                    {copiedFriendCode ? "已複製好友碼" : "複製好友碼"}
-                  </button>
-                </div>
               </div>
-
-              <div className="shrink-0 self-center sm:self-auto">
-                <QrMark text={petFriendCode} sizeClass="h-32 w-32" label="毛孩好友碼 QR" />
-              </div>
-            </div>
-          </section>
-
-          {/* LINE-Style Two-Way Medical Chat (Text / Photo / Video / Voice / Report Cards) */}
-          <MedicalChatView
-            role="owner"
-            petId={activePet.id}
-            petName={activePet.name}
-            ownerName={activeMember.name}
-            vetId={petConnections[0]?.vetId}
-            vetName={petConnections[0]?.vetName}
-            clinicName={petConnections[0]?.clinicName}
-            onOpenImaging={() => setOwnerTab("imaging")}
-            onOpenRecords={() => setOwnerTab("diary")}
-          />
-
-          <section className="rounded-2xl bg-white border border-slate-200/80 p-4 shadow-hairline space-y-2 text-xs">
-            <p className="font-semibold text-slate-700">備用同步碼匯入（選用）</p>
-            <div className="flex flex-col sm:flex-row gap-2">
-              <input
-                value={syncCodeInput}
-                onChange={(e) => setSyncCodeInput(e.target.value)}
-                placeholder="若對方改傳 PAWSYNC1 文字碼，可貼在這裡"
-                className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 font-mono text-xs"
-              />
               <button
                 type="button"
-                onClick={handleImportSyncPacket}
-                disabled={!syncCodeInput.trim()}
-                className="shrink-0 inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 font-semibold text-slate-800 disabled:opacity-40"
+                onClick={() => setShowPetQr((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 transition"
               >
-                <Link2 className="h-3.5 w-3.5" />
-                貼上文字碼
+                <QrCode className="h-3.5 w-3.5 text-brand-700" />
+                {showPetQr ? "收合毛孩好友碼" : `出示 ${activePet.name} 好友碼`}
               </button>
             </div>
-          </section>
 
-          <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-4 text-xs">
-            <h3 className="text-sm font-semibold text-slate-950">獸醫師代碼（例如 DR-7K3P）</h3>
-            <p className="text-slate-500">輸入個人醫師代碼後，會先顯示醫院名稱與醫師姓名。確認後才綁定，同一間醫院的醫師各自管理自己的病患。</p>
+            {showPetQr && (
+              <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                <div className="space-y-2">
+                  <p className="font-semibold text-slate-900">{activePet.name} 的專屬醫病好友碼</p>
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    看診時出示給獸醫師掃描或輸入，即可直接同步就診摘要、血檢與影像報告。
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-lg bg-slate-950 px-3 py-1.5 font-mono text-xs font-bold tracking-wider text-white">
+                      {petFriendCode}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleCopyPetCode}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-50 transition"
+                    >
+                      {copiedFriendCode ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                      {copiedFriendCode ? "已複製" : "複製好友碼"}
+                    </button>
+                  </div>
+                </div>
+                <div className="shrink-0 self-center sm:self-auto">
+                  <QrMark text={petFriendCode} sizeClass="h-28 w-28" label="毛孩好友碼 QR" />
+                </div>
+              </div>
+            )}
+
             <form onSubmit={handleLookupDoctor} className="flex flex-col sm:flex-row gap-2">
               <input
                 value={doctorCodeInput}
@@ -369,10 +413,10 @@ export function ConnectAndChatView() {
                   setLookup(null);
                   setLookupError(null);
                 }}
-                placeholder="獸醫師代碼（例如 DR-7K3P）"
-                className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono uppercase"
+                placeholder="輸入獸醫師代碼（例如 DR-7K3P）"
+                className="flex-1 box-border rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono uppercase focus:bg-white focus:border-brand-700 focus:outline-none"
               />
-              <button type="submit" className="rounded-lg bg-slate-900 px-4 py-2 font-semibold text-white">
+              <button type="submit" className="rounded-lg bg-slate-900 px-4 py-2 font-semibold text-white hover:bg-slate-800 transition">
                 查詢醫師
               </button>
             </form>
@@ -391,21 +435,26 @@ export function ConnectAndChatView() {
                 </button>
               </div>
             )}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
               {DEMO_VET_LOGINS.map((vet) => {
-                const already = petConnections.some((row) => row.doctorCode === vet.doctorCode || row.vetId === vet.vetId);
+                const already = petConnections.some(
+                  (row) => row.doctorCode === vet.doctorCode || row.vetId === vet.vetId
+                );
                 return (
-                  <div key={vet.doctorCode} className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
-                    <p className="font-mono text-[10px] font-semibold text-brand-800">{vet.doctorCode}</p>
-                    <p className="font-semibold text-slate-950">{vet.clinicName}</p>
-                    <p className="text-[11px] text-slate-500">{vet.vetName}</p>
+                  <div key={vet.doctorCode} className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-mono text-[10px] font-semibold text-brand-800">{vet.doctorCode}</p>
+                      <p className="font-semibold text-slate-950 truncate">{vet.vetName}</p>
+                      <p className="text-[11px] text-slate-500 truncate">{vet.clinicName}</p>
+                    </div>
                     <button
                       type="button"
                       disabled={already || binding}
                       onClick={() => void bindVet(vet)}
-                      className="w-full rounded-lg border border-slate-300 bg-white py-1.5 text-[11px] font-semibold disabled:bg-emerald-50 disabled:text-emerald-800"
+                      className="shrink-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold disabled:border-emerald-200 disabled:bg-emerald-50 disabled:text-emerald-800"
                     >
-                      {already ? "已綁定這位醫師" : "用這個代碼綁定"}
+                      {already ? "已連線" : "加好友"}
                     </button>
                   </div>
                 );
@@ -413,89 +462,163 @@ export function ConnectAndChatView() {
             </div>
           </section>
 
-          {/* Connected Clinics & Granular Authorization Toggles */}
-          <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-4 text-xs">
-            <div className="flex items-center justify-between">
+          {/* 2. Per-Doctor Collapsible List (Chat + Permissions inside each doctor) */}
+          <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-slate-950 flex items-center gap-2">
                 <UserCheck className="h-4 w-4 text-brand-700" />
-                {activePet.name} 已綁定之獸醫師／院所好友與資料授權
+                {activePet.name} 的獸醫師清單（依醫師分類・共 {petConnections.length} 位）
               </h3>
-              <span className="text-[11px] text-slate-400">可隨時細部開關授權範圍</span>
+              <span className="text-[11px] text-slate-400">點選醫師展開對話窗與資料授權</span>
             </div>
 
             {petConnections.length === 0 ? (
               <div className="rounded-xl bg-slate-50 border border-slate-200/70 p-8 text-center text-slate-500">
-                尚未綁定獸醫師。請輸入獸醫師代碼，例如 DR-7K3P。
+                尚未連線任何獸醫師。請於上方輸入獸醫師代碼，或待獸醫師主動傳送訊息後自動建立連線。
               </div>
             ) : (
               <div className="space-y-3">
-                {petConnections.map((conn) => (
-                  <div
-                    key={conn.id}
-                    className="rounded-xl border border-slate-200/90 bg-slate-50/40 p-4 space-y-3"
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="flex items-start gap-2.5">
-                        <div className="h-9 w-9 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
-                          <Building2 className="h-4 w-4" />
-                        </div>
-                        <div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <h4 className="text-sm font-semibold text-slate-950">{conn.clinicName}</h4>
-                            <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
-                              <Stethoscope className="h-2.5 w-2.5 inline mr-0.5" />
-                              好友連線中
-                            </span>
-                          </div>
-                          <p className="text-[11px] text-slate-500 mt-0.5">
-                            主治：{conn.vetName} ・ 醫師代碼：{conn.doctorCode || conn.clinicCode} ・ 綁定於 {conn.connectedAt}
-                          </p>
-                        </div>
-                      </div>
+                {petConnections.map((conn) => {
+                  const isExpanded = Boolean(expandedDoctorIds[conn.id]);
+                  const doctorMsgCount = (inbox.data || []).filter((d) => {
+                    const p = (d.payload && typeof d.payload === "object" ? d.payload : {}) as { vetId?: string };
+                    if (p.vetId && conn.vetId) return p.vetId === conn.vetId;
+                    return d.senderName === conn.vetName || d.senderName.includes(conn.vetName);
+                  }).length;
+
+                  return (
+                    <div
+                      key={conn.id}
+                      className="rounded-xl border border-slate-200/90 bg-slate-50/40 overflow-hidden"
+                    >
                       <button
                         type="button"
-                        onClick={() => removeFriendConnection(conn.id)}
-                        className="rounded-lg p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50"
-                        title="解除好友綁定"
+                        onClick={() => toggleDoctorExpanded(conn.id)}
+                        className="w-full box-border px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 transition"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="h-9 w-9 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
+                            <Building2 className="h-4 w-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h4 className="text-sm font-semibold text-slate-950">{conn.vetName}</h4>
+                              <span className="text-xs text-slate-500">{conn.clinicName}</span>
+                              <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                                <Stethoscope className="h-2.5 w-2.5 inline mr-0.5" />
+                                {conn.initiatedBy === "vet" ? "醫師已連線" : "好友連線中"}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                              代碼：{conn.doctorCode || conn.clinicCode} ・ 綁定於 {conn.connectedAt}
+                              {doctorMsgCount > 0 ? ` ・ ${doctorMsgCount} 則雲端紀錄` : ""}
+                            </p>
+                          </div>
+                        </div>
+                        <span className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700">
+                          {isExpanded ? (
+                            <>
+                              收合 <ChevronDown className="h-3.5 w-3.5" />
+                            </>
+                          ) : (
+                            <>
+                              展開對話與授權 <ChevronRight className="h-3.5 w-3.5" />
+                            </>
+                          )}
+                        </span>
                       </button>
-                    </div>
 
-                    <div className="flex flex-wrap gap-2 pt-1">
-                      {(
-                        [
-                          { k: "shareHandover", label: "急診交接單" },
-                          { k: "shareLabs", label: "IDEXX 血檢" },
-                          { k: "shareImaging", label: "影像報告" },
-                          { k: "shareMeds", label: "處方用藥" },
-                          { k: "shareDiary", label: "日記與便尿紀錄" },
-                          { k: "sharePrevention", label: "預防針與寄生蟲" },
-                        ] as const
-                      ).map((perm) => {
-                        const on = conn.permissions[perm.k] ?? true;
-                        return (
-                          <button
-                            key={perm.k}
-                            type="button"
-                            onClick={() => handleTogglePermission(conn, perm.k)}
-                            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
-                              on
-                                ? "border-brand-700 bg-brand-50 text-brand-900"
-                                : "border-slate-200 bg-white text-slate-400"
-                            }`}
-                          >
-                            {on && <ShieldCheck className="h-3 w-3 text-brand-700" />}
-                            {perm.label}：{on ? "已授權" : "未授權"}
-                          </button>
-                        );
-                      })}
+                      {isExpanded && (
+                        <div className="border-t border-slate-200/80 bg-white p-4 space-y-4">
+                          <MedicalChatView
+                            role="owner"
+                            petId={activePet.id}
+                            petName={activePet.name}
+                            ownerName={activeMember.name}
+                            vetId={conn.vetId}
+                            vetName={conn.vetName}
+                            clinicName={conn.clinicName}
+                            onOpenImaging={() => setOwnerTab("imaging")}
+                            onOpenRecords={() => setOwnerTab("records")}
+                          />
+
+                          <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-3.5 space-y-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-semibold text-slate-800">
+                                授權給 {conn.vetName} 查閱的資料範圍
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => removeFriendConnection(conn.id)}
+                                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
+                                title="解除好友綁定"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                解除綁定
+                              </button>
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              {(
+                                [
+                                  { k: "shareHandover", label: "急診交接單" },
+                                  { k: "shareLabs", label: "IDEXX 血檢" },
+                                  { k: "shareImaging", label: "影像報告" },
+                                  { k: "shareMeds", label: "處方用藥" },
+                                  { k: "shareDiary", label: "日記與便尿紀錄" },
+                                  { k: "sharePrevention", label: "預防針與寄生蟲" },
+                                ] as const
+                              ).map((perm) => {
+                                const on = conn.permissions[perm.k] ?? true;
+                                return (
+                                  <button
+                                    key={perm.k}
+                                    type="button"
+                                    onClick={() => handleTogglePermission(conn, perm.k)}
+                                    className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                                      on
+                                        ? "border-brand-700 bg-brand-50 text-brand-900"
+                                        : "border-slate-200 bg-white text-slate-400"
+                                    }`}
+                                  >
+                                    {on && <ShieldCheck className="h-3 w-3 text-brand-700" />}
+                                    {perm.label}：{on ? "已授權" : "未授權"}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        </div>
+                      )}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>
+
+          {/* 3. Collapsed Optional Backup Sync Code at the Bottom */}
+          <details className="rounded-2xl bg-white border border-slate-200/80 p-4 shadow-hairline text-xs">
+            <summary className="cursor-pointer font-semibold text-slate-600 hover:text-slate-900">
+              備用同步碼匯入（選用・若對方改傳 PAWSYNC1 文字碼）
+            </summary>
+            <div className="mt-3 flex flex-col sm:flex-row gap-2">
+              <input
+                value={syncCodeInput}
+                onChange={(e) => setSyncCodeInput(e.target.value)}
+                placeholder="貼上 PAWSYNC1 文字碼"
+                className="flex-1 box-border rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 font-mono text-xs"
+              />
+              <button
+                type="button"
+                onClick={handleImportSyncPacket}
+                disabled={!syncCodeInput.trim()}
+                className="shrink-0 inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 font-semibold text-slate-800 disabled:opacity-40"
+              >
+                <Link2 className="h-3.5 w-3.5" />
+                匯入同步碼
+              </button>
+            </div>
+          </details>
         </div>
       )}
 

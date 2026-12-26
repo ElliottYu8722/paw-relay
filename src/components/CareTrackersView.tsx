@@ -267,21 +267,16 @@ export function CareTrackersView() {
     durationSec: 30 | 60;
   }) => {
     if (!activeTracker || !respKey) return;
-    const today = getLocalToday();
-    const time = getLocalTime();
-    addTrackerEntry({
-      trackerId: activeTracker.id,
-      petId: activePet.id,
-      date: today,
-      time,
-      timestamp: `${today} ${time}`,
-      entryType: "metric",
-      values: { [respKey]: reading.bpm },
-      breathState: reading.state,
-      durationSec: reading.durationSec,
-      contextNote: breathStateLabel(reading.state),
-      note: `${reading.tapCount} 次／${reading.durationSec} 秒`,
-    });
+    setManualBreathState(reading.state);
+    setMetricInputValues((prev) => ({
+      ...prev,
+      [respKey]: String(reading.bpm),
+    }));
+    setMetricNote(`${reading.tapCount} 次／${reading.durationSec} 秒`);
+    showToast(
+      `已自動帶入每分鐘 ${reading.bpm} 次`,
+      "可直接手動修改數值，體重與量測條件皆為選填，確認後點「新增紀錄」儲存。"
+    );
   };
 
   const openCreateBuilder = () => {
@@ -464,7 +459,7 @@ export function CareTrackersView() {
       entryType: "metric",
       values: numericMap,
       breathState: loggedResp ? manualBreathState : undefined,
-      contextNote: metricContext.trim() || (loggedResp ? breathStateLabel(manualBreathState) : undefined),
+      contextNote: metricContext.trim() || undefined,
       note: metricNote.trim() || undefined,
     });
     setMetricInputValues({});
@@ -847,6 +842,83 @@ export function CareTrackersView() {
                 <BreathingCounter threshold={activePet.restingRrAlertBpm} onSave={saveBreathReading} />
               )}
 
+              <div className="space-y-2.5 pt-3 border-t border-slate-100 text-xs">
+                {isRespMetric && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] text-slate-500">量測狀態</span>
+                    {(["asleep", "awake_rest"] as const).map((option) => (
+                      <button
+                        key={option}
+                        type="button"
+                        onClick={() => setManualBreathState(option)}
+                        className={`rounded-lg border px-2.5 py-1 font-semibold ${
+                          manualBreathState === option
+                            ? "bg-slate-900 text-white border-slate-900"
+                            : "bg-white text-slate-700 border-slate-200"
+                        }`}
+                      >
+                        {breathStateLabel(option)}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {activeTracker.metricDefs.map((def) => {
+                    const isOptionalSecondary =
+                      (isRespMetric && def.key !== respKey) ||
+                      def.unit.toLowerCase() === "kg";
+                    return (
+                      <div key={def.key}>
+                        <label className="block text-[11px] text-slate-500 mb-1">
+                          {def.label} ({def.unit})
+                          {isOptionalSecondary && (
+                            <span className="ml-1 text-slate-400">（選填）</span>
+                          )}
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={metricInputValues[def.key] || ""}
+                          onChange={(e) =>
+                            setMetricInputValues((prev) => ({ ...prev, [def.key]: e.target.value }))
+                          }
+                          placeholder={
+                            isOptionalSecondary
+                              ? `選填（${def.unit}）`
+                              : isRespMetric && def.key === respKey
+                              ? `量完自動帶入，可手動修改（${def.unit}）`
+                              : `輸入 ${def.unit}`
+                          }
+                          className="w-full box-border rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 tabular-nums focus:bg-white focus:border-brand-700 focus:outline-none"
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    value={metricContext}
+                    onChange={(e) => setMetricContext(e.target.value)}
+                    placeholder="量測條件（選填，例：餐前、熟睡中、游標卡尺）"
+                    className="box-border rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
+                  />
+                  <div className="flex gap-2">
+                    <input
+                      value={metricNote}
+                      onChange={(e) => setMetricNote(e.target.value)}
+                      placeholder="補充備註（選填）"
+                      className="flex-1 box-border rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
+                    />
+                    <button
+                      onClick={handleLogMetric}
+                      className="shrink-0 rounded-lg bg-slate-900 px-4 py-2 font-semibold text-white hover:bg-slate-800"
+                    >
+                      新增紀錄
+                    </button>
+                  </div>
+                </div>
+              </div>
+
               {isRespMetric ? (
                 <BreathingTrendChart
                   rows={breathRows}
@@ -903,72 +975,9 @@ export function CareTrackersView() {
                 </div>
               ) : (
                 <p className="text-xs text-slate-400 text-center py-6">
-                  尚無「{activeMetricDef?.label}」數值紀錄，請於下方新增。
+                  尚無「{activeMetricDef?.label}」數值紀錄，請於上方新增。
                 </p>
               )}
-
-              <div className="space-y-2.5 pt-3 border-t border-slate-100 text-xs">
-                {isRespMetric && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11px] text-slate-500">手動補登狀態</span>
-                    {(["asleep", "awake_rest"] as const).map((option) => (
-                      <button
-                        key={option}
-                        type="button"
-                        onClick={() => setManualBreathState(option)}
-                        className={`rounded-lg border px-2.5 py-1 font-semibold ${
-                          manualBreathState === option
-                            ? "bg-slate-900 text-white border-slate-900"
-                            : "bg-white text-slate-700 border-slate-200"
-                        }`}
-                      >
-                        {breathStateLabel(option)}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  {activeTracker.metricDefs.map((def) => (
-                    <div key={def.key}>
-                      <label className="block text-[11px] text-slate-500 mb-1">
-                        {def.label} ({def.unit})
-                      </label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        value={metricInputValues[def.key] || ""}
-                        onChange={(e) =>
-                          setMetricInputValues((prev) => ({ ...prev, [def.key]: e.target.value }))
-                        }
-                        placeholder={`輸入 ${def.unit}`}
-                        className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 tabular-nums focus:bg-white focus:border-brand-700 focus:outline-none"
-                      />
-                    </div>
-                  ))}
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <input
-                    value={metricContext}
-                    onChange={(e) => setMetricContext(e.target.value)}
-                    placeholder="量測條件（選填，例：餐前、熟睡中、游標卡尺）"
-                    className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
-                  />
-                  <div className="flex gap-2">
-                    <input
-                      value={metricNote}
-                      onChange={(e) => setMetricNote(e.target.value)}
-                      placeholder="補充備註（選填）"
-                      className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
-                    />
-                    <button
-                      onClick={handleLogMetric}
-                      className="shrink-0 rounded-lg bg-slate-900 px-4 py-2 font-semibold text-white hover:bg-slate-800"
-                    >
-                      新增紀錄
-                    </button>
-                  </div>
-                </div>
-              </div>
 
               {metricEntriesAsc.length > 0 && (
                 <div className="divide-y divide-slate-100 rounded-xl border border-slate-200/80 overflow-hidden text-xs">

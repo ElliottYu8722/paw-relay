@@ -6,6 +6,7 @@ import {
   BookOpenCheck,
   Check,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   ClipboardCheck,
   Copy,
@@ -54,7 +55,9 @@ import {
   listDeliveries,
   listPatients,
   lookupPetByFriendCodeCloud,
+  patchDelivery,
 } from "@/lib/cloud/client";
+import type { Delivery } from "@/lib/cloud/types";
 import { useCloudPoll } from "@/lib/cloud/useCloudPoll";
 import { useCloudSession } from "@/lib/cloud/session";
 import { saveImageToDb } from "@/lib/imageDb";
@@ -257,6 +260,23 @@ export function VetWorkspaceView() {
   const [patientQuery, setPatientQuery] = useState("");
   const [patientSort, setPatientSort] = useState<PatientSortKey>("ownerName");
   const [identityOpen, setIdentityOpen] = useState(false);
+  const [inboxFilter, setInboxFilter] = useState<"unread" | "read">("unread");
+  const [markingReadId, setMarkingReadId] = useState<string | null>(null);
+  const [localReadIds, setLocalReadIds] = useState<Record<string, boolean>>(() => {
+    if (typeof localStorage === "undefined") return {};
+    try {
+      const saved = localStorage.getItem("paw_relay_vet_read_deliveries_v1");
+      if (saved) {
+        const parsed = JSON.parse(saved) as Record<string, boolean>;
+        if (parsed && typeof parsed === "object") return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return {};
+  });
+  const [expandedDiaryDates, setExpandedDiaryDates] = useState<Record<string, boolean>>({});
+  const [showVetPrevForm, setShowVetPrevForm] = useState(false);
 
   const cloudPatients = useCloudPoll(
     Boolean(cloudSession.vet?.vetId),
@@ -279,31 +299,54 @@ export function VetWorkspaceView() {
   const chartPatient = scopedPatients.find((pet) => pet.id === activePet?.id) ?? null;
   const showingChart = chartOpen && Boolean(activePet);
 
-  const openPatientChart = (petId: string) => {
+  const openPatientChart = (
+    petId: string,
+    initialTab: VetCaseTab = "friends_overview",
+    fallback?: { petName?: string; ownerName?: string }
+  ) => {
     const linked = scopedPatients.find((p) => p.id === petId);
-    if (linked && !pets.some((p) => p.id === petId)) {
-      const normalizedSpecies = linked.species === "dog" ? "dog" : "cat";
-      ensurePetRecord({
-        id: linked.id,
-        name: linked.name || "未命名毛孩",
-        ownerName: linked.ownerName || "未登記",
-        caseNo: linked.caseNo,
-        friendCode: linked.friendCode,
-        species: normalizedSpecies,
-        breed: linked.breed || (normalizedSpecies === "cat" ? "米克斯貓" : "米克斯犬"),
-        ageYears: 3,
-        weightKg: normalizedSpecies === "cat" ? 4.5 : 8,
-        sex: "male",
-        neutered: true,
-        chronicConditions: [],
-        allergies: [],
-        highRiskFactors: [],
-        primaryClinic: vetClinicName,
-        avatarEmoji: (linked.name || "毛").slice(0, 1),
-      });
+    if (!pets.some((p) => p.id === petId)) {
+      if (linked) {
+        const normalizedSpecies = linked.species === "dog" ? "dog" : "cat";
+        ensurePetRecord({
+          id: linked.id,
+          name: linked.name || "未命名毛孩",
+          ownerName: linked.ownerName || "未登記",
+          caseNo: linked.caseNo,
+          friendCode: linked.friendCode,
+          species: normalizedSpecies,
+          breed: linked.breed || (normalizedSpecies === "cat" ? "米克斯貓" : "米克斯犬"),
+          ageYears: 3,
+          weightKg: normalizedSpecies === "cat" ? 4.5 : 8,
+          sex: "male",
+          neutered: true,
+          chronicConditions: [],
+          allergies: [],
+          highRiskFactors: [],
+          primaryClinic: vetClinicName,
+          avatarEmoji: (linked.name || "毛").slice(0, 1),
+        });
+      } else if (fallback?.petName) {
+        ensurePetRecord({
+          id: petId,
+          name: fallback.petName,
+          ownerName: fallback.ownerName || "未登記",
+          species: "cat",
+          breed: "米克斯貓",
+          ageYears: 3,
+          weightKg: 4.5,
+          sex: "male",
+          neutered: true,
+          chronicConditions: [],
+          allergies: [],
+          highRiskFactors: [],
+          primaryClinic: vetClinicName,
+          avatarEmoji: fallback.petName.slice(0, 1),
+        });
+      }
     }
     setActivePetId(petId);
-    setCaseTab("friends_overview");
+    setCaseTab(initialTab);
     setChartOpen(true);
   };
 
@@ -1064,7 +1107,41 @@ export function VetWorkspaceView() {
     setVetPrevNote("");
   };
 
-  const unreadInboxCount = (vetInbox.data || []).filter((d) => !d.readAt).length;
+  const isDeliveryRead = (d: Delivery) => Boolean(d.readAt || localReadIds[d.id]);
+  const unreadDeliveries = (vetInbox.data || []).filter((d) => !isDeliveryRead(d));
+  const readDeliveries = (vetInbox.data || []).filter((d) => isDeliveryRead(d));
+  const unreadInboxCount = unreadDeliveries.length;
+
+  const handleMarkDeliveryRead = async (delivery: Delivery) => {
+    setMarkingReadId(delivery.id);
+    const nextLocal = { ...localReadIds, [delivery.id]: true };
+    setLocalReadIds(nextLocal);
+    try {
+      localStorage.setItem("paw_relay_vet_read_deliveries_v1", JSON.stringify(nextLocal));
+    } catch {
+      // ignore
+    }
+    try {
+      await patchDelivery(delivery.id, { read: true });
+      await vetInbox.refresh();
+    } catch {
+      // keep local read state even if cloud patch fails offline
+    } finally {
+      setMarkingReadId(null);
+    }
+  };
+
+  const diaryGroupsByDate = useMemo(() => {
+    const groups = new Map<string, typeof petDiaries>();
+    for (const entry of petDiaries) {
+      const list = groups.get(entry.date) || [];
+      list.push(entry);
+      groups.set(entry.date, list);
+    }
+    return Array.from(groups.entries())
+      .sort(([a], [b]) => b.localeCompare(a))
+      .map(([date, entries]) => ({ date, entries }));
+  }, [petDiaries]);
 
   return (
     <div className="space-y-5 animate-fade pb-12">
@@ -1301,11 +1378,57 @@ export function VetWorkspaceView() {
 
           {homeTab === "inbox" && (
             <section className="rounded-2xl bg-white border border-slate-200/90 p-5 shadow-hairline space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold text-slate-950">醫病對話與急診訊息（傳給 {vetDoctorName}）</h3>
-                {vetInbox.error && <span className="text-xs text-rose-700">{vetInbox.error}</span>}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-950">
+                    醫病對話與急診訊息（傳給 {vetDoctorName}）
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    {inboxFilter === "unread"
+                      ? "點擊任一通知即可直接進入該病患的醫病對話窗；看完可點「已看過」歸檔。"
+                      : "這裡顯示已按過「已看過」的通知，點選仍可直接進入該病患的醫病對話窗。"}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  {vetInbox.error && <span className="text-xs text-rose-700">{vetInbox.error}</span>}
+                  {inboxFilter === "unread" ? (
+                    <button
+                      type="button"
+                      onClick={() => setInboxFilter("read")}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition"
+                    >
+                      <Check className="h-3.5 w-3.5 text-brand-700" />
+                      已看過 ({readDeliveries.length})
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setInboxFilter("unread")}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 transition"
+                    >
+                      返回新通知 ({unreadDeliveries.length})
+                    </button>
+                  )}
+                </div>
               </div>
-              <DeliveryList deliveries={vetInbox.data || []} audience="vet" />
+              <DeliveryList
+                deliveries={inboxFilter === "unread" ? unreadDeliveries : readDeliveries}
+                audience="vet"
+                isArchiveView={inboxFilter === "read"}
+                markingReadId={markingReadId}
+                onOpenChat={(delivery) =>
+                  openPatientChart(delivery.petId, "chat", {
+                    petName: delivery.petName,
+                    ownerName: delivery.ownerName,
+                  })
+                }
+                onMarkRead={inboxFilter === "unread" ? (delivery) => void handleMarkDeliveryRead(delivery) : undefined}
+                emptyMessage={
+                  inboxFilter === "unread"
+                    ? "目前沒有未讀的新通知。可點右上角「已看過」查閱歷史通知。"
+                    : "目前沒有已看過的通知紀錄。"
+                }
+              />
             </section>
           )}
         </div>
@@ -2027,240 +2150,279 @@ export function VetWorkspaceView() {
           />
         )}
 
-        {/* === TAB 5: VET PUSHES VACCINE/PARASITE RECORD & TWO-WAY DIARY REPLY === */}
+        {/* === TAB 5: VET PUSHES VACCINE/PARASITE RECORD & DATE-GROUPED DIARY REVIEW === */}
         {caseTab === "prevention_diary" && (
           <div className="space-y-5 text-xs animate-fade">
             {activePet && (
-              <form
-                onSubmit={handleVetPushPrevention}
-                className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3"
-              >
-                <p className="font-semibold text-slate-900 flex items-center gap-1.5">
-                  <Shield className="h-4 w-4 text-brand-700" />
-                  為 {activePet.name} 登錄並傳送「預防針／內外寄生蟲驅蟲紀錄」至飼主護照（目前共{" "}
-                  {petPreventions.length} 筆）
-                </p>
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
-                  <select
-                    value={vetPrevKind}
-                    onChange={(e) => setVetPrevKind(e.target.value as PreventionKind)}
-                    className="rounded-lg border border-slate-200 bg-white p-2 font-medium"
-                  >
-                    <option value="vaccine">預防針／核心疫苗</option>
-                    <option value="heartworm">心絲蟲預防</option>
-                    <option value="flea">跳蚤／壁蝨（體外）</option>
-                    <option value="deworm">腸道驅蟲（體內）</option>
-                  </select>
-                  <input
-                    required
-                    value={vetPrevLabel}
-                    onChange={(e) => setVetPrevLabel(e.target.value)}
-                    placeholder="疫苗／驅蟲藥名稱 *"
-                    className="sm:col-span-2 rounded-lg border border-slate-200 bg-white p-2"
-                  />
-                  <input
-                    value={vetPrevBatch}
-                    onChange={(e) => setVetPrevBatch(e.target.value)}
-                    placeholder="廠牌批號（選填）"
-                    className="rounded-lg border border-slate-200 bg-white p-2"
-                  />
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
-                  <input
-                    type="date"
-                    value={vetPrevDateGiven}
-                    onChange={(e) => setVetPrevDateGiven(e.target.value)}
-                    title="施打日期"
-                    className="rounded-lg border border-slate-200 bg-white p-2 tabular-nums"
-                  />
-                  <input
-                    type="date"
-                    value={vetPrevNextDue}
-                    onChange={(e) => setVetPrevNextDue(e.target.value)}
-                    title="下次到期日"
-                    className="rounded-lg border border-slate-200 bg-white p-2 tabular-nums"
-                  />
-                  <input
-                    value={vetPrevNote}
-                    onChange={(e) => setVetPrevNote(e.target.value)}
-                    placeholder="施打部位或院所備註"
-                    className="rounded-lg border border-slate-200 bg-white p-2"
-                  />
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-semibold text-slate-900 flex items-center gap-1.5">
+                    <Shield className="h-4 w-4 text-brand-700" />
+                    {activePet.name} 預防針／內外寄生蟲驅蟲紀錄（目前共 {petPreventions.length} 筆）
+                  </p>
                   <button
-                    type="submit"
-                    className="inline-flex items-center justify-center gap-1 rounded-lg bg-slate-900 px-3 py-2 font-semibold text-white hover:bg-slate-800"
+                    type="button"
+                    onClick={() => setShowVetPrevForm((v) => !v)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800 transition"
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    登錄並傳送飼主
+                    {showVetPrevForm ? "收合登錄表單" : "新增預防針／驅蟲紀錄"}
                   </button>
                 </div>
-              </form>
+
+                {showVetPrevForm && (
+                  <form onSubmit={handleVetPushPrevention} className="space-y-3 pt-2 border-t border-slate-200/70">
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                      <select
+                        value={vetPrevKind}
+                        onChange={(e) => setVetPrevKind(e.target.value as PreventionKind)}
+                        className="rounded-lg border border-slate-200 bg-white p-2 font-medium"
+                      >
+                        <option value="vaccine">預防針／核心疫苗</option>
+                        <option value="heartworm">心絲蟲預防</option>
+                        <option value="flea">跳蚤／壁蝨（體外）</option>
+                        <option value="deworm">腸道驅蟲（體內）</option>
+                      </select>
+                      <input
+                        required
+                        value={vetPrevLabel}
+                        onChange={(e) => setVetPrevLabel(e.target.value)}
+                        placeholder="疫苗／驅蟲藥名稱 *"
+                        className="sm:col-span-2 rounded-lg border border-slate-200 bg-white p-2"
+                      />
+                      <input
+                        value={vetPrevBatch}
+                        onChange={(e) => setVetPrevBatch(e.target.value)}
+                        placeholder="廠牌批號（選填）"
+                        className="rounded-lg border border-slate-200 bg-white p-2"
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                      <input
+                        type="date"
+                        value={vetPrevDateGiven}
+                        onChange={(e) => setVetPrevDateGiven(e.target.value)}
+                        title="施打日期"
+                        className="rounded-lg border border-slate-200 bg-white p-2 tabular-nums"
+                      />
+                      <input
+                        type="date"
+                        value={vetPrevNextDue}
+                        onChange={(e) => setVetPrevNextDue(e.target.value)}
+                        title="下次到期日"
+                        className="rounded-lg border border-slate-200 bg-white p-2 tabular-nums"
+                      />
+                      <input
+                        value={vetPrevNote}
+                        onChange={(e) => setVetPrevNote(e.target.value)}
+                        placeholder="施打部位或院所備註"
+                        className="rounded-lg border border-slate-200 bg-white p-2"
+                      />
+                      <button
+                        type="submit"
+                        className="inline-flex items-center justify-center gap-1 rounded-lg bg-brand-700 px-3 py-2 font-semibold text-white hover:bg-brand-800"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        登錄並傳送飼主
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
             )}
 
-            {/* Two-Way Diary Review (Showing Fecal Score 1-7 & Urine CC!) */}
+            {/* Date-Grouped Collapsible Diary Review */}
             <div className="space-y-3">
-              <h4 className="font-semibold text-slate-900">
-                飼主居家健康日記（含 Fecal Score 1–7 ＆ 尿量 cc）與雙向回覆
-              </h4>
-              {petDiaries.length === 0 ? (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="font-semibold text-slate-900">
+                    飼主居家健康日記（依日期收合・共 {diaryGroupsByDate.length} 天 / {petDiaries.length} 筆）
+                  </h4>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    點擊日期展開當日觀察細節；如需回覆飼主，請直接點「前往醫病對話」。
+                  </p>
+                </div>
+                {diaryGroupsByDate.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const allOpen = diaryGroupsByDate.every((g) => expandedDiaryDates[g.date]);
+                      const next: Record<string, boolean> = {};
+                      if (!allOpen) {
+                        for (const g of diaryGroupsByDate) next[g.date] = true;
+                      }
+                      setExpandedDiaryDates(next);
+                    }}
+                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    {diaryGroupsByDate.every((g) => expandedDiaryDates[g.date]) ? "全部收合" : "全部展開"}
+                  </button>
+                )}
+              </div>
+
+              {diaryGroupsByDate.length === 0 ? (
                 <p className="text-slate-400 py-4 text-center">尚無飼主日記紀錄。</p>
               ) : (
-                petDiaries.slice(0, 5).map((d) => {
-                  const urination = resolveUrination(d);
-                  const defecation = resolveDefecation(d);
-                  return (
-                    <div
-                      key={d.id}
-                      className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-4 space-y-3"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-semibold text-slate-950 tabular-nums">
-                          {d.date} {d.time ? `· ${d.time}` : ""}
-                        </span>
-                        <span className="text-[11px] text-slate-500">
-                          精神：{d.mood}｜食慾：{d.appetite}｜飲水：{d.waterIntake}
-                        </span>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <div
-                          className={`rounded-lg border px-3 py-2 ${
-                            urination.isAbnormal
-                              ? "bg-amber-50/70 border-amber-200/80"
-                              : "bg-white border-slate-200/80"
-                          }`}
-                        >
-                          <div className="flex items-center justify-between">
-                            <span className="text-[10px] text-slate-400">排尿觀察</span>
-                            {urination.volumeMl !== undefined && (
-                              <span className="font-semibold text-blue-700 tabular-nums">
-                                尿量 {urination.volumeMl} cc
-                              </span>
-                            )}
-                          </div>
-                          <span
-                            className={`font-semibold ${
-                              urination.isAbnormal ? "text-amber-900" : "text-slate-900"
-                            }`}
-                          >
-                            {urination.status}
-                          </span>
-                          {urination.note && (
-                            <span className="text-[11px] text-slate-600 ml-1.5">
-                              — {urination.note}
-                            </span>
-                          )}
-                        </div>
-
-                        <div
-                          className={`rounded-lg border px-3 py-2 flex items-center gap-2.5 ${
-                            defecation.isAbnormal
-                              ? "bg-amber-50/70 border-amber-200/80"
-                              : "bg-white border-slate-200/80"
-                          }`}
-                        >
-                          {defecation.fecalScore && (
-                            <StoolScoreArt score={defecation.fecalScore} className="h-9 w-9" />
-                          )}
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center justify-between">
-                              <span className="text-[10px] text-slate-400">排便觀察</span>
-                              {defecation.fecalScore !== undefined && (
-                                <span className="font-semibold text-brand-800 tabular-nums">
-                                  Fecal Score {defecation.fecalScore}/7
-                                </span>
-                              )}
-                            </div>
-                            <span
-                              className={`font-semibold ${
-                                defecation.isAbnormal ? "text-amber-900" : "text-slate-900"
-                              }`}
-                            >
-                              {defecation.status}
-                            </span>
-                            {defecation.note && (
-                              <span className="text-[11px] text-slate-600 ml-1.5">
-                                — {defecation.note}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      {d.summary.trim() && (
-                        <p className="text-slate-700 leading-relaxed whitespace-pre-line">
-                          {d.summary}
-                        </p>
-                      )}
-                      {d.photoRef && (
-                        <StoredImage
-                          photoRef={d.photoRef}
-                          alt="日記照片"
-                          className="h-24 w-24 rounded-lg object-cover border border-slate-200"
-                        />
-                      )}
-                      {d.messages.length > 0 && (
-                        <div className="space-y-1.5 pt-2 border-t border-slate-200/70">
-                          {d.messages.map((m) => (
-                            <div
-                              key={m.id}
-                              className={`rounded-lg px-3 py-2 ${
-                                m.senderRole === "owner"
-                                  ? "bg-white border border-slate-200/70"
-                                  : "bg-brand-50 border border-brand-200/70"
-                              }`}
-                            >
-                              <span className="font-semibold text-slate-900 mr-1.5">
-                                {m.senderName} ({m.timestamp}):
-                              </span>
-                              <span className="text-slate-700">{m.content}</span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                      <div className="flex gap-2">
-                        <input
-                          value={vetReplyDrafts[d.id] || ""}
-                          onChange={(e) =>
-                            setVetReplyDrafts((prev) => ({ ...prev, [d.id]: e.target.value }))
-                          }
-                          onCompositionStart={() => setComposingDiaryId(d.id)}
-                          onCompositionEnd={() => setComposingDiaryId(null)}
-                          onKeyDown={(e) => {
-                            if (
-                              e.key === "Enter" &&
-                              composingDiaryId !== d.id &&
-                              !e.nativeEvent.isComposing &&
-                              e.keyCode !== 229
-                            ) {
-                              e.preventDefault();
-                              const txt = (vetReplyDrafts[d.id] || "").trim();
-                              if (txt) {
-                                addDiaryMessage(d.id, txt, "vet");
-                                setVetReplyDrafts((prev) => ({ ...prev, [d.id]: "" }));
-                              }
-                            }
-                          }}
-                          placeholder="以「執業獸醫師」身分回覆此則日記（即時同步至飼主端）..."
-                          className="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs focus:border-brand-700 focus:outline-none"
-                        />
+                <div className="space-y-2.5">
+                  {diaryGroupsByDate.map(({ date, entries }) => {
+                    const isOpen = Boolean(expandedDiaryDates[date]);
+                    const hasAbnormal = entries.some(
+                      (e) => resolveUrination(e).isAbnormal || resolveDefecation(e).isAbnormal
+                    );
+                    const latestEntry = entries[0];
+                    return (
+                      <div
+                        key={date}
+                        className="rounded-xl border border-slate-200/90 bg-white overflow-hidden"
+                      >
                         <button
                           type="button"
-                          onClick={() => {
-                            const txt = (vetReplyDrafts[d.id] || "").trim();
-                            if (!txt) return;
-                            addDiaryMessage(d.id, txt, "vet");
-                            setVetReplyDrafts((prev) => ({ ...prev, [d.id]: "" }));
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg bg-brand-700 px-3.5 py-2 font-semibold text-white hover:bg-brand-800"
+                          onClick={() =>
+                            setExpandedDiaryDates((prev) => ({ ...prev, [date]: !prev[date] }))
+                          }
+                          className="w-full box-border px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-left bg-slate-50/60 hover:bg-slate-100/70 transition"
                         >
-                          <MessageSquare className="h-3.5 w-3.5" />
-                          回覆飼主
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-semibold text-slate-950 tabular-nums">{date}</span>
+                            <span className="rounded-md bg-slate-200/80 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                              {entries.length} 筆
+                            </span>
+                            {hasAbnormal && (
+                              <span className="rounded-md bg-amber-100 border border-amber-200 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
+                                含排尿／排便異常
+                              </span>
+                            )}
+                            {latestEntry && (
+                              <span className="text-[11px] text-slate-500">
+                                精神：{latestEntry.mood}｜食慾：{latestEntry.appetite}｜飲水：{latestEntry.waterIntake}
+                              </span>
+                            )}
+                          </div>
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600">
+                            {isOpen ? (
+                              <>
+                                收合 <ChevronDown className="h-3.5 w-3.5" />
+                              </>
+                            ) : (
+                              <>
+                                展開 <ChevronRight className="h-3.5 w-3.5" />
+                              </>
+                            )}
+                          </span>
                         </button>
+
+                        {isOpen && (
+                          <div className="divide-y divide-slate-100 border-t border-slate-200/80">
+                            {entries.map((d) => {
+                              const urination = resolveUrination(d);
+                              const defecation = resolveDefecation(d);
+                              return (
+                                <div key={d.id} className="p-4 space-y-3 bg-white">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="font-semibold text-slate-900 tabular-nums">
+                                      {d.date} {d.time ? `· ${d.time}` : ""}
+                                    </span>
+                                    <span className="text-[11px] text-slate-500">
+                                      精神：{d.mood}｜食慾：{d.appetite}｜飲水：{d.waterIntake}
+                                    </span>
+                                  </div>
+
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                    <div
+                                      className={`rounded-lg border px-3 py-2 ${
+                                        urination.isAbnormal
+                                          ? "bg-amber-50/70 border-amber-200/80"
+                                          : "bg-slate-50/50 border-slate-200/80"
+                                      }`}
+                                    >
+                                      <div className="flex items-center justify-between">
+                                        <span className="text-[10px] text-slate-400">排尿觀察</span>
+                                        {urination.volumeMl !== undefined && (
+                                          <span className="font-semibold text-blue-700 tabular-nums">
+                                            尿量 {urination.volumeMl} cc
+                                          </span>
+                                        )}
+                                      </div>
+                                      <span
+                                        className={`font-semibold ${
+                                          urination.isAbnormal ? "text-amber-900" : "text-slate-900"
+                                        }`}
+                                      >
+                                        {urination.status}
+                                      </span>
+                                      {urination.note && (
+                                        <span className="text-[11px] text-slate-600 ml-1.5">
+                                          — {urination.note}
+                                        </span>
+                                      )}
+                                    </div>
+
+                                    <div
+                                      className={`rounded-lg border px-3 py-2 flex items-center gap-2.5 ${
+                                        defecation.isAbnormal
+                                          ? "bg-amber-50/70 border-amber-200/80"
+                                          : "bg-slate-50/50 border-slate-200/80"
+                                      }`}
+                                    >
+                                      {defecation.fecalScore && (
+                                        <StoolScoreArt score={defecation.fecalScore} className="h-9 w-9" />
+                                      )}
+                                      <div className="min-w-0 flex-1">
+                                        <div className="flex items-center justify-between">
+                                          <span className="text-[10px] text-slate-400">排便觀察</span>
+                                          {defecation.fecalScore !== undefined && (
+                                            <span className="font-semibold text-brand-800 tabular-nums">
+                                              Fecal Score {defecation.fecalScore}/7
+                                            </span>
+                                          )}
+                                        </div>
+                                        <span
+                                          className={`font-semibold ${
+                                            defecation.isAbnormal ? "text-amber-900" : "text-slate-900"
+                                          }`}
+                                        >
+                                          {defecation.status}
+                                        </span>
+                                        {defecation.note && (
+                                          <span className="text-[11px] text-slate-600 ml-1.5">
+                                            — {defecation.note}
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  {d.summary.trim() && (
+                                    <p className="text-slate-700 leading-relaxed whitespace-pre-line">
+                                      {d.summary}
+                                    </p>
+                                  )}
+                                  {d.photoRef && (
+                                    <StoredImage
+                                      photoRef={d.photoRef}
+                                      alt="日記照片"
+                                      className="h-24 w-24 rounded-lg object-cover border border-slate-200"
+                                    />
+                                  )}
+                                  <div className="flex justify-end pt-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => setCaseTab("chat")}
+                                      className="inline-flex items-center gap-1.5 rounded-lg border border-brand-200 bg-brand-50 px-3 py-1.5 text-[11px] font-semibold text-brand-800 hover:bg-brand-100 transition"
+                                    >
+                                      <MessageSquare className="h-3.5 w-3.5" />
+                                      前往醫病對話回覆飼主
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
-                    </div>
-                  );
-                })
+                    );
+                  })}
+                </div>
               )}
             </div>
           </div>

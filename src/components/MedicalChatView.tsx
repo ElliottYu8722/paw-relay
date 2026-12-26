@@ -38,6 +38,9 @@ interface ChatPayload {
   summary?: string;
   attachment?: ChatAttachment;
   imagingBatches?: unknown[];
+  vetId?: string;
+  vetName?: string;
+  clinicName?: string;
 }
 
 function ChatVideoBubble({ url }: { url: string }) {
@@ -126,12 +129,21 @@ export function MedicalChatView({
 
   const messages = useMemo(() => {
     const map = new Map<string, Delivery>();
-    for (const d of ownerStream.data || []) map.set(d.id, d);
+    for (const d of ownerStream.data || []) {
+      if (vetId) {
+        const p = (d.payload || {}) as ChatPayload;
+        const matchesVet =
+          (p.vetId && p.vetId === vetId) ||
+          (!p.vetId && (!vetName || d.senderName === vetName || d.senderName.includes(vetName)));
+        if (d.senderRole === "vet" && !matchesVet) continue;
+      }
+      map.set(d.id, d);
+    }
     for (const d of vetStream.data || []) {
       if (d.petId === petId) map.set(d.id, d);
     }
     return Array.from(map.values()).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  }, [ownerStream.data, vetStream.data, petId]);
+  }, [ownerStream.data, vetStream.data, petId, vetId, vetName]);
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -169,7 +181,10 @@ export function MedicalChatView({
         targetId: role === "owner" ? vetId || "" : petId,
         senderRole: role,
         senderName: role === "owner" ? ownerName || "飼主" : vetName,
-        payload,
+        payload:
+          role === "vet"
+            ? { ...payload, vetId, vetName, clinicName }
+            : payload,
       });
       await refreshAll();
     } catch (err) {

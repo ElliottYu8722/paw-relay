@@ -110,15 +110,15 @@ const OWNER_NAV_GROUPS: {
   icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
 }[] = [
   { id: "triage", label: "急診", shortLabel: "急診", defaultTab: "triage", tabs: ["triage"], icon: ShieldAlert },
-  { id: "records", label: "病歷", shortLabel: "病歷", defaultTab: "diary", tabs: ["diary", "imaging"], icon: BookOpen },
-  { id: "care", label: "照護", shortLabel: "照護", defaultTab: "meds", tabs: ["meds", "trackers"], icon: HeartPulse },
+  { id: "records", label: "病歷", shortLabel: "病歷", defaultTab: "records", tabs: ["records", "imaging"], icon: BookOpen },
+  { id: "care", label: "照護", shortLabel: "照護", defaultTab: "diary", tabs: ["diary", "meds", "trackers"], icon: HeartPulse },
   { id: "connect", label: "醫病", shortLabel: "醫病", defaultTab: "connect", tabs: ["connect"], icon: Handshake },
   { id: "points", label: "點數", shortLabel: "點數", defaultTab: "points", tabs: ["points"], icon: Award },
 ];
 
 function groupForOwnerTab(tab: OwnerTab): OwnerNavGroupId {
-  if (tab === "diary" || tab === "imaging") return "records";
-  if (tab === "meds" || tab === "trackers") return "care";
+  if (tab === "records" || tab === "imaging") return "records";
+  if (tab === "diary" || tab === "meds" || tab === "trackers") return "care";
   return tab;
 }
 
@@ -232,7 +232,7 @@ export function AppShell() {
         const res = importVetSyncCode(syncParam);
         if (res.ok) {
           setMode("owner");
-          setOwnerTab(res.hasImaging ? "imaging" : "diary");
+          setOwnerTab(res.hasImaging ? "imaging" : "records");
           const cleanUrl = `${window.location.origin}${window.location.pathname}${window.location.hash}`;
           window.history.replaceState({}, "", cleanUrl);
         }
@@ -681,16 +681,16 @@ export function AppShell() {
                   type="button"
                   onClick={() => {
                     setRecordsOverviewMode(false);
-                    setOwnerTab("diary");
+                    setOwnerTab("records");
                   }}
                   className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-semibold transition ${
-                    !recordsOverviewMode && ownerTab === "diary"
+                    !recordsOverviewMode && ownerTab === "records"
                       ? "bg-white text-slate-950 shadow-hairline"
                       : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
                   <BookOpen className="h-3.5 w-3.5 text-brand-700" />
-                  就診・日記・血檢
+                  血檢・就診摘要
                   {unreadLabsAndVisitsCount > 0 && (
                     <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
                       {unreadLabsAndVisitsCount}
@@ -721,7 +721,19 @@ export function AppShell() {
             )}
 
             {activeOwnerGroup === "care" && (
-              <div className="inline-flex rounded-xl bg-slate-200/70 p-1 text-xs">
+              <div className="inline-flex flex-wrap rounded-xl bg-slate-200/70 p-1 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setOwnerTab("diary")}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-semibold transition ${
+                    ownerTab === "diary"
+                      ? "bg-white text-slate-950 shadow-hairline"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <BookOpen className="h-3.5 w-3.5 text-brand-700" />
+                  健康日記
+                </button>
                 <button
                   type="button"
                   onClick={() => setOwnerTab("meds")}
@@ -755,7 +767,7 @@ export function AppShell() {
                 role="owner"
                 onJumpToLabs={() => {
                   setRecordsOverviewMode(false);
-                  setOwnerTab("diary");
+                  setOwnerTab("records");
                 }}
                 onJumpToImaging={() => {
                   setRecordsOverviewMode(false);
@@ -763,8 +775,9 @@ export function AppShell() {
                 }}
               />
             )}
-            {ownerTab === "diary" && !recordsOverviewMode && <DiaryAndLabsView />}
+            {ownerTab === "records" && !recordsOverviewMode && <DiaryAndLabsView mode="records" />}
             {ownerTab === "imaging" && !recordsOverviewMode && <ImagingReportsView role="owner" />}
+            {ownerTab === "diary" && <DiaryAndLabsView mode="diary" />}
             {ownerTab === "meds" && <MedsAndFamilyView />}
             {ownerTab === "trackers" && <CareTrackersView />}
             {ownerTab === "connect" && <ConnectAndChatView />}

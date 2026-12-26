@@ -9,6 +9,7 @@ import {
   Cat,
   Check,
   ChevronRight,
+  ClipboardList,
   Copy,
   Crown,
   Database,
@@ -137,12 +138,14 @@ export function AppShell() {
     unreadOwnerCount,
     unreadLabsAndVisitsCount,
     unreadImagingCount,
+    bloodTests,
+    visits,
+    readCloudDeliveryIds,
     addPet,
     updatePet,
     deletePet,
     resetDemoData,
     triggerDemoScenario,
-    importVetSyncCode,
     ingestCloudImagingReports,
     exportWorkspaceJson,
     importWorkspaceJson,
@@ -153,7 +156,7 @@ export function AppShell() {
   } = useAppStore();
   const session = useCloudSession();
   const [showMoreMenu, setShowMoreMenu] = useState(false);
-  const [recordsOverviewMode, setRecordsOverviewMode] = useState(false);
+  const [recordsView, setRecordsView] = useState<"overview" | "blood" | "visits">("blood");
 
   // Cross-device zero-QR cloud auto-sync for Vet -> Owner Imaging / DICOM deliveries
   const ownerCloudSync = useCloudPoll(
@@ -180,6 +183,28 @@ export function AppShell() {
       ingestCloudImagingReports(incomingBatches);
     }
   }, [ownerCloudSync.data, ingestCloudImagingReports]);
+
+  const unreadCloudMessageCount = (ownerCloudSync.data || []).filter(
+    (d) =>
+      d.petId === activePet?.id &&
+      d.senderRole !== "owner" &&
+      !d.readAt &&
+      !readCloudDeliveryIds[d.id]
+  ).length;
+  const totalUnreadOwnerCount = unreadOwnerCount + unreadCloudMessageCount;
+
+  const unreadBloodCount = activePet
+    ? bloodTests.filter((b) => b.petId === activePet.id && b.unreadByOwner).length
+    : 0;
+  const unreadVisitCount = activePet
+    ? visits.filter((v) => v.petId === activePet.id && v.unreadByOwner).length
+    : 0;
+
+  useEffect(() => {
+    if (ownerTab === "records") {
+      setRecordsView((prev) => (prev === "overview" ? "blood" : prev));
+    }
+  }, [ownerTab, activePet?.id]);
 
   const [showPetModal, setShowPetModal] = useState(false);
   const [editingPetId, setEditingPetId] = useState<string | null>(null);
@@ -221,25 +246,6 @@ export function AppShell() {
     }
     setGeminiKeyDraft(getStoredGeminiKey());
   }, []);
-
-  // Automatically ingest `?vet_sync=PAWSYNC1.*` when Owner clicks a Vet's LINE share link!
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search);
-    const syncParam = params.get("vet_sync");
-    if (syncParam && syncParam.includes("PAWSYNC1.")) {
-      const timer = setTimeout(() => {
-        const res = importVetSyncCode(syncParam);
-        if (res.ok) {
-          setMode("owner");
-          setOwnerTab(res.hasImaging ? "imaging" : "records");
-          const cleanUrl = `${window.location.origin}${window.location.pathname}${window.location.hash}`;
-          window.history.replaceState({}, "", cleanUrl);
-        }
-      }, 350);
-      return () => clearTimeout(timer);
-    }
-  }, [importVetSyncCode, setMode, setOwnerTab]);
 
   useEffect(() => {
     if (session.role === "owner" || session.role === "vet") setMode(session.role);
@@ -406,20 +412,20 @@ export function AppShell() {
     <div className="app-shell min-h-screen flex flex-col bg-slate-50">
       {/* Isolated Demo Mode Active Ribbon */}
       {isDemoActive && (
-        <div className="bg-zinc-950 text-white border-b border-zinc-800 px-4 py-2 print:hidden">
-          <div className="mx-auto max-w-5xl flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="inline-flex items-center gap-2 text-zinc-200 leading-snug">
+        <div className="bg-zinc-950 text-white border-b border-zinc-800 px-4 py-1.5 print:hidden">
+          <div className="mx-auto max-w-5xl flex items-center justify-between gap-2 text-xs">
+            <span className="inline-flex items-center gap-2 text-zinc-200 truncate">
               <span className="h-2 w-2 rounded-full bg-amber-400 shrink-0" />
-              <span>
-                目前位於 <strong className="text-white">Demo 展示沙盒</strong>（3 隻模擬毛孩＋完整醫病連線假資料，不影響您的真實檔案）
+              <span className="truncate">
+                <strong className="text-white">Demo 沙盒</strong>（模擬資料，不影響真實檔案）
               </span>
             </span>
             <button
               onClick={exitDemoMode}
-              className="inline-flex items-center gap-1 rounded-md bg-white/15 hover:bg-white/25 px-2.5 py-1 text-[11px] font-semibold text-white transition"
+              className="shrink-0 inline-flex items-center gap-1 rounded-md bg-white/15 hover:bg-white/25 px-2.5 py-1 text-[11px] font-semibold text-white transition"
             >
               <LogOut className="h-3 w-3" />
-              離開 Demo・回到乾淨空間
+              離開 Demo
             </button>
           </div>
         </div>
@@ -438,9 +444,6 @@ export function AppShell() {
                 <h1 className="text-sm font-semibold tracking-tight text-slate-950">PawRelay</h1>
                 <span className="text-[11px] font-medium text-slate-400">毛護接力</span>
               </div>
-              <p className="text-[10px] text-slate-400 hidden sm:block">
-                Veterinary Care Continuum & Clinic-Owner SaaS
-              </p>
             </div>
           </div>
 
@@ -460,9 +463,9 @@ export function AppShell() {
                   {session.role === "vet" ? <Stethoscope className="h-3.5 w-3.5" strokeWidth={1.75} /> : null}
                   {session.role === "clinic" ? <Building2 className="h-3.5 w-3.5" strokeWidth={1.75} /> : null}
                   {roleChrome.badge}
-                  {session.role === "owner" && unreadOwnerCount > 0 && (
+                  {session.role === "owner" && totalUnreadOwnerCount > 0 && (
                     <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
-                      {unreadOwnerCount}
+                      {totalUnreadOwnerCount}
                     </span>
                   )}
                 </span>
@@ -621,11 +624,18 @@ export function AppShell() {
                 const Icon = group.icon;
                 const active = activeOwnerGroup === group.id;
                 const badgeCount =
-                  group.id === "records" ? unreadLabsAndVisitsCount + unreadImagingCount : 0;
+                  group.id === "records"
+                    ? unreadLabsAndVisitsCount + unreadImagingCount
+                    : group.id === "connect"
+                    ? unreadCloudMessageCount
+                    : 0;
                 return (
                   <button
                     key={group.id}
-                    onClick={() => setOwnerTab(group.defaultTab)}
+                    onClick={() => {
+                      if (group.id === "records") setRecordsView("blood");
+                      setOwnerTab(group.defaultTab);
+                    }}
                     className={`relative flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition ${
                       active
                         ? "text-slate-950 bg-slate-100/90"
@@ -662,14 +672,17 @@ export function AppShell() {
           <VetWorkspaceView />
         ) : (
           <div className="space-y-4">
-            {/* Sub-tab switcher for grouped owner sections */}
+            {/* Sub-tab switcher for grouped owner sections (single flat level) */}
             {activeOwnerGroup === "records" && (
-              <div className="inline-flex flex-wrap rounded-xl bg-slate-200/70 p-1 text-xs">
+              <div className="flex items-center gap-1 overflow-x-auto no-scrollbar rounded-xl bg-slate-200/70 p-1 text-xs w-full sm:w-fit">
                 <button
                   type="button"
-                  onClick={() => setRecordsOverviewMode(true)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-semibold transition ${
-                    recordsOverviewMode
+                  onClick={() => {
+                    setOwnerTab("records");
+                    setRecordsView("overview");
+                  }}
+                  className={`shrink-0 inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold transition ${
+                    ownerTab === "records" && recordsView === "overview"
                       ? "bg-white text-slate-950 shadow-hairline"
                       : "text-slate-600 hover:text-slate-900"
                   }`}
@@ -680,31 +693,51 @@ export function AppShell() {
                 <button
                   type="button"
                   onClick={() => {
-                    setRecordsOverviewMode(false);
                     setOwnerTab("records");
+                    setRecordsView("blood");
                   }}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-semibold transition ${
-                    !recordsOverviewMode && ownerTab === "records"
+                  className={`shrink-0 inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold transition ${
+                    ownerTab === "records" && recordsView === "blood"
                       ? "bg-white text-slate-950 shadow-hairline"
                       : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
                   <BookOpen className="h-3.5 w-3.5 text-brand-700" />
-                  血檢・就診摘要
-                  {unreadLabsAndVisitsCount > 0 && (
+                  血檢
+                  {unreadBloodCount > 0 && (
                     <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
-                      {unreadLabsAndVisitsCount}
+                      {unreadBloodCount}
                     </span>
                   )}
                 </button>
                 <button
                   type="button"
                   onClick={() => {
-                    setRecordsOverviewMode(false);
+                    setOwnerTab("records");
+                    setRecordsView("visits");
+                  }}
+                  className={`shrink-0 inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold transition ${
+                    ownerTab === "records" && recordsView === "visits"
+                      ? "bg-white text-slate-950 shadow-hairline"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <ClipboardList className="h-3.5 w-3.5 text-brand-700" />
+                  就診摘要
+                  {unreadVisitCount > 0 && (
+                    <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
+                      {unreadVisitCount}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRecordsView("blood");
                     setOwnerTab("imaging");
                   }}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-semibold transition ${
-                    !recordsOverviewMode && ownerTab === "imaging"
+                  className={`shrink-0 inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold transition ${
+                    ownerTab === "imaging"
                       ? "bg-white text-slate-950 shadow-hairline"
                       : "text-slate-600 hover:text-slate-900"
                   }`}
@@ -721,11 +754,11 @@ export function AppShell() {
             )}
 
             {activeOwnerGroup === "care" && (
-              <div className="inline-flex flex-wrap rounded-xl bg-slate-200/70 p-1 text-xs">
+              <div className="flex items-center gap-1 overflow-x-auto no-scrollbar rounded-xl bg-slate-200/70 p-1 text-xs w-full sm:w-fit">
                 <button
                   type="button"
                   onClick={() => setOwnerTab("diary")}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-semibold transition ${
+                  className={`shrink-0 inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold transition ${
                     ownerTab === "diary"
                       ? "bg-white text-slate-950 shadow-hairline"
                       : "text-slate-600 hover:text-slate-900"
@@ -737,46 +770,47 @@ export function AppShell() {
                 <button
                   type="button"
                   onClick={() => setOwnerTab("meds")}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-semibold transition ${
+                  className={`shrink-0 inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold transition ${
                     ownerTab === "meds"
                       ? "bg-white text-slate-950 shadow-hairline"
                       : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
                   <Pill className="h-3.5 w-3.5 text-brand-700" />
-                  用藥・預防針
+                  用藥・疫苗
                 </button>
                 <button
                   type="button"
                   onClick={() => setOwnerTab("trackers")}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-semibold transition ${
+                  className={`shrink-0 inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold transition ${
                     ownerTab === "trackers"
                       ? "bg-white text-slate-950 shadow-hairline"
                       : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
                   <HeartPulse className="h-3.5 w-3.5 text-brand-700" />
-                  照護追蹤・呼吸計數
+                  照護追蹤・呼吸
                 </button>
               </div>
             )}
 
             {ownerTab === "triage" && <TriageView />}
-            {activeOwnerGroup === "records" && recordsOverviewMode && (
+            {ownerTab === "records" && recordsView === "overview" && (
               <VisitDateOverview
                 role="owner"
                 onJumpToLabs={() => {
-                  setRecordsOverviewMode(false);
                   setOwnerTab("records");
+                  setRecordsView("blood");
                 }}
                 onJumpToImaging={() => {
-                  setRecordsOverviewMode(false);
+                  setRecordsView("blood");
                   setOwnerTab("imaging");
                 }}
               />
             )}
-            {ownerTab === "records" && !recordsOverviewMode && <DiaryAndLabsView mode="records" />}
-            {ownerTab === "imaging" && !recordsOverviewMode && <ImagingReportsView role="owner" />}
+            {ownerTab === "records" && recordsView === "blood" && <DiaryAndLabsView mode="blood" />}
+            {ownerTab === "records" && recordsView === "visits" && <DiaryAndLabsView mode="visits" />}
+            {ownerTab === "imaging" && <ImagingReportsView role="owner" />}
             {ownerTab === "diary" && <DiaryAndLabsView mode="diary" />}
             {ownerTab === "meds" && <MedsAndFamilyView />}
             {ownerTab === "trackers" && <CareTrackersView />}
@@ -794,11 +828,18 @@ export function AppShell() {
               const Icon = group.icon;
               const active = activeOwnerGroup === group.id;
               const badgeCount =
-                group.id === "records" ? unreadLabsAndVisitsCount + unreadImagingCount : 0;
+                group.id === "records"
+                  ? unreadLabsAndVisitsCount + unreadImagingCount
+                  : group.id === "connect"
+                  ? unreadCloudMessageCount
+                  : 0;
               return (
                 <button
                   key={group.id}
-                  onClick={() => setOwnerTab(group.defaultTab)}
+                  onClick={() => {
+                    if (group.id === "records") setRecordsView("blood");
+                    setOwnerTab(group.defaultTab);
+                  }}
                   className={`relative flex flex-col items-center justify-center gap-1 py-1.5 rounded-lg transition ${
                     active ? "text-brand-700" : "text-slate-400"
                   }`}

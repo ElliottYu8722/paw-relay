@@ -184,7 +184,6 @@ export function VetWorkspaceView() {
     sendVetBloodTestToOwner,
     addPrevention,
     vetJournalSeedQuery,
-    addDiaryMessage,
     toggleVetMedConfirm,
     showToast,
     setRestingRrAlert,
@@ -205,6 +204,7 @@ export function VetWorkspaceView() {
     setRrAlertInput(
       typeof activePet?.restingRrAlertBpm === "number" ? String(activePet.restingRrAlertBpm) : ""
     );
+    setExpandedDiaryDates({});
   }, [activePet?.id, activePet?.restingRrAlertBpm]);
 
   useEffect(() => {
@@ -219,6 +219,8 @@ export function VetWorkspaceView() {
     extraPayload?: Record<string, unknown>
   ) => {
     if (!activePet || !cloudSession.vet) return;
+    const resolvedVetName = vetDoctorName.trim() || cloudSession.vet.vetName;
+    const resolvedClinicName = vetClinicName.trim() || cloudSession.vet.clinicName;
     void createDelivery({
       petId: activePet.id,
       petName: activePet.name,
@@ -227,8 +229,14 @@ export function VetWorkspaceView() {
       targetType: "owner",
       targetId: activePet.id,
       senderRole: "vet",
-      senderName: cloudSession.vet.vetName,
-      payload: { summary: summary.slice(0, 500), ...(extraPayload || {}) },
+      senderName: resolvedVetName,
+      payload: {
+        summary: summary.slice(0, 500),
+        vetId: cloudSession.vet.vetId,
+        vetName: resolvedVetName,
+        clinicName: resolvedClinicName,
+        ...(extraPayload || {}),
+      },
     })
       .then(() => showToast("已同步至飼主端", "飼主在另一支手機打開即可直接檢視與播放。"))
       .catch(() => showToast("雲端暫時連不上", "這台裝置上的紀錄已保留。", "amber"));
@@ -598,8 +606,6 @@ export function VetWorkspaceView() {
     return d.toISOString().slice(0, 10);
   });
   const [vetPrevNote, setVetPrevNote] = useState("");
-  const [vetReplyDrafts, setVetReplyDrafts] = useState<Record<string, string>>({});
-  const [composingDiaryId, setComposingDiaryId] = useState<string | null>(null);
 
   // 5. PubMed Search State
   const [query, setQuery] = useState(vetJournalSeedQuery);
@@ -787,6 +793,8 @@ export function VetWorkspaceView() {
         petId: ensured.id,
         petName: ensured.name,
         petFriendCode: resolved.friendCode,
+        vetId: cloudSession.vet?.vetId,
+        doctorCode: vetClinicCode,
         clinicName: vetClinicName.trim() || "合作動物醫院",
         vetName: vetDoctorName.trim() || "主治獸醫師",
         clinicCode: vetClinicCode,
@@ -795,6 +803,7 @@ export function VetWorkspaceView() {
         permissions: {
           shareHandover: true,
           shareLabs: true,
+          shareImaging: true,
           shareMeds: true,
           shareDiary: true,
           sharePrevention: true,
@@ -881,8 +890,12 @@ export function VetWorkspaceView() {
     setLatestSyncPacketCode(syncCode);
     pushOwnerCloud("visit", finalSummary);
     setVisitComplaint("");
+    setVisitDdx("");
+    setVisitAssessmentPlan("");
+    setVisitRxPlan("");
     setVisitClinicalNotes("");
     setVisitCareInstructions("");
+    setVisitNextFollowUp("");
     setPostVisitSummary("");
   };
 
@@ -1057,7 +1070,7 @@ export function VetWorkspaceView() {
     setLatestImagingPackage(null);
     setLatestSyncTitle(`已將「${activePet.name}」IDEXX 血檢報告（${currentStructuredMetrics.length} 項）上傳傳送給飼主端`);
     setLatestSyncPacketCode(syncCode);
-    pushOwnerCloud("lab", `${vetLabDate} 血檢報告已上傳，共 ${currentStructuredMetrics.length} 項。請在日記與血檢查看。`);
+    pushOwnerCloud("lab", `${vetLabDate} 血檢報告已上傳，共 ${currentStructuredMetrics.length} 項。請在病歷 → 血檢・就診摘要查看。`);
   };
 
   // === HANDLER 4: VET PUSHES VACCINE / PARASITE RECORD TO OWNER ===
@@ -1111,6 +1124,14 @@ export function VetWorkspaceView() {
   const unreadDeliveries = (vetInbox.data || []).filter((d) => !isDeliveryRead(d));
   const readDeliveries = (vetInbox.data || []).filter((d) => isDeliveryRead(d));
   const unreadInboxCount = unreadDeliveries.length;
+  const unreadCountByPetId = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const d of unreadDeliveries) {
+      counts[d.petId] = (counts[d.petId] || 0) + 1;
+    }
+    return counts;
+  }, [unreadDeliveries]);
+  const activePetUnreadCount = activePet ? unreadCountByPetId[activePet.id] || 0 : 0;
 
   const handleMarkDeliveryRead = async (delivery: Delivery) => {
     setMarkingReadId(delivery.id);
@@ -1126,6 +1147,26 @@ export function VetWorkspaceView() {
       await vetInbox.refresh();
     } catch {
       // keep local read state even if cloud patch fails offline
+    } finally {
+      setMarkingReadId(null);
+    }
+  };
+
+  const handleMarkAllDeliveriesRead = async () => {
+    if (unreadDeliveries.length === 0) return;
+    const targets = unreadDeliveries.slice();
+    const nextLocal = { ...localReadIds };
+    for (const d of targets) nextLocal[d.id] = true;
+    setLocalReadIds(nextLocal);
+    try {
+      localStorage.setItem("paw_relay_vet_read_deliveries_v1", JSON.stringify(nextLocal));
+    } catch {
+      // ignore
+    }
+    setMarkingReadId("__all__");
+    try {
+      await Promise.allSettled(targets.map((d) => patchDelivery(d.id, { read: true })));
+      await vetInbox.refresh();
     } finally {
       setMarkingReadId(null);
     }
@@ -1343,34 +1384,52 @@ export function VetWorkspaceView() {
                 </div>
               ) : (
                 <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden">
-                  {directoryRows.map((pet) => (
+                  {directoryRows.map((pet) => {
+                    const petUnread = unreadCountByPetId[pet.id] || 0;
+                    return (
                     <li key={pet.id}>
-                      <button
-                        type="button"
-                        onClick={() => openPatientChart(pet.id)}
-                        className="w-full bg-white px-4 py-3.5 text-left hover:bg-slate-50 transition"
-                      >
-                        <div className="flex items-center justify-between gap-3">
-                          <div className="min-w-0">
+                      <div className="w-full bg-white px-4 py-3 hover:bg-slate-50 transition flex items-center justify-between gap-3">
+                        <button
+                          type="button"
+                          onClick={() => openPatientChart(pet.id)}
+                          className="min-w-0 flex-1 text-left"
+                        >
+                          <div className="flex flex-wrap items-center gap-2">
                             <p className="text-sm font-semibold text-slate-950">{pet.name}</p>
-                            <p className="mt-0.5 text-xs text-slate-500">
-                              飼主 {pet.ownerName || "未登記"} ・ {speciesLabel(pet.species)} / {pet.breed || "米克斯"}
-                            </p>
-                          </div>
-                          <div className="shrink-0 flex items-center gap-2">
-                            {pet.friendCode && (
-                              <span className="hidden sm:inline rounded-md bg-brand-50 px-2 py-1 font-mono text-[11px] font-medium text-brand-800">
-                                {pet.friendCode}
+                            {petUnread > 0 && (
+                              <span className="inline-flex items-center rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                                {petUnread} 則新訊息
                               </span>
                             )}
-                            <span className="rounded-md bg-slate-100 px-2.5 py-1 font-mono text-[11px] font-semibold text-slate-700">
-                              {pet.caseNo || "未編病例號"}
-                            </span>
                           </div>
+                          <p className="mt-0.5 text-xs text-slate-500">
+                            飼主 {pet.ownerName || "未登記"} ・ {speciesLabel(pet.species)} / {pet.breed || "米克斯"}
+                          </p>
+                        </button>
+                        <div className="shrink-0 flex items-center gap-2">
+                          {petUnread > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => openPatientChart(pet.id, "chat")}
+                              className="inline-flex items-center gap-1 rounded-lg bg-brand-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-brand-800 transition"
+                            >
+                              <MessageSquare className="h-3 w-3" />
+                              回覆
+                            </button>
+                          )}
+                          {pet.friendCode && (
+                            <span className="hidden sm:inline rounded-md bg-brand-50 px-2 py-1 font-mono text-[11px] font-medium text-brand-800">
+                              {pet.friendCode}
+                            </span>
+                          )}
+                          <span className="rounded-md bg-slate-100 px-2.5 py-1 font-mono text-[11px] font-semibold text-slate-700">
+                            {pet.caseNo || "未編病例號"}
+                          </span>
                         </div>
-                      </button>
+                      </div>
                     </li>
-                  ))}
+                    );
+                  })}
                 </ul>
               )}
             </section>
@@ -1389,8 +1448,18 @@ export function VetWorkspaceView() {
                       : "這裡顯示已按過「已看過」的通知，點選仍可直接進入該病患的醫病對話窗。"}
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {vetInbox.error && <span className="text-xs text-rose-700">{vetInbox.error}</span>}
+                  {inboxFilter === "unread" && unreadDeliveries.length > 1 && (
+                    <button
+                      type="button"
+                      disabled={markingReadId === "__all__"}
+                      onClick={() => void handleMarkAllDeliveriesRead()}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition"
+                    >
+                      {markingReadId === "__all__" ? "處理中..." : "全部標記已看過"}
+                    </button>
+                  )}
                   {inboxFilter === "unread" ? (
                     <button
                       type="button"
@@ -1443,7 +1512,7 @@ export function VetWorkspaceView() {
               onClick={() => setChartOpen(false)}
               className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
             >
-              ← 返回病患目錄
+              {homeTab === "inbox" ? "← 返回醫病對話紀錄" : "← 返回病患目錄"}
             </button>
             {activePet ? (
               <>
@@ -1486,15 +1555,15 @@ export function VetWorkspaceView() {
         </div>
 
         {/* Patient-Scoped Clinical Sub-Tabs */}
-        <div className="flex flex-wrap gap-1.5 rounded-xl bg-slate-100 p-1 text-xs">
+        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar rounded-xl bg-slate-100 p-1 text-xs">
           {[
-            { id: "friends_overview" as const, label: "總覽與用藥", icon: Activity },
-            { id: "date_overview" as const, label: "當日報告總覽", icon: FileText },
-            { id: "chat" as const, label: "醫病對話", icon: MessageSquare },
-            { id: "send_visit" as const, label: "就診摘要", icon: Send },
-            { id: "pdf_labs" as const, label: "血檢 PDF", icon: FileSpreadsheet },
-            { id: "imaging_reports" as const, label: "影像＆DICOM", icon: FolderOpen },
-            { id: "prevention_diary" as const, label: `預防與日記 (${petDiaries.length})`, icon: Shield },
+            { id: "friends_overview" as const, label: "總覽與用藥", icon: Activity, badge: 0 },
+            { id: "date_overview" as const, label: "當日總覽", icon: FileText, badge: 0 },
+            { id: "chat" as const, label: "醫病對話", icon: MessageSquare, badge: activePetUnreadCount },
+            { id: "send_visit" as const, label: "就診摘要", icon: Send, badge: 0 },
+            { id: "pdf_labs" as const, label: "血檢 PDF", icon: FileSpreadsheet, badge: 0 },
+            { id: "imaging_reports" as const, label: "影像＆DICOM", icon: FolderOpen, badge: 0 },
+            { id: "prevention_diary" as const, label: `預防與日記 (${petDiaries.length})`, icon: Shield, badge: 0 },
           ].map((t) => {
             const Icon = t.icon;
             const active = caseTab === t.id;
@@ -1502,7 +1571,7 @@ export function VetWorkspaceView() {
               <button
                 key={t.id}
                 onClick={() => setCaseTab(t.id)}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 font-semibold transition ${
+                className={`shrink-0 inline-flex items-center gap-1.5 rounded-lg px-3 py-2 font-semibold transition ${
                   active
                     ? "bg-white text-slate-950 shadow-hairline"
                     : "text-slate-600 hover:text-slate-900"
@@ -1510,6 +1579,11 @@ export function VetWorkspaceView() {
               >
                 <Icon className="h-3.5 w-3.5 text-brand-700 shrink-0" />
                 {t.label}
+                {t.badge > 0 && (
+                  <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
+                    {t.badge}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -1662,13 +1736,13 @@ export function VetWorkspaceView() {
               <p className="text-slate-500 py-6 text-center">請先選擇或綁定一位毛孩病患。</p>
             ) : (
               <form onSubmit={handleSendVisitAndSummaryToOwner} className="space-y-4">
-                <div className="rounded-xl bg-brand-50/50 border border-brand-200 p-4 flex flex-wrap items-center justify-between gap-2">
+                <div className="rounded-xl bg-brand-50/50 border border-brand-200 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h4 className="text-sm font-semibold text-slate-950">
-                      撰寫並傳送「就診紀錄 ＋ 診後白話衛教摘要」給 {activePet.name} 的飼主
+                      撰寫「{activePet.name}」就診紀錄＆診後摘要
                     </h4>
                     <p className="text-[11px] text-slate-600 mt-0.5">
-                      送出後將即時顯示於飼主端「日記・血檢 → 就診＆診後摘要」（亮起未讀紅點通知），並同時產生跨手機 QR 同步碼。
+                      送出後同步至飼主端「病歷 → 就診摘要」，DDx／A&amp;P／Rx 僅供醫師檢視。
                     </p>
                   </div>
                 </div>
@@ -1845,22 +1919,20 @@ export function VetWorkspaceView() {
             ) : (
               <>
                 <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 flex flex-wrap items-center justify-between gap-3">
-                  <div className="space-y-1 max-w-xl">
+                  <div className="space-y-0.5">
                     <h4 className="text-sm font-semibold text-slate-950 flex items-center gap-1.5">
                       <FileSpreadsheet className="h-4 w-4 text-brand-700" />
-                      IDEXX 血檢 PDF 自動轉表格（支援數位 PDF 秒轉 ＋ 掃描影像 PDF 自動 OCR）
+                      IDEXX 血檢 PDF／圖片轉表格（{activePet.species === "cat" ? "貓" : "犬"}參考區間）
                     </h4>
-                    <p className="text-[11px] text-slate-500 leading-relaxed">
-                      上傳院內 IDEXX VetConnect / Catalyst `.pdf` 或報告圖片，系統自動擷取檢驗值與 IDEXX{" "}
-                      <strong>{activePet.species === "cat" ? "貓" : "犬"}</strong>{" "}
-                      參考區間轉成結構化表格；可先<strong>存成院所本地表格</strong>，並<strong>一鍵上傳傳送給飼主端</strong>！
+                    <p className="text-[11px] text-slate-500">
+                      支援數位 PDF 與掃描 OCR，核對後可一鍵傳送給飼主。
                     </p>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-brand-700 px-4 py-2.5 font-semibold text-white hover:bg-brand-800 transition shadow-hairline">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-brand-700 px-3.5 py-2 font-semibold text-white hover:bg-brand-800 transition shadow-hairline">
                       <FileUp className="h-4 w-4" />
-                      <span>{pdfParsing ? `PDF 解析／OCR 中 ${pdfProgress}%` : "上傳血檢 PDF／圖片自動變表格"}</span>
+                      <span>{pdfParsing ? `解析中 ${pdfProgress}%` : "上傳 PDF／圖片"}</span>
                       <input
                         type="file"
                         accept="application/pdf,.pdf,image/*"
@@ -1872,10 +1944,10 @@ export function VetWorkspaceView() {
                     <button
                       type="button"
                       onClick={handleLoadSampleIdexxPdf}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 font-semibold text-slate-800 hover:bg-slate-100 transition"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 font-semibold text-slate-800 hover:bg-slate-100 transition"
                     >
                       <ClipboardCheck className="h-4 w-4 text-brand-700" />
-                      載入 IDEXX PDF 範例測試
+                      載入範例
                     </button>
                   </div>
                 </div>
@@ -2074,18 +2146,18 @@ export function VetWorkspaceView() {
                   </div>
                 </div>
 
-                {/* Locally Saved PDF OCR Lab Tables Archive */}
+                {/* Locally Saved PDF OCR Lab Tables Archive (Collapsible) */}
                 {localSavedTables.length > 0 && (
-                  <div className="rounded-xl border border-slate-200/80 p-4 space-y-2.5">
-                    <h5 className="font-semibold text-slate-900 flex items-center gap-1.5">
+                  <details className="rounded-xl border border-slate-200/80 px-4 py-3">
+                    <summary className="cursor-pointer font-semibold text-slate-700 hover:text-slate-950 inline-flex items-center gap-1.5">
                       <Database className="h-3.5 w-3.5 text-brand-700" />
-                      已儲存之院所本地 PDF／OCR 血檢表格庫 ({localSavedTables.length})
-                    </h5>
-                    <div className="divide-y divide-slate-100">
+                      院所本地血檢表格庫（{localSavedTables.length}）
+                    </summary>
+                    <div className="divide-y divide-slate-100 mt-2.5 pt-2 border-t border-slate-100">
                       {localSavedTables.slice(0, 5).map((tbl) => (
                         <div
                           key={tbl.id}
-                          className="py-2.5 flex flex-wrap items-center justify-between gap-2"
+                          className="py-2 flex flex-wrap items-center justify-between gap-2"
                         >
                           <div>
                             <span className="font-semibold text-slate-900">{tbl.petName}</span>
@@ -2095,24 +2167,22 @@ export function VetWorkspaceView() {
                               {tbl.method} ・ {tbl.metrics.length} 項
                             </span>
                           </div>
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                populateVetTableFromMetrics(tbl.metrics);
-                                setVetLabComment(tbl.vetComment);
-                                setPdfFileName(tbl.fileName);
-                                showToast("已載入血檢表格", "可繼續編輯或傳送。");
-                              }}
-                              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-brand-700 hover:bg-slate-50"
-                            >
-                              載入表格
-                            </button>
-                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              populateVetTableFromMetrics(tbl.metrics);
+                              setVetLabComment(tbl.vetComment);
+                              setPdfFileName(tbl.fileName);
+                              showToast("已載入血檢表格", "可繼續編輯或傳送。");
+                            }}
+                            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-brand-700 hover:bg-slate-50"
+                          >
+                            載入
+                          </button>
                         </div>
                       ))}
                     </div>
-                  </div>
+                  </details>
                 )}
 
                 {/* Existing Reports for Active Pet */}

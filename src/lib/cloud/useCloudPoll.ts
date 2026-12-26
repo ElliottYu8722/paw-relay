@@ -24,9 +24,12 @@ export function useCloudPoll<T>(enabled: boolean, depsKey: string, load: () => P
   }, [enabled]);
 
   useEffect(() => {
+    setData(null);
+    setError(null);
     if (!enabled) return;
     let stop = false;
     const tick = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
       void loadRef.current()
         .then((next) => {
           if (!stop) {
@@ -38,11 +41,20 @@ export function useCloudPoll<T>(enabled: boolean, depsKey: string, load: () => P
           if (!stop) setError(err instanceof Error ? err.message : "雲端暫時連不上");
         });
     };
+    const onVisibility = () => {
+      if (typeof document !== "undefined" && !document.hidden) tick();
+    };
     tick();
     const timer = setInterval(tick, 8000);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibility);
+    }
     return () => {
       stop = true;
       clearInterval(timer);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibility);
+      }
     };
   }, [enabled, depsKey]);
 

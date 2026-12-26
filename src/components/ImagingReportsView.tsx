@@ -547,32 +547,24 @@ export function ImagingReportsView({
   };
 
   return (
-    <div className="space-y-5 animate-fade">
-      {/* Vet-Pushed Sync Notification Banner for Owner */}
-      {role === "owner" && vetSentFolderCount > 0 && (
-        <div className="rounded-2xl border border-brand-200 bg-brand-50/70 px-4 py-3 text-xs text-brand-950 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <BellRing className="h-4 w-4 text-brand-700 shrink-0" />
-            <span>
-              已同步接收院方建立並傳輸之影像報告（共 <strong>{vetSentFolderCount}</strong> 個看診日期資料夾）。
-            </span>
-          </div>
-          <span className="text-[11px] font-semibold text-brand-700">院方 ↔ 飼主雙向同步</span>
-        </div>
-      )}
-
+    <div className="space-y-4 animate-fade">
       {/* Header & Primary Actions */}
-      <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
+      <section className="rounded-2xl bg-white border border-slate-200/80 p-4 sm:p-5 shadow-hairline space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-1">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-700">
-              Diagnostic Imaging Folders ・ CT / MRI / X-Ray / Ultrasound / Gross
-            </p>
-            <h3 className="text-base font-semibold text-slate-950">
-              {activePet.name}・影像報告資料夾
-            </h3>
-            <p className="text-xs text-slate-500 leading-relaxed">
-              依檢查日期自動建立資料夾，僅顯示當日實際有影像之分類（CT／MRI／X光／超音波／外觀）；可由<strong>院方建立傳輸給飼主</strong>，亦可由<strong>飼主自行新增</strong>。
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-base font-semibold text-slate-950">
+                {activePet.name}・影像＆DICOM 資料夾
+              </h3>
+              {role === "owner" && vetSentFolderCount > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-md bg-brand-50 border border-brand-200 px-2 py-0.5 text-[10px] font-semibold text-brand-800">
+                  <BellRing className="h-3 w-3" />
+                  院所同步 {vetSentFolderCount} 天
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-500">
+              自動依日期與項目分類（CT／MRI／X光／超音波／外觀），無影像的分類不顯示。
             </p>
           </div>
 
@@ -582,35 +574,35 @@ export function ImagingReportsView({
                 <button
                   type="button"
                   onClick={() => openBuilderFor(today, "X光")}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-brand-700 px-4 py-2.5 text-xs font-semibold text-white hover:bg-brand-800 transition shadow-hairline"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-brand-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-brand-800 transition shadow-hairline"
                 >
                   <ImagePlus className="h-4 w-4" />
-                  院方建立影像報告＆傳送飼主
+                  上傳影像＆傳送飼主
                 </button>
                 <button
                   type="button"
                   onClick={handleLoadClinicalSampleDraft}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 transition"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 transition"
                 >
                   <Sparkles className="h-3.5 w-3.5 text-brand-700" />
-                  載入胸腔 X 光示範測試
+                  載入 X 光範例
                 </button>
               </>
             ) : (
               <button
                 type="button"
                 onClick={() => openBuilderFor(today, "超音波")}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 transition shadow-hairline"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition shadow-hairline"
               >
                 <Plus className="h-4 w-4" />
-                新增影像／影片／DICOM
+                新增影像／DICOM
               </button>
             )}
           </div>
         </div>
 
         {/* Today Status + Date Filter Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3 border-t border-slate-100 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100 text-xs">
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
@@ -622,7 +614,7 @@ export function ImagingReportsView({
               }`}
             >
               <Layers className="h-3.5 w-3.5" />
-              全部有報告日期 ({allDateFolders.length} 天 / {totalPetPhotos} 張)
+              全部 ({allDateFolders.length} 天 / {totalPetPhotos} 筆)
             </button>
 
             <button
@@ -637,11 +629,11 @@ export function ImagingReportsView({
               }`}
             >
               <Calendar className="h-3.5 w-3.5" />
-              今日 ({today})：{todayHasReport ? "有影像報告" : "今日無報告"}
+              今日：{todayHasReport ? "有影像" : "無"}
             </button>
 
             <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1">
-              <span className="text-[11px] text-slate-400">指定日期：</span>
+              <span className="text-[11px] text-slate-400">日期</span>
               <input
                 type="date"
                 value={filterDate}
@@ -681,8 +673,6 @@ export function ImagingReportsView({
             </div>
           )}
         </div>
-
-        <DisclaimerBanner compact label="影像報告與臨床註解整理・實際診斷以主治獸醫師判讀為準" />
       </section>
 
       {/* === CREATION / UPLOAD BUILDER (VET OR OWNER) === */}
@@ -1477,6 +1467,8 @@ export function ImagingReportsView({
       )}
 
       <PhotoLightbox url={zoomPhotoUrl} onClose={() => setZoomPhotoUrl(null)} />
+
+      <DisclaimerBanner compact label="影像報告與臨床註解僅供整理，診斷判讀以主治獸醫師為準。" />
 
       <Modal
         open={Boolean(activeMediaModal)}

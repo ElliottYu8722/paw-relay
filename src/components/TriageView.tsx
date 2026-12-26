@@ -109,6 +109,8 @@ export function TriageView() {
   const [copiedSoap, setCopiedSoap] = useState(false);
   const [showQrModal, setShowQrModal] = useState(false);
   const [copiedDjCode, setCopiedDjCode] = useState(false);
+  const [showSystemPicker, setShowSystemPicker] = useState(false);
+  const [showAllHandovers, setShowAllHandovers] = useState(false);
   const symptomRef = useRef<HTMLTextAreaElement | null>(null);
 
   const autoCategories = useMemo(() => {
@@ -366,64 +368,89 @@ export function TriageView() {
   const canProceedToQuestions =
     symptomText.trim().length > 0 || otherComplaintNote.trim().length > 0;
 
+  const stepIndex = step === "input" ? 1 : step === "questions" ? 2 : 3;
+
   return (
-    <div className="space-y-6 animate-fade">
-      {/* Header Card */}
-      <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-1.5 max-w-xl">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-700">
-              Pre-Triage & Handover
-            </p>
-            <h2 className="text-xl font-semibold tracking-tight text-slate-950">
-              急診事前分級與 30 秒交接摘要
+    <div className="space-y-4 animate-fade">
+      {/* Compact Header + 3-Step Progress Strip */}
+      <section className="rounded-2xl bg-white border border-slate-200/80 px-4 py-3.5 sm:px-5 sm:py-4 shadow-hairline space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <h2 className="text-base font-semibold tracking-tight text-slate-950">
+              急診分級與交接單
             </h2>
-            <p className="text-xs sm:text-sm text-slate-500 leading-relaxed">
-              支援車禍外傷快篩、多系統複合主訴、逐題<strong>複選</strong>與<strong>其他狀況補充</strong>，結合{" "}
-              <span className="font-medium text-slate-900">{activePet.name}</span>{" "}
-              病史與用藥基線產出交接單，不執行醫療診斷。
-            </p>
+            <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 tabular-nums">
+              {activePet.name} · {activePet.breed || "米克斯"} · {activePet.ageYears}歲 {activePet.weightKg}kg
+            </span>
           </div>
           {step !== "input" && (
             <button
+              type="button"
               onClick={resetFlow}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 transition"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50 transition"
             >
-              <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
-              重新開始
+              <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
+              重來
             </button>
           )}
         </div>
 
-        <div className="mt-4 pt-4 border-t border-slate-100 flex flex-wrap items-center gap-2 text-xs">
-          <span className="inline-flex items-center gap-1.5 rounded-md bg-slate-100 px-2.5 py-1 font-medium text-slate-700">
-            <span>{activePet.name}</span>
-            <span className="text-slate-400">/</span>
-            <span>{activePet.breed || "米克斯"}</span>
-            <span className="text-slate-400">/</span>
-            <span className="tabular-nums">
-              {activePet.ageYears} 歲・{activePet.weightKg} kg
-            </span>
-          </span>
-          {activePet.highRiskFactors.map((f) => (
-            <span
-              key={f}
-              className="inline-flex items-center gap-1.5 rounded-md border border-amber-200/80 bg-amber-50/70 px-2.5 py-1 text-[11px] font-medium text-amber-800"
-            >
-              <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-              {f}
-            </span>
-          ))}
+        {/* 3-Step Progress Bar */}
+        <div className="grid grid-cols-3 gap-1.5 text-[11px]" role="navigation" aria-label="急診分級步驟">
+          {[
+            { num: 1, id: "input" as const, label: "1. 說狀況" },
+            { num: 2, id: "questions" as const, label: "2. 快速檢核" },
+            { num: 3, id: "result" as const, label: "3. 分級交接單" },
+          ].map((item) => {
+            const active = stepIndex === item.num;
+            const completed = stepIndex > item.num;
+            const clickable = completed || (item.id === "questions" && canProceedToQuestions);
+            return (
+              <button
+                key={item.id}
+                type="button"
+                disabled={!clickable && !active}
+                onClick={() => {
+                  if (item.id === "input") setStep("input");
+                  else if (item.id === "questions" && canProceedToQuestions) setStep("questions");
+                }}
+                className={`rounded-lg px-2.5 py-1.5 font-semibold text-center transition ${
+                  active
+                    ? "bg-slate-900 text-white"
+                    : completed
+                    ? "bg-brand-50 text-brand-800 hover:bg-brand-100"
+                    : "bg-slate-100 text-slate-400 cursor-default"
+                }`}
+              >
+                {completed ? "✓ " : ""}
+                {item.label}
+              </button>
+            );
+          })}
         </div>
+
+        {activePet.highRiskFactors.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {activePet.highRiskFactors.map((f) => (
+              <span
+                key={f}
+                className="inline-flex items-center gap-1 rounded-md border border-amber-200/80 bg-amber-50/70 px-2 py-0.5 text-[11px] font-medium text-amber-800"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                {f}
+              </span>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* STEP 1: INPUT */}
       {step === "input" && (
-        <div className="space-y-6">
-          <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-4">
+        <div className="space-y-4">
+          <section className="rounded-2xl bg-white border border-slate-200/80 p-4 sm:p-5 shadow-hairline space-y-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="text-sm font-semibold text-slate-900">
-                描述目前觀察到的異常變化（支援複合症狀、複選快選鍵與語音輸入）
+                {activePet.name} 現在有什麼異常？
               </label>
               {canProceedToQuestions && (
                 <div className="flex flex-wrap items-center gap-1">
@@ -432,7 +459,7 @@ export function TriageView() {
                       key={c}
                       className="rounded-md bg-brand-50 border border-brand-200 px-2 py-0.5 text-[11px] font-semibold text-brand-800"
                     >
-                      {CATEGORY_LABELS[c]}
+                      {CATEGORY_LABELS[c].split("（")[0]}
                     </span>
                   ))}
                 </div>
@@ -465,7 +492,7 @@ export function TriageView() {
             <div className="space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-[11px] font-medium text-slate-500">
-                  常見急診狀況快速複選（點選帶入，再點一次即取消移除，不會重複輸入）
+                  點選常見症狀（可複選，再點一次取消）
                 </p>
                 <button
                   type="button"
@@ -473,7 +500,7 @@ export function TriageView() {
                   className="text-[11px] font-semibold text-brand-700 hover:underline inline-flex items-center gap-1"
                 >
                   <Plus className="h-3 w-3" />
-                  {showOtherInput ? "收合其他主訴欄位" : "填寫其他主訴／特殊狀況"}
+                  {showOtherInput ? "收合補充" : "補充其他狀況"}
                 </button>
               </div>
 
@@ -551,10 +578,11 @@ export function TriageView() {
                   setOtherSectionNotes({});
                   setVitals(EMPTY_VITALS);
                   setStep("questions");
+                  window.scrollTo(0, 0);
                 }}
-                className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-5 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-35 disabled:cursor-not-allowed transition"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-35 disabled:cursor-not-allowed transition"
               >
-                進入逐項臨床檢核（可複選）
+                下一步：快速檢核
                 <ArrowRight className="h-3.5 w-3.5" strokeWidth={2} />
               </button>
             </div>
@@ -568,15 +596,23 @@ export function TriageView() {
           </section>
 
           {petHandovers.length > 0 && (
-            <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  {activePet.name} 的歷史 30 秒交接單
+            <section className="rounded-2xl bg-white border border-slate-200/80 p-4 sm:p-5 shadow-hairline space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold text-slate-600">
+                  歷史交接單（{petHandovers.length}）
                 </h3>
-                <span className="text-[11px] text-slate-400">點擊重新出示給值班團隊</span>
+                {petHandovers.length > 2 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllHandovers((v) => !v)}
+                    className="text-[11px] font-semibold text-brand-700 hover:underline"
+                  >
+                    {showAllHandovers ? "只看最新 2 筆" : `展開全部 (${petHandovers.length})`}
+                  </button>
+                )}
               </div>
               <div className="space-y-2">
-                {petHandovers.map((ho) => (
+                {(showAllHandovers ? petHandovers : petHandovers.slice(0, 2)).map((ho) => (
                   <button
                     key={ho.id}
                     onClick={() => {
@@ -584,7 +620,7 @@ export function TriageView() {
                       setStep("result");
                       window.scrollTo(0, 0);
                     }}
-                    className="w-full rounded-xl border border-slate-200/80 bg-slate-50/50 p-3.5 text-left hover:border-slate-300 hover:bg-white transition flex items-center justify-between gap-3"
+                    className="w-full rounded-xl border border-slate-200/80 bg-slate-50/50 px-3.5 py-2.5 text-left hover:border-slate-300 hover:bg-white transition flex items-center justify-between gap-3"
                   >
                     <div className="min-w-0 space-y-1">
                       <div className="flex items-center gap-2">
@@ -613,74 +649,75 @@ export function TriageView() {
 
       {/* STEP 2: MULTI-SYSTEM + MULTI-SELECT + OTHER NOTES + ATOMIC VITAL SIGNS */}
       {step === "questions" && (
-        <div className="space-y-5 animate-fade">
-          <section className="rounded-2xl bg-white border border-slate-200/80 p-5 shadow-hairline space-y-3">
-            <div>
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                主訴紀錄
-              </p>
-              <p className="text-sm font-medium text-slate-900 leading-relaxed mt-0.5">
-                {symptomText || otherComplaintNote}
-              </p>
-              {symptomText && otherComplaintNote.trim() && (
-                <p className="text-xs text-brand-800 mt-1">
-                  其他補充主訴：{otherComplaintNote}
+        <div className="space-y-4 animate-fade">
+          <section className="rounded-2xl bg-white border border-slate-200/80 px-4 py-3.5 shadow-hairline space-y-2.5">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-semibold text-slate-900 leading-relaxed">
+                  {symptomText || otherComplaintNote}
                 </p>
-              )}
-            </div>
-            <div className="space-y-1.5 pt-2 border-t border-slate-100">
-              <p className="text-[11px] text-slate-500">
-                已納入檢核之臨床系統（可複選多個系統，包含車禍外傷與其他主訴）：
-              </p>
-              <div className="flex flex-wrap gap-1.5">
-                {(Object.keys(CATEGORY_LABELS) as TriageCategory[])
-                  .filter((k) => k !== "general")
-                  .map((cat) => {
-                    const selected = activeCategories.includes(cat);
-                    return (
-                      <button
-                        key={cat}
-                        type="button"
-                        onClick={() => toggleCategory(cat)}
-                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
-                          selected
-                            ? "bg-slate-900 text-white border-slate-900"
-                            : "bg-slate-50 text-slate-600 border-slate-200 hover:border-slate-300"
-                        }`}
-                      >
-                        {selected ? "✓ " : "+ "}
-                        {CATEGORY_LABELS[cat].split("（")[0]}
-                      </button>
-                    );
-                  })}
+                <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] text-slate-400">檢核系統：</span>
+                  {activeCategories.map((c) => (
+                    <span
+                      key={c}
+                      className="rounded-md bg-brand-50 border border-brand-200 px-2 py-0.5 text-[10px] font-semibold text-brand-800"
+                    >
+                      {CATEGORY_LABELS[c].split("（")[0]}
+                    </span>
+                  ))}
+                </div>
               </div>
+              <button
+                type="button"
+                onClick={() => setShowSystemPicker((v) => !v)}
+                className="shrink-0 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 transition"
+              >
+                {showSystemPicker ? "收合調整" : "調整系統／補充"}
+              </button>
             </div>
 
-            <div className="pt-1">
-              <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                其他主訴補充（選填，將一併寫入 30 秒急診交接單）
-              </label>
-              <input
-                value={otherComplaintNote}
-                onChange={(e) => setOtherComplaintNote(e.target.value)}
-                placeholder="若有上方未涵蓋的複合狀況或細節，可在此自由補充..."
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs focus:bg-white focus:border-brand-700 focus:outline-none"
-              />
-            </div>
+            {showSystemPicker && (
+              <div className="space-y-2.5 pt-2.5 border-t border-slate-100">
+                <div className="flex flex-wrap gap-1.5">
+                  {(Object.keys(CATEGORY_LABELS) as TriageCategory[])
+                    .filter((k) => k !== "general")
+                    .map((cat) => {
+                      const selected = activeCategories.includes(cat);
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => toggleCategory(cat)}
+                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                            selected
+                              ? "bg-slate-900 text-white border-slate-900"
+                              : "bg-slate-50 text-slate-600 border-slate-200 hover:border-slate-300"
+                          }`}
+                        >
+                          {selected ? "✓ " : "+ "}
+                          {CATEGORY_LABELS[cat].split("（")[0]}
+                        </button>
+                      );
+                    })}
+                </div>
+                <input
+                  value={otherComplaintNote}
+                  onChange={(e) => setOtherComplaintNote(e.target.value)}
+                  placeholder="補充其他複合狀況或細節（選填）..."
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs focus:bg-white focus:border-brand-700 focus:outline-none"
+                />
+              </div>
+            )}
           </section>
 
           {/* Part A: Syndrome-Specific Multi-Select Questions + "Other" Option */}
-          <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-5">
-            <div>
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-700">
-                Part A / 主訴專屬檢核（支援複選與其他狀況）
-              </p>
-              <h3 className="text-sm font-semibold text-slate-950 mt-0.5">
-                {activeCategories.map((c) => CATEGORY_LABELS[c]).join(" ＋ ")}
+          <section className="rounded-2xl bg-white border border-slate-200/80 p-4 sm:p-5 shadow-hairline space-y-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h3 className="text-sm font-semibold text-slate-950">
+                主訴狀況檢核（每題皆可複選）
               </h3>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                若毛孩同時出現多種表現，每一題皆可<strong>複選多個選項</strong>，也可點擊「＋其他狀況」補充。
-              </p>
+              <span className="text-[11px] text-slate-400">勾選有觀察到的表現即可</span>
             </div>
 
             <div className="space-y-5">
@@ -743,15 +780,13 @@ export function TriageView() {
             </div>
           </section>
 
-          {/* Part B: Independent Atomic Vital Signs Matrix (Multi-Select) + Objective Measurements */}
-          <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-5">
-            <div>
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-700">
-                Part B / 基礎生命徵象獨立檢核（ABCDE・可複選）
-              </p>
-              <h3 className="text-sm font-semibold text-slate-950 mt-0.5">
-                各項指標彼此獨立且支援複選，並可選填客觀體溫與休息呼吸次數
+          {/* Part B: Independent Atomic Vital Signs Matrix (Multi-Select) + Optional Objective Measurements */}
+          <section className="rounded-2xl bg-white border border-slate-200/80 p-4 sm:p-5 shadow-hairline space-y-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h3 className="text-sm font-semibold text-slate-950">
+                基礎生命徵象（可複選）
               </h3>
+              <span className="text-[11px] text-slate-400">沒有異常可略過</span>
             </div>
 
             <div className="divide-y divide-slate-100">
@@ -795,70 +830,78 @@ export function TriageView() {
                 );
               })}
 
-              {/* Optional Objective Measurements + Other Vital Observation */}
-              <div className="pt-4 space-y-3 text-xs">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block font-semibold text-slate-800 mb-1">
-                      客觀體溫（℃，選填）
-                    </label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      value={tempInput}
-                      onChange={(e) => setTempInput(e.target.value)}
-                      placeholder="若有量測請填（犬貓正常約 38.0–39.2）"
-                      className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 tabular-nums"
-                    />
+              {/* Optional Objective Measurements + Other Vital Observation (Collapsed by default) */}
+              <details className="pt-3 text-xs">
+                <summary className="cursor-pointer font-semibold text-slate-600 hover:text-slate-900">
+                  選填：填寫體溫、休息呼吸次數或其他觀察
+                </summary>
+                <div className="mt-3 space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-semibold text-slate-800 mb-1">
+                        體溫（℃，選填）
+                      </label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        value={tempInput}
+                        onChange={(e) => setTempInput(e.target.value)}
+                        placeholder="犬貓正常約 38.0–39.2"
+                        className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-800 mb-1">
+                        休息呼吸次數（次／分，選填）
+                      </label>
+                      <input
+                        type="number"
+                        value={rrInput}
+                        onChange={(e) => setRrInput(e.target.value)}
+                        placeholder="熟睡正常多 <30 次／分"
+                        className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 tabular-nums"
+                      />
+                    </div>
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-800 mb-1">
-                      休息呼吸次數（次／分，選填）
+                      其他外觀或生命徵象補充（選填）
                     </label>
                     <input
-                      type="number"
-                      value={rrInput}
-                      onChange={(e) => setRrInput(e.target.value)}
-                      placeholder="若有計數請填（熟睡正常多 <30 次／分）"
-                      className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 tabular-nums"
+                      value={otherSectionNotes["vitals_other"] || ""}
+                      onChange={(e) =>
+                        setOtherSectionNotes((prev) => ({
+                          ...prev,
+                          vitals_other: e.target.value,
+                        }))
+                      }
+                      placeholder="例如：耳朵四肢冰冷、流口水、瞳孔大小不一..."
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
                     />
                   </div>
                 </div>
-                <div>
-                  <label className="block font-semibold text-slate-800 mb-1">
-                    其他生命徵象或外觀補充（選填）
-                  </label>
-                  <input
-                    value={otherSectionNotes["vitals_other"] || ""}
-                    onChange={(e) =>
-                      setOtherSectionNotes((prev) => ({
-                        ...prev,
-                        vitals_other: e.target.value,
-                      }))
-                    }
-                    placeholder="例如：耳朵四肢冰冷、流口水、瞳孔大小不一..."
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-100">
-              <button
-                onClick={() => setStep("input")}
-                className="rounded-lg px-3.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 transition"
-              >
-                返回修改主訴
-              </button>
-              <button
-                onClick={handleEvaluate}
-                className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-5 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 transition"
-              >
-                <ShieldCheck className="h-4 w-4" strokeWidth={1.75} />
-                產出行動建議與 30 秒交接單
-              </button>
+              </details>
             </div>
           </section>
+
+          {/* Sticky Action Bar for Easy 1-Tap Submit */}
+          <div className="sticky bottom-20 md:bottom-4 z-30 rounded-2xl border border-slate-200/90 bg-white/95 backdrop-blur-md p-3 shadow-elevated flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setStep("input")}
+              className="rounded-xl px-3.5 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 transition"
+            >
+              ← 修改主訴
+            </button>
+            <button
+              type="button"
+              onClick={handleEvaluate}
+              className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 transition"
+            >
+              <ShieldCheck className="h-4 w-4" strokeWidth={1.75} />
+              產出分級與 30 秒交接單
+            </button>
+          </div>
         </div>
       )}
 

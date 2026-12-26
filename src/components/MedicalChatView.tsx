@@ -117,7 +117,7 @@ export function MedicalChatView({
 
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
-  const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Poll both sides of this pet-vet conversation
   const ownerStream = useCloudPoll(Boolean(petId), `chat-owner:${petId}`, () =>
@@ -146,7 +146,9 @@ export function MedicalChatView({
   }, [ownerStream.data, vetStream.data, petId, vetId, vetName]);
 
   useEffect(() => {
-    scrollEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
   }, [messages.length]);
 
   useEffect(() => {
@@ -165,10 +167,10 @@ export function MedicalChatView({
 
   const canSendToOther = role === "vet" || Boolean(vetId);
 
-  const sendCloudMessage = async (payload: ChatPayload) => {
+  const sendCloudMessage = async (payload: ChatPayload): Promise<boolean> => {
     if (!canSendToOther) {
       showToast("尚未綁定主治醫師", "請先輸入獸醫師代碼綁定後即可直接對話。", "amber");
-      return;
+      return false;
     }
     setSending(true);
     try {
@@ -187,8 +189,10 @@ export function MedicalChatView({
             : payload,
       });
       await refreshAll();
+      return true;
     } catch (err) {
       showToast("訊息未送出", err instanceof Error ? err.message : "雲端暫時連不上。", "amber");
+      return false;
     } finally {
       setSending(false);
     }
@@ -199,7 +203,10 @@ export function MedicalChatView({
     const text = draft.trim();
     if (!text || sending) return;
     setDraft("");
-    await sendCloudMessage({ summary: text });
+    const ok = await sendCloudMessage({ summary: text });
+    if (!ok) {
+      setDraft((prev) => (prev ? prev : text));
+    }
   };
 
   const handlePickPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -281,23 +288,30 @@ export function MedicalChatView({
         }
         setRecording(false);
         if (recordCancelRef.current || recordChunksRef.current.length === 0) return;
-        const audioBlob = new Blob(recordChunksRef.current, {
-          type: recorder.mimeType || "audio/webm",
-        });
-        const ext = audioBlob.type.includes("mp4") ? "m4a" : "webm";
-        const uploaded = await uploadCloudMedia(audioBlob, {
-          fileName: `voice-${Date.now()}.${ext}`,
-          contentType: audioBlob.type,
-        });
-        const url = uploaded ? uploaded.url : await saveBlobToDb(audioBlob);
-        await sendCloudMessage({
-          summary: `語音訊息（${Math.max(1, recordSecRef.current)} 秒）`,
-          attachment: {
-            kind: "audio",
-            url,
-            durationSec: Math.max(1, recordSecRef.current),
-          },
-        });
+        setSending(true);
+        try {
+          const audioBlob = new Blob(recordChunksRef.current, {
+            type: recorder.mimeType || "audio/webm",
+          });
+          const ext = audioBlob.type.includes("mp4") ? "m4a" : "webm";
+          const uploaded = await uploadCloudMedia(audioBlob, {
+            fileName: `voice-${Date.now()}.${ext}`,
+            contentType: audioBlob.type,
+          });
+          const url = uploaded ? uploaded.url : await saveBlobToDb(audioBlob);
+          await sendCloudMessage({
+            summary: `語音訊息（${Math.max(1, recordSecRef.current)} 秒）`,
+            attachment: {
+              kind: "audio",
+              url,
+              durationSec: Math.max(1, recordSecRef.current),
+            },
+          });
+        } catch {
+          showToast("語音傳送失敗", "請重新錄製或改用文字傳送。", "amber");
+        } finally {
+          setSending(false);
+        }
       };
 
       recorderRef.current = recorder;
@@ -346,7 +360,10 @@ export function MedicalChatView({
       </div>
 
       {/* Chat Stream */}
-      <div className="p-4 space-y-3 bg-slate-50/50 min-h-[260px] max-h-[460px] overflow-y-auto">
+      <div
+        ref={scrollContainerRef}
+        className="p-4 space-y-3 bg-slate-50/50 min-h-[260px] max-h-[460px] overflow-y-auto"
+      >
         {messages.length === 0 ? (
           <div className="py-12 text-center text-xs text-slate-400 space-y-1">
             <p>尚無對話紀錄。</p>
@@ -439,7 +456,6 @@ export function MedicalChatView({
             );
           })
         )}
-        <div ref={scrollEndRef} />
       </div>
 
       {/* Composer Bar (LINE-style: Photo / Video / Mic / Text / Send) */}

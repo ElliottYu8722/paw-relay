@@ -91,7 +91,7 @@ const DIARY_TAG_OPTIONS = [
   "用藥反應",
 ];
 
-export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "records" }) {
+export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "blood" | "visits" | "records" }) {
   const {
     activePet,
     diaries,
@@ -99,7 +99,8 @@ export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "r
     bloodTests,
     visits,
     unreadImagingCount,
-    markOwnerItemsRead,
+    markOwnerBloodRead,
+    markOwnerVisitsRead,
     addDiaryEntry,
     updateDiaryEntry,
     deleteDiaryEntry,
@@ -111,10 +112,16 @@ export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "r
     showToast,
   } = useAppStore();
 
-  const [subTab, setSubTab] = useState<SubTab>(mode === "records" ? "blood" : "diary");
+  const [subTab, setSubTab] = useState<SubTab>(
+    mode === "visits" ? "visits" : mode === "records" || mode === "blood" ? "blood" : "diary"
+  );
   const effectiveSubTab: SubTab =
     mode === "diary"
       ? "diary"
+      : mode === "blood"
+      ? "blood"
+      : mode === "visits"
+      ? "visits"
       : mode === "records" && (subTab === "diary" || subTab === "imaging")
       ? "blood"
       : subTab;
@@ -200,11 +207,15 @@ export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "r
   );
 
   useEffect(() => {
-    if ((effectiveSubTab === "blood" && unreadBloodCount > 0) || (effectiveSubTab === "visits" && unreadVisitCount > 0)) {
-      const id = setTimeout(() => markOwnerItemsRead(), 1200);
+    if (effectiveSubTab === "blood" && unreadBloodCount > 0) {
+      const id = setTimeout(() => markOwnerBloodRead(), 1200);
       return () => clearTimeout(id);
     }
-  }, [effectiveSubTab, unreadBloodCount, unreadVisitCount, markOwnerItemsRead]);
+    if (effectiveSubTab === "visits" && unreadVisitCount > 0) {
+      const id = setTimeout(() => markOwnerVisitsRead(), 1200);
+      return () => clearTimeout(id);
+    }
+  }, [effectiveSubTab, unreadBloodCount, unreadVisitCount, markOwnerBloodRead, markOwnerVisitsRead]);
 
   const petDiaries = useMemo(
     () => (activePet ? diaries.filter((d) => d.petId === activePet.id) : []),
@@ -673,7 +684,7 @@ export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "r
   );
 
   const visibleSubTabs =
-    mode === "diary"
+    mode === "diary" || mode === "blood" || mode === "visits"
       ? []
       : mode === "records"
       ? [
@@ -718,54 +729,42 @@ export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "r
 
       {/* === TAB 1: HEALTH DIARY (with Fecal Score 1–7, Urine CC optional, Weight & BCS 1–9) === */}
       {effectiveSubTab === "diary" && (
-        <div className="space-y-5">
-          <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="space-y-4">
+          <section className="rounded-2xl bg-white border border-slate-200/80 px-4 py-3.5 sm:px-5 sm:py-4 shadow-hairline space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
               <div>
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-700">
-                  Daily Observation & Fecal / Urine Log
-                </p>
-                <h3 className="text-base font-semibold text-slate-950 mt-0.5">
-                  {activePet.name}・居家健康日記（含 Fecal Score 1–7 ＆ 尿量 cc）
+                <h3 className="text-base font-semibold text-slate-950">
+                  {activePet.name}・健康日記
+                  <span className="ml-2 text-xs font-normal text-slate-400 tabular-nums">
+                    共 {petDiaries.length} 則
+                  </span>
                 </h3>
+                {discussItems.length > 0 && (
+                  <p className="text-[11px] text-rose-700 mt-0.5">
+                    最近血檢異常（建議回診討論）：{discussItems.map((m) => `${m.name} ${m.value}`).join("、")}
+                  </p>
+                )}
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {petDiaries.length > 0 && (
                   <button
                     type="button"
                     onClick={() => setShowDailyTrends((v) => !v)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition"
                   >
                     <TrendingUp className="h-3.5 w-3.5 text-brand-700" />
-                    {showDailyTrends ? "收合趨勢圖" : "便便／尿量／體重趨勢"}
+                    {showDailyTrends ? "收合趨勢" : "趨勢圖"}
                   </button>
                 )}
                 <button
                   onClick={openCreateDiary}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  新增今日觀察
+                  新增觀察
                 </button>
               </div>
             </div>
-            <ul className="space-y-1.5 text-xs text-slate-600 list-disc pl-4">
-              <li>
-                已記錄 <span className="font-semibold text-slate-900 tabular-nums">{petDiaries.length}</span> 則居家觀察（含 Purina 1–7 糞便評分、選填尿量 cc 數與影像，獸醫師端可即時檢視並雙向回覆）。
-              </li>
-              {discussItems.length > 0 ? (
-                <li>
-                  最近 IDEXX 血檢共有{" "}
-                  <span className="font-semibold text-rose-700">
-                    {discussItems.map((m) => `${m.name} (${m.value} ${m.unit})`).join("、")}
-                  </span>{" "}
-                  超出正常參考區間，建議回診時與獸醫師討論。
-                </li>
-              ) : (
-                <li>目前無超出 IDEXX 參考區間之血檢異常項目。</li>
-              )}
-            </ul>
-            <DisclaimerBanner compact label="就診前整理" />
           </section>
 
           {/* Collapsible Fecal Score / Urine CC / Weight Trend Chart */}
@@ -1468,36 +1467,26 @@ export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "r
         </div>
       )}
 
-      {/* === TAB 2: IDEXX BLOOD TEST TRACKER (Normal & Abnormal Shaded Ranges + 2 Owner Buttons + Vet Push) === */}
+      {/* === TAB 2: IDEXX BLOOD TEST TRACKER === */}
       {effectiveSubTab === "blood" && (
-        <div className="space-y-5">
-          <DisclaimerBanner compact label="IDEXX Catalyst / ProCyte 參考區間整理・實際判讀以原檢驗獸醫師說明為準" />
-
-          {petReports.some((r) => r.sentByVet) && (
-            <div className="rounded-2xl border border-brand-200 bg-brand-50/70 px-4 py-3 text-xs text-brand-950 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <BellRing className="h-4 w-4 text-brand-700 shrink-0" />
-                <span>
-                  已接收獸醫師端傳送之 IDEXX 血檢報告（共{" "}
-                  <strong>{petReports.filter((r) => r.sentByVet).length}</strong> 份院所直傳紀錄）。
-                </span>
-              </div>
-              <span className="text-[11px] font-semibold text-brand-700">醫病同步連線中</span>
-            </div>
-          )}
-
-          <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-5">
-            <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-4">
+          <section className="rounded-2xl bg-white border border-slate-200/80 p-4 sm:p-5 shadow-hairline space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-700">
-                  IDEXX Reference Intervals ・ {activePet.species === "cat" ? "成貓參考區間" : "成犬參考區間"}
-                </p>
-                <h3 className="text-base font-semibold text-slate-950 mt-0.5">
-                  {activePet.name}・血檢報告與區間底色比對
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  可由<strong>獸醫師端直接傳送</strong>，或由飼主選擇「拍照／PDF OCR」或「手動輸入（沒輸入到的項目自動忽略）」。
-                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-base font-semibold text-slate-950">
+                    {activePet.name}・IDEXX 血檢報告
+                  </h3>
+                  <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                    {activePet.species === "cat" ? "成貓參考區間" : "成犬參考區間"}
+                  </span>
+                  {petReports.some((r) => r.sentByVet) && (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-brand-50 border border-brand-200 px-2 py-0.5 text-[10px] font-semibold text-brand-800">
+                      <BellRing className="h-3 w-3" />
+                      院所同步 {petReports.filter((r) => r.sentByVet).length} 份
+                    </span>
+                  )}
+                </div>
               </div>
 
               {/* TWO PRIMARY OWNER BLOOD TEST ENTRY BUTTONS */}
@@ -1505,18 +1494,18 @@ export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "r
                 <button
                   type="button"
                   onClick={openOwnerOcrEntry}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-brand-700 px-3.5 py-2.5 text-xs font-semibold text-white hover:bg-brand-800 transition shadow-hairline"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-brand-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-brand-800 transition shadow-hairline"
                 >
-                  <ScanText className="h-4 w-4" />
-                  拍照／上傳報告 OCR
+                  <ScanText className="h-3.5 w-3.5" />
+                  拍照／PDF 辨識
                 </button>
                 <button
                   type="button"
                   onClick={openOwnerManualEntry}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 transition shadow-hairline"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition shadow-hairline"
                 >
-                  <Edit3 className="h-4 w-4" />
-                  手動輸入數值（未填自動忽略）
+                  <Edit3 className="h-3.5 w-3.5" />
+                  手動輸入
                 </button>
               </div>
             </div>
@@ -1888,35 +1877,34 @@ export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "r
               <div className="rounded-xl bg-slate-50 border border-slate-200/70 p-8 text-center space-y-2">
                 <p className="text-sm font-semibold text-slate-800">尚無血檢報告紀錄</p>
                 <p className="text-xs text-slate-500">
-                  可請看診獸醫師直接由獸醫師端傳送給您，或點擊上方「拍照／上傳報告 OCR」與「手動輸入數值」。
+                  可請看診獸醫師直接傳送，或點上方「拍照／PDF 辨識」與「手動輸入」。
                 </p>
               </div>
             )}
           </section>
+          <DisclaimerBanner compact label="IDEXX 參考區間僅供追蹤整理，判讀請以主治獸醫師說明為準。" />
         </div>
       )}
 
       {/* === TAB 3: CLINIC VISITS & VET-PUSHED POST-VISIT SUMMARIES === */}
       {effectiveSubTab === "visits" && (
         <div className="space-y-4">
-          <DisclaimerBanner compact label="就診紀錄與獸醫師傳送之診後白話摘要" />
-
           <div className="flex flex-wrap gap-2">
             <div className="relative flex-1 min-w-[200px]">
               <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 value={visitSearch}
                 onChange={(e) => setVisitSearch(e.target.value)}
-                placeholder="搜尋院所名稱、主訴、診後摘要或醫囑..."
-                className="w-full rounded-xl border border-slate-200/90 bg-white pl-10 pr-4 py-2.5 text-xs focus:border-brand-700 focus:outline-none shadow-hairline"
+                placeholder="搜尋院所、主訴或診後摘要..."
+                className="w-full rounded-xl border border-slate-200/90 bg-white pl-10 pr-4 py-2 text-xs focus:border-brand-700 focus:outline-none shadow-hairline"
               />
             </div>
             <button
               onClick={() => setShowNewVisit((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 transition"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition"
             >
               <Plus className="h-3.5 w-3.5" />
-              飼主自行補登就診
+              補登就診
             </button>
           </div>
 

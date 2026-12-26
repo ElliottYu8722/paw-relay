@@ -172,6 +172,10 @@ export function CareTrackersView() {
     if (!activeTracker) return;
     setCheckedRedFlags([]);
     setSelectedMetricKey(activeTracker.metricDefs[0]?.key || "");
+    setMetricInputValues({});
+    setMetricContext("");
+    setMetricNote("");
+    setShowTargetEditor(false);
     setTreatDate(getLocalToday());
     setTreatTime(getLocalTime());
     setEventDate(getLocalToday());
@@ -579,48 +583,38 @@ export function CareTrackersView() {
   };
 
   return (
-    <div className="space-y-5 animate-fade">
-      <DisclaimerBanner compact label="照護追蹤計畫・目標值與處置劑量一律依獸醫師設定，系統不自行判定" />
-
-      {/* Top Bar: User's Custom Trackers + Create New Tracker */}
-      <section className="rounded-2xl bg-white border border-slate-200/80 p-5 shadow-hairline space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-700">
-              Custom Care Trackers
-            </p>
-            <h2 className="text-base font-semibold text-slate-950 mt-0.5">
-              {activePet.name}・專屬長期照護與病程追蹤計畫
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              支援癲癇發作時間與時長事後補登、飼主自選給藥／施打時間點、腫瘤量測、腎病皮下輸液、心臟 SRR 與糖尿病追蹤。
-            </p>
-          </div>
+    <div className="space-y-4 animate-fade">
+      {/* Compact Top Bar: User's Custom Trackers + Create New Tracker */}
+      <section className="rounded-2xl bg-white border border-slate-200/80 p-4 shadow-hairline space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-semibold text-slate-950">
+            {activePet.name}・照護追蹤計畫
+          </h2>
           <button
             onClick={openCreateBuilder}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition"
           >
             <Plus className="h-3.5 w-3.5" />
-            新增追蹤計畫
+            新增計畫
           </button>
         </div>
 
         {petTrackers.length > 0 ? (
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-1.5">
             {petTrackers.map((t) => {
               const active = activeTracker?.id === t.id;
               return (
                 <button
                   key={t.id}
                   onClick={() => setSelectedTrackerId(t.id)}
-                  className={`rounded-xl border px-3.5 py-2 text-left text-xs transition ${
+                  className={`rounded-xl border px-3 py-1.5 text-left text-xs transition ${
                     active
                       ? "bg-slate-900 text-white border-slate-900 shadow-hairline"
                       : "bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-300 hover:bg-white"
                   }`}
                 >
                   <span className="font-semibold">{t.title}</span>
-                  <span className={`ml-2 text-[10px] ${active ? "text-slate-300" : "text-slate-400"}`}>
+                  <span className={`ml-1.5 text-[10px] ${active ? "text-slate-300" : "text-slate-400"}`}>
                     {t.categoryTag}
                   </span>
                 </button>
@@ -628,16 +622,16 @@ export function CareTrackersView() {
             })}
           </div>
         ) : (
-          <div className="rounded-xl bg-slate-50 border border-dashed border-slate-300 p-8 text-center space-y-3">
+          <div className="rounded-xl bg-slate-50 border border-dashed border-slate-300 p-6 text-center space-y-2.5">
             <p className="text-sm font-semibold text-slate-800">
-              尚未替 {activePet.name} 建立任何追蹤計畫
+              尚未替 {activePet.name} 建立追蹤計畫
             </p>
             <p className="text-xs text-slate-500 max-w-md mx-auto">
-              可從常見臨床範本快速建立，或完全從零自訂您要追蹤的數值指標、發作時間紀錄與外觀照片。
+              可從常見臨床範本快速建立（心臟呼吸次數、糖尿病、腎病輸液、癲癇等）。
             </p>
             <button
               onClick={openCreateBuilder}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-700 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-800 transition"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-brand-700 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-800 transition"
             >
               <Plus className="h-3.5 w-3.5" />
               建立第一個追蹤計畫
@@ -665,12 +659,12 @@ export function CareTrackersView() {
                   onClick={() => {
                     const key = respiratoryMetricKey(activeTracker);
                     if (key) setSelectedMetricKey(key);
-                    setCounterOpen(true);
+                    setCounterOpen((v) => !v);
                   }}
-                  className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-white"
+                  className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800 transition"
                 >
                   <Timer className="h-3.5 w-3.5" />
-                  量呼吸次數
+                  {counterOpen ? "收合呼吸計數器" : "量呼吸次數"}
                 </button>
               )}
               <button
@@ -698,61 +692,72 @@ export function CareTrackersView() {
             </div>
           </div>
 
-          {/* Customizable Red Flag Quick Check */}
+          {/* Collapsible Red Flag Quick Check (stays compact until opened or checked) */}
           {activeTracker.redFlagChecklist.length > 0 && (
-            <section className="rounded-2xl bg-white border border-slate-200/90 border-l-4 border-l-rose-600 p-4 sm:p-5 shadow-hairline space-y-3">
-              <p className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
-                <AlertTriangle className="h-4 w-4 text-rose-600" strokeWidth={1.75} />
-                本計畫紅燈警戒快篩（勾選任一項即建議聯絡獸醫師或改走急診）
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {activeTracker.redFlagChecklist.map((sign) => {
-                  const checked = checkedRedFlags.includes(sign);
-                  return (
-                    <button
-                      key={sign}
-                      onClick={() =>
-                        setCheckedRedFlags((prev) =>
-                          checked ? prev.filter((s) => s !== sign) : [...prev, sign]
-                        )
-                      }
-                      className={`rounded-lg px-3 py-1.5 text-xs font-medium border transition ${
-                        checked
-                          ? "bg-rose-600 text-white border-rose-600"
-                          : "bg-slate-50 text-slate-700 border-slate-200 hover:border-rose-300"
-                      }`}
-                    >
-                      {sign}
-                    </button>
-                  );
-                })}
-              </div>
-              {checkedRedFlags.length > 0 && (
-                <div className="rounded-xl bg-rose-600 p-3.5 text-white flex flex-wrap items-center justify-between gap-2 animate-fade">
-                  <span className="text-xs font-semibold">
-                    已觸發警戒觀察條件：請立即聯絡原看診獸醫師或切換急診分級模式
+            <details
+              open={checkedRedFlags.length > 0}
+              className="rounded-2xl bg-white border border-slate-200/90 border-l-4 border-l-rose-600 px-4 py-3 shadow-hairline"
+            >
+              <summary className="cursor-pointer text-xs font-semibold text-slate-900 flex items-center justify-between gap-2 list-none">
+                <span className="inline-flex items-center gap-1.5">
+                  <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0" strokeWidth={1.75} />
+                  紅燈警戒快篩（{activeTracker.redFlagChecklist.length} 項・符合任一項即建議急診）
+                </span>
+                {checkedRedFlags.length > 0 ? (
+                  <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                    已勾選 {checkedRedFlags.length}
                   </span>
-                  <button
-                    onClick={() => setOwnerTab("triage")}
-                    className="inline-flex items-center gap-1 rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-rose-700"
-                  >
-                    前往急診分級 <ArrowRight className="h-3.5 w-3.5" />
-                  </button>
+                ) : (
+                  <span className="text-[11px] font-medium text-slate-400">點此展開檢查</span>
+                )}
+              </summary>
+              <div className="mt-3 pt-2.5 border-t border-slate-100 space-y-2.5">
+                <div className="flex flex-wrap gap-1.5">
+                  {activeTracker.redFlagChecklist.map((sign) => {
+                    const checked = checkedRedFlags.includes(sign);
+                    return (
+                      <button
+                        key={sign}
+                        onClick={() =>
+                          setCheckedRedFlags((prev) =>
+                            checked ? prev.filter((s) => s !== sign) : [...prev, sign]
+                          )
+                        }
+                        className={`rounded-lg px-3 py-1.5 text-xs font-medium border transition ${
+                          checked
+                            ? "bg-rose-600 text-white border-rose-600"
+                            : "bg-slate-50 text-slate-700 border-slate-200 hover:border-rose-300"
+                        }`}
+                      >
+                        {sign}
+                      </button>
+                    );
+                  })}
                 </div>
-              )}
-            </section>
+                {checkedRedFlags.length > 0 && (
+                  <div className="rounded-xl bg-rose-600 p-3 text-white flex flex-wrap items-center justify-between gap-2 animate-fade">
+                    <span className="text-xs font-semibold">
+                      已觸發警戒條件：建議立即聯絡獸醫師或改走急診分級
+                    </span>
+                    <button
+                      onClick={() => setOwnerTab("triage")}
+                      className="inline-flex items-center gap-1 rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-rose-700"
+                    >
+                      前往急診分級 <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            </details>
           )}
 
           {/* MODULE 1: NUMERIC METRICS & TREND CHART */}
           {activeTracker.modules.metrics && activeTracker.metricDefs.length > 0 && (
-            <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-4">
+            <section className="rounded-2xl bg-white border border-slate-200/80 p-4 sm:p-5 shadow-hairline space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-700">
-                    Numeric Trends
-                  </p>
-                  <h4 className="text-sm font-semibold text-slate-950 mt-0.5">
-                    數值趨勢追蹤（{activeMetricDef?.label}）
+                  <h4 className="text-sm font-semibold text-slate-950">
+                    {activeMetricDef?.label} 紀錄與趨勢
                   </h4>
                   <p className="text-[11px] text-slate-500 mt-0.5">
                     {isRespMetric
@@ -760,10 +765,10 @@ export function CareTrackersView() {
                         ? `獸醫師提醒值：${activePet.restingRrAlertBpm} ${activeMetricDef?.unit ?? ""}`
                         : "獸醫師尚未設定提醒值"
                       : activeMetricDef?.targetLow !== undefined || activeMetricDef?.targetHigh !== undefined
-                      ? `獸醫師設定目標：${activeMetricDef?.targetLow ?? "—"} ～ ${
+                      ? `醫師目標：${activeMetricDef?.targetLow ?? "—"} ～ ${
                           activeMetricDef?.targetHigh ?? "—"
                         } ${activeMetricDef?.unit}`
-                      : "目標區間待獸醫師設定（系統不自行產生臨床閾值）"}
+                      : "目標區間待獸醫師設定"}
                   </p>
                 </div>
                 {!isRespMetric && (
@@ -1011,7 +1016,10 @@ export function CareTrackersView() {
                           )}
                         </div>
                         <button
+                          type="button"
                           onClick={() => deleteTrackerEntry(e.id)}
+                          aria-label="刪除此筆紀錄"
+                          title="刪除此筆紀錄"
                           className="p-1 text-slate-400 hover:text-rose-600 shrink-0"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -1479,6 +1487,7 @@ export function CareTrackersView() {
               )}
             </section>
           )}
+          <DisclaimerBanner compact label="追蹤目標值與處置劑量請依主治獸醫師設定。" />
         </div>
       )}
 

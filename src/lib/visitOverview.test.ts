@@ -98,3 +98,49 @@ test("cloud API supports two-way chat messages with media attachments", async ()
   assert.equal(body.delivery.kind, "message");
   assert.equal(body.delivery.payload.attachment?.kind, "audio");
 });
+
+test("cloud API preserves vet identity metadata on owner deliveries and marks them read via PATCH", async () => {
+  const store = createMemoryCloudStore({ now: 1700000000000 });
+  const createRes = await handleCloud(
+    new Request("http://127.0.0.1/api/cloud/deliveries", {
+      method: "POST",
+      body: JSON.stringify({
+        petId: "pet-pudding",
+        petName: "布丁",
+        ownerName: "林小姐",
+        kind: "visit",
+        targetType: "owner",
+        targetId: "pet-pudding",
+        senderRole: "vet",
+        senderName: "李妍慧醫師",
+        payload: {
+          summary: "今日看診重點已同步",
+          vetId: "vet-lee",
+          vetName: "李妍慧醫師",
+          clinicName: "桃園 24H 急診動物醫院",
+        },
+      }),
+    }),
+    store,
+    1700000000000
+  );
+  assert.equal(createRes.status, 200);
+  const created = (await createRes.json()) as {
+    delivery: { id: string; readAt: string | null; payload: { vetId?: string; clinicName?: string } };
+  };
+  assert.equal(created.delivery.readAt, null);
+  assert.equal(created.delivery.payload.vetId, "vet-lee");
+  assert.equal(created.delivery.payload.clinicName, "桃園 24H 急診動物醫院");
+
+  const patchRes = await handleCloud(
+    new Request(`http://127.0.0.1/api/cloud/deliveries/${created.delivery.id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ read: true }),
+    }),
+    store,
+    1700000005000
+  );
+  assert.equal(patchRes.status, 200);
+  const patched = (await patchRes.json()) as { delivery: { id: string; readAt: string | null } };
+  assert.ok(patched.delivery.readAt, "readAt should be populated after marking delivery read");
+});

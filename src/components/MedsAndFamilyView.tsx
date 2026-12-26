@@ -152,6 +152,7 @@ export function MedsAndFamilyView() {
   const [slotTimeSelection, setSlotTimeSelection] = useState<
     Record<string, { time: string; date: string }>
   >({});
+  const [editingSlotTimeKeys, setEditingSlotTimeKeys] = useState<Record<string, boolean>>({});
 
   // Add Family Member form
   const [showAddMember, setShowAddMember] = useState(false);
@@ -436,55 +437,91 @@ export function MedsAndFamilyView() {
       <div className="inline-grid grid-cols-2 w-full sm:w-auto gap-1 rounded-xl bg-slate-200/70 p-1">
         <button
           onClick={() => setSubView("meds")}
-          className={`flex items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition ${
+          className={`flex items-center justify-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold transition ${
             subView === "meds"
               ? "bg-white text-slate-950 shadow-hairline"
               : "text-slate-600 hover:text-slate-900"
           }`}
         >
           <Pill className="h-3.5 w-3.5" strokeWidth={1.75} />
-          處方用藥＆自選給藥時間點
+          處方用藥 ({petMeds.length})
         </button>
         <button
           onClick={() => setSubView("prevention")}
-          className={`flex items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition ${
+          className={`flex items-center justify-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold transition ${
             subView === "prevention"
               ? "bg-white text-slate-950 shadow-hairline"
               : "text-slate-600 hover:text-slate-900"
           }`}
         >
           <Shield className="h-3.5 w-3.5" strokeWidth={1.75} />
-          寄生蟲＆預防針紀錄 ({prevention.filter((p) => p.petId === activePet.id).length})
+          疫苗＆驅蟲 ({prevention.filter((p) => p.petId === activePet.id).length})
         </button>
       </div>
 
-      {/* === SUBVIEW 1: MEDICATIONS (OWNER-SELECTABLE TIME POINTS) & FAMILY SHARING === */}
+      {/* === SUBVIEW 1: MEDICATIONS & COMPACT FAMILY BAR === */}
       {subView === "meds" && (
         <>
-          <DisclaimerBanner compact label="用藥紀錄・給藥時間點可由飼主依作息與醫囑自選・不提供換藥建議" />
-
-          {/* Family Role Switcher */}
-          <section className="rounded-2xl bg-white border border-slate-200/80 p-5 shadow-hairline space-y-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Users className="h-4 w-4 text-brand-700" strokeWidth={1.75} />
-                <h3 className="text-sm font-semibold text-slate-950">
-                  家庭成員共享照護（防重複餵藥角色切換）
-                </h3>
+          {/* Compact 1-Line Family Role Switcher */}
+          <section className="rounded-2xl bg-white border border-slate-200/80 px-4 py-3 shadow-hairline space-y-2.5">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 shrink-0">
+                <Users className="h-3.5 w-3.5 text-brand-700" strokeWidth={1.75} />
+                操作者
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5 flex-1">
+                {familyMembers.map((member) => {
+                  const active = member.id === activeMember.id;
+                  return (
+                    <div
+                      key={member.id}
+                      onClick={() => setActiveMemberId(member.id)}
+                      className={`cursor-pointer inline-flex items-center gap-1.5 rounded-full border pl-1 pr-2.5 py-1 transition ${
+                        active
+                          ? "border-slate-900 bg-slate-900 text-white"
+                          : "border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300"
+                      }`}
+                    >
+                      <span
+                        className={`h-5 w-5 rounded-full ${
+                          active ? "bg-white/20 text-white" : `${member.avatarColor} text-white`
+                        } text-[10px] font-semibold flex items-center justify-center shrink-0`}
+                      >
+                        {member.name.slice(0, 1)}
+                      </span>
+                      <span className="font-semibold text-[11px]">{member.name}</span>
+                      {familyMembers.length > 1 && member.id !== "self-owner" && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            removeFamilyMember(member.id);
+                          }}
+                          className={`ml-0.5 ${active ? "text-white/70 hover:text-white" : "text-slate-400 hover:text-rose-600"}`}
+                          title="移除成員"
+                          aria-label={`移除 ${member.name}`}
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => setShowAddMember((v) => !v)}
+                  className="inline-flex items-center gap-1 rounded-full border border-dashed border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:border-slate-400 hover:text-slate-900 transition"
+                >
+                  <UserPlus className="h-3 w-3 text-brand-700" />
+                  新增家人
+                </button>
               </div>
-              <button
-                onClick={() => setShowAddMember((v) => !v)}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 transition"
-              >
-                <UserPlus className="h-3.5 w-3.5 text-brand-700" />
-                新增家庭成員
-              </button>
             </div>
 
             {showAddMember && (
               <form
                 onSubmit={handleCreateMember}
-                className="rounded-xl border border-brand-600/35 bg-brand-50/35 p-3.5 grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs animate-fade"
+                className="rounded-xl border border-brand-600/35 bg-brand-50/35 p-3 grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs animate-fade"
               >
                 <input
                   required
@@ -516,57 +553,6 @@ export function MedsAndFamilyView() {
                 </button>
               </form>
             )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              {familyMembers.map((member) => {
-                const active = member.id === activeMember.id;
-                return (
-                  <div
-                    key={member.id}
-                    onClick={() => setActiveMemberId(member.id)}
-                    className={`cursor-pointer rounded-xl border p-3 text-left transition flex items-center justify-between gap-2 ${
-                      active
-                        ? "border-slate-900 bg-slate-50 ring-1 ring-slate-900"
-                        : "border-slate-200/80 bg-white hover:border-slate-300"
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span
-                        className={`h-7 w-7 rounded-full ${member.avatarColor} text-white text-xs font-semibold flex items-center justify-center shrink-0`}
-                      >
-                        {member.name.slice(0, 1)}
-                      </span>
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-slate-900 truncate">{member.name}</p>
-                        <p className="text-[10px] text-slate-500">
-                          {member.role === "admin"
-                            ? "管理者"
-                            : member.role === "caregiver"
-                            ? "照顧者"
-                            : "僅檢視權限"}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      {active && <Check className="h-3.5 w-3.5 text-slate-900" />}
-                      {familyMembers.length > 1 && member.id !== "self-owner" && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            removeFamilyMember(member.id);
-                          }}
-                          className="p-1 text-slate-400 hover:text-rose-600"
-                          title="移除成員"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
           </section>
 
           {duplicateIngredients.length > 0 && (
@@ -589,16 +575,16 @@ export function MedsAndFamilyView() {
             </div>
           )}
 
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-slate-900">
-              {activePet.name}・處方用藥與飼主自選給藥時間點
+              {activePet.name} 的處方用藥
             </h3>
             <button
               onClick={openAddMedForm}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition"
             >
               <Plus className="h-3.5 w-3.5" />
-              新增處方用藥
+              新增用藥
             </button>
           </div>
 
@@ -874,10 +860,12 @@ export function MedsAndFamilyView() {
                     </div>
                   )}
 
-                  {/* Daily Slots with Owner-Selectable Actual Dose Time + 3-state logging */}
+                  {/* Daily Slots with Clean 1-Tap Logging & On-Demand Time Adjuster */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {med.slots.map((slot) => {
+                      const slotKey = `${med.id}::${slot}`;
                       const chosen = getSlotChosenDateTime(med.id, slot);
+                      const timeOpen = Boolean(editingSlotTimeKeys[slotKey]);
                       const latestDayLog = med.logs.find(
                         (l) => l.date === chosen.date && l.slotLabel === slot
                       );
@@ -897,9 +885,9 @@ export function MedsAndFamilyView() {
                           }`}
                         >
                           <div className="flex items-start justify-between gap-2">
-                            <div>
+                            <div className="min-w-0">
                               <p className="text-xs font-semibold text-slate-900 tabular-nums">
-                                排定時段：{slot}
+                                {slot}
                               </p>
                               {latestDayLog ? (
                                 <p
@@ -907,48 +895,63 @@ export function MedsAndFamilyView() {
                                     isGiven ? "text-emerald-800" : "text-amber-900"
                                   }`}
                                 >
-                                  {latestDayLog.takenBy} 於{" "}
-                                  <strong>{latestDayLog.takenAt}</strong>{" "}
-                                  {isGiven ? "已完成給藥" : isMissed ? "標記漏給" : "記錄餵後吐出"}
+                                  {latestDayLog.takenBy} · <strong>{latestDayLog.takenAt}</strong>{" "}
+                                  {isGiven ? "已給藥" : isMissed ? "漏給" : "吐出"}
                                 </p>
                               ) : (
-                                <p className="text-[11px] text-slate-400 mt-0.5">此日尚未登錄</p>
+                                <p className="text-[11px] text-slate-400 mt-0.5">尚未登錄</p>
                               )}
                             </div>
-                            {isGiven ? (
-                              <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-                            ) : (
-                              <Bell className="h-4 w-4 text-slate-400 shrink-0" />
-                            )}
-                          </div>
-
-                          {/* Owner-selectable actual dosing time & date */}
-                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                            <span className="text-slate-500 flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditingSlotTimeKeys((prev) => ({
+                                  ...prev,
+                                  [slotKey]: !prev[slotKey],
+                                }))
+                              }
+                              className="shrink-0 inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-500 hover:text-slate-900 transition"
+                            >
                               <Clock className="h-3 w-3 text-brand-700" />
-                              實際給藥時間：
-                            </span>
-                            <input
-                              type="date"
-                              value={chosen.date}
-                              onChange={(e) => setSlotChosenDate(med.id, slot, e.target.value)}
-                              className="rounded border border-slate-200 bg-white px-1.5 py-1 text-[11px] tabular-nums"
-                            />
-                            <input
-                              type="time"
-                              value={chosen.time}
-                              onChange={(e) => setSlotChosenTime(med.id, slot, e.target.value)}
-                              className="rounded border border-slate-200 bg-white px-1.5 py-1 text-[11px] font-semibold tabular-nums"
-                            />
+                              {timeOpen ? "完成" : "改時間"}
+                            </button>
                           </div>
 
-                          <div className="flex flex-wrap gap-1.5">
+                          {timeOpen && (
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] pt-1">
+                              <input
+                                type="date"
+                                value={chosen.date}
+                                onChange={(e) => setSlotChosenDate(med.id, slot, e.target.value)}
+                                className="rounded border border-slate-200 bg-white px-1.5 py-1 text-[11px] tabular-nums"
+                              />
+                              <input
+                                type="time"
+                                value={chosen.time}
+                                onChange={(e) => setSlotChosenTime(med.id, slot, e.target.value)}
+                                className="rounded border border-slate-200 bg-white px-1.5 py-1 text-[11px] font-semibold tabular-nums"
+                              />
+                            </div>
+                          )}
+
+                          <div className="flex items-center gap-1.5">
                             <button
                               disabled={activeMember.role === "viewer"}
                               onClick={() => handleDoseClick(med.id, med.name, slot)}
-                              className="flex-1 rounded-lg bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800 disabled:opacity-40 transition"
+                              className={`flex-1 inline-flex items-center justify-center gap-1 rounded-lg px-3 py-2 text-xs font-semibold transition disabled:opacity-40 ${
+                                isGiven
+                                  ? "border border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-50"
+                                  : "bg-slate-900 text-white hover:bg-slate-800"
+                              }`}
                             >
-                              {isGiven ? "已給藥（防重複防呆）" : `依 ${chosen.time} 登錄已給藥`}
+                              {isGiven ? (
+                                <>
+                                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                                  已給藥
+                                </>
+                              ) : (
+                                `打卡已給藥`
+                              )}
                             </button>
                             <button
                               disabled={activeMember.role === "viewer"}
@@ -962,7 +965,7 @@ export function MedsAndFamilyView() {
                                   chosen.date
                                 )
                               }
-                              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-amber-50 hover:text-amber-900 disabled:opacity-40 transition"
+                              className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-[11px] font-medium text-slate-600 hover:bg-amber-50 hover:text-amber-900 disabled:opacity-40 transition"
                             >
                               漏給
                             </button>
@@ -978,7 +981,7 @@ export function MedsAndFamilyView() {
                                   chosen.date
                                 )
                               }
-                              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-rose-50 hover:text-rose-800 disabled:opacity-40 transition"
+                              className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-[11px] font-medium text-slate-600 hover:bg-rose-50 hover:text-rose-800 disabled:opacity-40 transition"
                             >
                               吐出
                             </button>
@@ -1003,16 +1006,16 @@ export function MedsAndFamilyView() {
             </div>
           </section>
 
-          {/* Audit Log */}
+          {/* Collapsed Audit Log */}
           {auditLogs.length > 0 && (
-            <section className="rounded-2xl bg-white border border-slate-200/80 p-5 shadow-hairline space-y-3">
-              <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                <History className="h-3.5 w-3.5" />
-                家庭共享操作軌跡
-              </h4>
-              <div className="divide-y divide-slate-100 max-h-52 overflow-y-auto">
+            <details className="rounded-2xl bg-white border border-slate-200/80 px-4 py-3 shadow-hairline text-xs">
+              <summary className="cursor-pointer font-semibold text-slate-600 hover:text-slate-900 inline-flex items-center gap-1.5">
+                <History className="h-3.5 w-3.5 text-slate-400" />
+                家庭操作紀錄（最近 {Math.min(8, auditLogs.length)} 筆）
+              </summary>
+              <div className="divide-y divide-slate-100 max-h-52 overflow-y-auto mt-2.5 pt-2 border-t border-slate-100">
                 {auditLogs.slice(0, 8).map((log) => (
-                  <div key={log.id} className="py-2.5 text-xs">
+                  <div key={log.id} className="py-2 text-xs">
                     <div className="flex justify-between text-slate-500">
                       <span className="font-semibold text-slate-900">
                         {log.actor}・{log.action}
@@ -1023,27 +1026,24 @@ export function MedsAndFamilyView() {
                   </div>
                 ))}
               </div>
-            </section>
+            </details>
           )}
+
+          <DisclaimerBanner compact label="用藥紀錄僅供提醒與核對，調藥或停藥請洽原開立獸醫師。" />
         </>
       )}
 
       {/* === SUBVIEW 2: PARASITE & VACCINE PREVENTION RECORDS === */}
       {subView === "prevention" && (
         <div className="space-y-4 animate-fade">
-          <DisclaimerBanner compact label="疫苗預防針與體內外寄生蟲預防紀錄・實際施打時程請依看診獸醫師評估" />
-
-          <section className="rounded-2xl bg-white border border-slate-200/80 p-5 sm:p-6 shadow-hairline space-y-4">
-            <div className="flex flex-wrap items-start justify-between gap-3">
+          <section className="rounded-2xl bg-white border border-slate-200/80 p-4 sm:p-5 shadow-hairline space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-700">
-                  Vaccines & Parasite PreventionPassport
-                </p>
-                <h3 className="text-base font-semibold text-slate-950 mt-0.5">
-                  {activePet.name}・預防針與內外寄生蟲防護護照
+                <h3 className="text-base font-semibold text-slate-950">
+                  {activePet.name}・疫苗＆驅蟲護照
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  集中管理年度核心疫苗、狂犬病、心絲蟲、跳蚤壁蝨與腸道驅蟲批號，支援匯出手機到期提醒 (.ics) 與獸醫師端直接登錄。
+                  記錄疫苗、心絲蟲與內外驅蟲到期日，可匯出手機行事曆提醒。
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">

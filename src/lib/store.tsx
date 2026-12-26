@@ -19,6 +19,7 @@ import {
 } from "@/data/demoData";
 import { TRACKER_TEMPLATES } from "@/data/trackerTemplates";
 import { isRespiratoryRateTracker } from "@/lib/breathingRate";
+import { patchDelivery } from "@/lib/cloud/client";
 import { uploadPhoto } from "@/lib/community/client";
 import { clearDemoDaily, clearStaleDemo, DEMO_FLAG, demoBootAction } from "@/lib/daily/store";
 import { clearAllImagesFromDb, getImageFromDb, saveImageToDb } from "@/lib/imageDb";
@@ -66,6 +67,7 @@ import type {
 
 const REAL_STORAGE_KEY = "paw_relay_real_workspace_v3";
 const REALTIME_CHANNEL_NAME = "paw_relay_realtime_v1";
+const OWNER_READ_DELIVERIES_KEY = "paw_relay_owner_read_deliveries_v1";
 
 export type AppMode = "owner" | "vet";
 export type OwnerTab =
@@ -201,7 +203,11 @@ interface AppContextValue extends WorkspaceState {
   unreadLabsAndVisitsCount: number;
   unreadImagingCount: number;
   markOwnerItemsRead: () => void;
+  markOwnerBloodRead: () => void;
+  markOwnerVisitsRead: () => void;
   markOwnerImagingRead: () => void;
+  readCloudDeliveryIds: Record<string, boolean>;
+  markCloudDeliveriesRead: (ids: string[]) => void;
 
   toast: ToastNotification | null;
   showToast: (title: string, body: string, tone?: ToastNotification["tone"], ms?: number) => void;
@@ -367,6 +373,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [pendingDemoScenarioId, setPendingDemoScenarioId] = useState<string | null>(null);
   const [breathingCounterToken, setBreathingCounterToken] = useState(0);
   const [toast, setToast] = useState<ToastNotification | null>(null);
+  const [readCloudDeliveryIds, setReadCloudDeliveryIds] = useState<Record<string, boolean>>({});
   const channelRef = useRef<BroadcastChannel | null>(null);
 
   const showToast = (
@@ -391,6 +398,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     } catch {
       // Ignore unreadable session storage.
+    }
+    try {
+      const savedRead = localStorage.getItem(OWNER_READ_DELIVERIES_KEY);
+      if (savedRead) {
+        const parsed = JSON.parse(savedRead) as Record<string, boolean>;
+        if (parsed && typeof parsed === "object") setReadCloudDeliveryIds(parsed);
+      }
+    } catch {
+      // Ignore unreadable delivery read cache.
     }
     setSessionHydrated(true);
   }, []);
@@ -564,6 +580,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }));
   };
 
+  const markOwnerBloodRead = () => {
+    if (!activePet) return;
+    setCurrentState((prev) => ({
+      ...prev,
+      bloodTests: prev.bloodTests.map((b) =>
+        b.petId === activePet.id && b.unreadByOwner ? { ...b, unreadByOwner: false } : b
+      ),
+    }));
+  };
+
+  const markOwnerVisitsRead = () => {
+    if (!activePet) return;
+    setCurrentState((prev) => ({
+      ...prev,
+      visits: prev.visits.map((v) =>
+        v.petId === activePet.id && v.unreadByOwner ? { ...v, unreadByOwner: false } : v
+      ),
+    }));
+  };
+
   const markOwnerImagingRead = () => {
     if (!activePet) return;
     setCurrentState((prev) => ({
@@ -572,6 +608,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ir.petId === activePet.id && ir.unreadByOwner ? { ...ir, unreadByOwner: false } : ir
       ),
     }));
+  };
+
+  const markCloudDeliveriesRead = (ids: string[]) => {
+    const fresh = ids.filter((id) => id && !readCloudDeliveryIds[id]);
+    if (fresh.length === 0) return;
+    setReadCloudDeliveryIds((prev) => {
+      const next = { ...prev };
+      for (const id of fresh) next[id] = true;
+      try {
+        localStorage.setItem(OWNER_READ_DELIVERIES_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage failures.
+      }
+      return next;
+    });
+    for (const id of fresh) {
+      void patchDelivery(id, { read: true }).catch(() => undefined);
+    }
   };
 
   const appendAudit = (actor: string, action: string, detail: string): AuditLogEntry => ({
@@ -587,7 +641,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!hydrated || typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
     const syncParam = params.get("vet_sync");
-    if (!syncParam) return;
+    if (!syncParam || !syncParam.includes("PAWSYNC1.")) return;
     const res = importVetSyncCode(syncParam);
     if (res.ok) {
       setMode("owner");
@@ -2263,6 +2317,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const clearAllLocalData = async () => {
     localStorage.removeItem(REAL_STORAGE_KEY);
+    localStorage.removeItem(OWNER_READ_DELIVERIES_KEY);
+    setReadCloudDeliveryIds({});
     try {
       applySessionAction(localStorage, { type: "logout" });
     } catch {
@@ -2357,7 +2413,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         unreadLabsAndVisitsCount,
         unreadImagingCount,
         markOwnerItemsRead,
+        markOwnerBloodRead,
+        markOwnerVisitsRead,
         markOwnerImagingRead,
+        readCloudDeliveryIds,
+        markCloudDeliveriesRead,
         toast,
         showToast,
         dismissToast: () => setToast(null),

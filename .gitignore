@@ -38,3 +38,6 @@ next-env.d.ts
 .chat-dev.json
 .cloud-dev.json
 .dev.vars
+
+# Tesseract local CLI cache
+*.traineddata

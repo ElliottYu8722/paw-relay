@@ -57,6 +57,7 @@ import {
   getLabSpecForSpecies,
   LAB_PANEL_CATEGORIES,
   LabPanelCategory,
+  readFileAsDataUrl,
   runOfflineLabOcr,
   SPECIES_LAB_PANEL,
 } from "@/lib/labOcr";
@@ -515,10 +516,12 @@ export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "b
             setOcrProgress(pct)
           )
         : await (async () => {
-            const dataUrl = await compressImageFile(file, 1800, 0.88);
-            const photoRef = await saveImageToDb(dataUrl);
+            // Run OCR on full-resolution original file so tall screenshots never lose decimal dots!
+            const fullOriginalUrl = await readFileAsDataUrl(file);
+            const archiveThumb = await compressImageFile(file, 1600, 0.85);
+            const photoRef = await saveImageToDb(archiveThumb);
             setLabPhotoRef(photoRef);
-            return runOfflineLabOcr(dataUrl, activePet.species, setOcrProgress);
+            return runOfflineLabOcr(fullOriginalUrl, activePet.species, setOcrProgress);
           })();
 
       if (isPdf && ocrRes.pagePreviewDataUrl) {
@@ -1622,6 +1625,11 @@ export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "b
                     />
                     <div className="text-[11px] text-slate-600 space-y-1 min-w-0 flex-1">
                       <p className="font-semibold text-slate-900">已附加報告影像（點擊可放大核對）</p>
+                      {ocrEngineLabel?.includes("離線") && (
+                        <p className="rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-[10px] text-amber-950 leading-relaxed">
+                          目前使用離線 OCR（低解析截圖偶爾會漏小數點，請核對數值）。若手邊有<strong>原始 .pdf 檔</strong>直接上傳可達 100% 精準，或到右上角「⋯ → 資料備份與 AI 設定」貼入 Gemini Key 啟用高精度 AI 視覺辨識。
+                        </p>
+                      )}
                       {ocrRawText && (
                         <details className="text-[10px] text-slate-500">
                           <summary className="cursor-pointer font-medium text-brand-700">

@@ -68,6 +68,7 @@ import {
   extractPdfLabReport,
   getLabSpecForSpecies,
   parseLabTextToIdexxMetrics,
+  readFileAsDataUrl,
   runOfflineLabOcr,
   SPECIES_LAB_PANEL,
 } from "@/lib/labOcr";
@@ -965,10 +966,11 @@ export function VetWorkspaceView() {
           );
         }
       } else {
-        const dataUrl = await compressImageFile(file, 1800, 0.88);
-        const ref = await saveImageToDb(dataUrl);
+        const fullOriginalUrl = await readFileAsDataUrl(file);
+        const archiveThumb = await compressImageFile(file, 1600, 0.86);
+        const ref = await saveImageToDb(archiveThumb);
         setPdfPreviewRef(ref);
-        const ocrRes = await runOfflineLabOcr(dataUrl, activePet.species, setPdfProgress);
+        const ocrRes = await runOfflineLabOcr(fullOriginalUrl, activePet.species, setPdfProgress);
         setPdfRawText(ocrRes.rawText);
         setPdfMethodTag(ocrRes.engine === "gemini_vision" ? "AI視覺辨識" : "圖片增強OCR");
         if (ocrRes.detectedDate) setVetLabDate(ocrRes.detectedDate);

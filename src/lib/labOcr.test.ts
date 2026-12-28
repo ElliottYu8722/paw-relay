@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  classifyLabImageStyle,
   extractLabDateFromText,
   extractLabTitleFromText,
   normalizeGeminiLabPayload,
@@ -197,4 +198,47 @@ test("reconstructLinesFromTsv and normalizeGeminiLabPayload produce accurate str
   assert.equal(norm.metrics.find((m) => m.code === "WBC")?.value, 12.65);
   assert.equal(norm.metrics.find((m) => m.code === "PLT")?.value, 382);
   assert.equal(norm.metrics.find((m) => m.code === "PHOS")?.value, 4.6);
+});
+
+test("parseLabTextToIdexxMetrics rejects corrupt decimal-dropped ref ranges and guards CL against mg/dL Glucose misreads", () => {
+  const noisyOcrText = `
+MCHC  34.4  g/dL  320-378
+NEU  8.16  K/uL  295-1164
+CREA  1.0  mg/dL  5-18
+GLOB  3.0  g/dL  25-45
+BASO  0.02  K/uL  0-10
+HGE  18.0  g/dL  131-208
+SOMA  11  ug/dL  0-14
+cL  100  mgidL  74-143
+`;
+  const parsed = parseLabTextToIdexxMetrics(noisyOcrText, "dog");
+  const byCode = new Map(parsed.map((m) => [m.code, m]));
+
+  // All corrupt decimal-dropped ranges must fall back cleanly to true canine IDEXX defaults!
+  assert.equal(byCode.get("MCHC")?.refLow, 32.0);
+  assert.equal(byCode.get("MCHC")?.refHigh, 37.9);
+  assert.equal(byCode.get("NEU")?.refLow, 2.95);
+  assert.equal(byCode.get("NEU")?.refHigh, 11.64);
+  assert.equal(byCode.get("CREA")?.refLow, 0.5);
+  assert.equal(byCode.get("CREA")?.refHigh, 1.8);
+  assert.equal(byCode.get("GLOB")?.refLow, 2.5);
+  assert.equal(byCode.get("GLOB")?.refHigh, 4.5);
+  assert.equal(byCode.get("BASO")?.refLow, 0.0);
+  assert.equal(byCode.get("BASO")?.refHigh, 0.1);
+  assert.equal(byCode.get("HGB")?.value, 18.0);
+  assert.equal(byCode.get("SDMA")?.value, 11);
+  // "cL 100 mgidL" is misread Glucose and must NEVER be classified as Chloride (mmol/L)
+  assert.equal(byCode.get("CL"), undefined);
+
+  // Image style classifier cleanly separates digital white screenshots from pink camera photos
+  const whiteBuf = new Uint8ClampedArray(20 * 20 * 4).fill(252);
+  assert.equal(classifyLabImageStyle(whiteBuf, 20, 20), "digital_white");
+  const pinkBuf = new Uint8ClampedArray(20 * 20 * 4);
+  for (let i = 0; i < 400; i += 1) {
+    pinkBuf[i * 4] = 220;
+    pinkBuf[i * 4 + 1] = 195;
+    pinkBuf[i * 4 + 2] = 188;
+    pinkBuf[i * 4 + 3] = 255;
+  }
+  assert.equal(classifyLabImageStyle(pinkBuf, 20, 20), "camera_photo");
 });

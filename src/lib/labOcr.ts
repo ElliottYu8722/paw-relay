@@ -40,7 +40,7 @@ export const SPECIES_LAB_PANEL: LabMetricSpec[] = [
     unit: "µg/dL",
     catRef: [0, 14],
     dogRef: [0, 14],
-    ocrAliases: /\bSDMA\b/i,
+    ocrAliases: /\b(SDMA|SOMA)\b/i,
     plausibleRange: [0, 200],
   },
   {
@@ -368,7 +368,7 @@ export const SPECIES_LAB_PANEL: LabMetricSpec[] = [
     unit: "g/dL",
     catRef: [9.8, 16.2],
     dogRef: [13.1, 20.5],
-    ocrAliases: /(?<!RETIC[- ])(?<![A-Z])(HEMOGLOBIN|HGB|HB)(?![A-Z])/i,
+    ocrAliases: /(?<!RETIC[- ])(?<![A-Z])(HEMOGLOBIN|HGB|HGE|HB)(?![A-Z])/i,
     plausibleRange: [2, 30],
   },
   {
@@ -782,6 +782,12 @@ export function parseLabTextToIdexxMetrics(
 
       if (seenCodes.has(targetSpec.code)) continue;
 
+      // Guard: OCR sometimes misreads "GLU 100 mg/dL 74-143" as "cL 100 mgidL 74-143".
+      // Chloride is NEVER measured in mg/dL (always mmol/L or mEq/L).
+      if (targetSpec.code === "CL" && /mg\s*\/?\s*[i1l]?d[l1]/i.test(rawSlice)) {
+        continue;
+      }
+
       const cleanedSlice = stripUnitExponents(rawSlice);
 
       // Detect optional explicit printed reference range e.g. "0.8 - 2.4" or "(71 - 159)"
@@ -814,7 +820,22 @@ export function parseLabTextToIdexxMetrics(
       if (rangeHit) {
         const parsedLow = Number(rangeHit[1]);
         const parsedHigh = Number(rangeHit[2]);
-        if (Number.isFinite(parsedLow) && Number.isFinite(parsedHigh) && parsedHigh > parsedLow) {
+        // Only accept printed ref range if it stays within plausible scale of IDEXX defaults
+        // (prevents missed decimal dots like "320-378" or "295-1164" from corrupting ref intervals!)
+        const plausibleHigh =
+          parsedHigh <= Math.max(defaultHigh * 2.4, defaultHigh + 5) &&
+          parsedHigh >= defaultHigh * 0.4;
+        const plausibleLow =
+          parsedLow >= 0 &&
+          parsedLow <= Math.max(defaultLow * 2.5 + 2, defaultHigh * 0.95) &&
+          (defaultLow === 0 || parsedLow >= defaultLow * 0.25);
+        if (
+          Number.isFinite(parsedLow) &&
+          Number.isFinite(parsedHigh) &&
+          parsedHigh > parsedLow &&
+          plausibleLow &&
+          plausibleHigh
+        ) {
           refLow = parsedLow;
           refHigh = parsedHigh;
         }
@@ -975,9 +996,55 @@ export function preprocessRgbaForLabOcr(
   return out;
 }
 
-/** Browser Canvas wrapper: upscales small images to ~1800px and runs grid-line & shadow removal. */
-async function preprocessImageUrlForTesseract(imageSrc: string): Promise<string> {
-  if (typeof document === "undefined") return imageSrc;
+/**
+ * Classify whether a blood report image is a clean digital white-background screenshot/export
+ * (e.g. IDEXX PDF screenshot) vs a camera photo of colored/shadowed clinic paper.
+ */
+export function classifyLabImageStyle(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number
+): "digital_white" | "camera_photo" {
+  const total = width * height;
+  if (total === 0) return "camera_photo";
+  const step = Math.max(1, Math.floor(total / 6000));
+  let sampled = 0;
+  let whiteNeutral = 0;
+  for (let i = 0; i < total; i += step) {
+    const p = i * 4;
+    const r = rgba[p];
+    const g = rgba[p + 1];
+    const b = rgba[p + 2];
+    sampled += 1;
+    const maxC = Math.max(r, g, b);
+    const minC = Math.min(r, g, b);
+    if (minC >= 235 && maxC - minC <= 14) {
+      whiteNeutral += 1;
+    }
+  }
+  return sampled > 0 && whiteNeutral / sampled >= 0.58 ? "digital_white" : "camera_photo";
+}
+
+/** Read an uploaded File directly as full-resolution Data URL without lossy JPEG downscaling before OCR. */
+export function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("file-read-failed"));
+    reader.readAsDataURL(file);
+  });
+}
+
+/**
+ * Browser Canvas wrapper:
+ * - Scales by WIDTH (not maxSide!) so tall 2-page screenshots keep crisp >= 1800px character height.
+ * - Auto-detects clean digital white screenshots (preserves anti-aliased grayscale, PSM.AUTO)
+ *   vs colored/shadowed camera photos (runs background subtraction + grid-line removal, PSM.SPARSE_TEXT).
+ */
+async function preprocessImageUrlForTesseract(
+  imageSrc: string
+): Promise<{ src: string; style: "digital_white" | "camera_photo" }> {
+  if (typeof document === "undefined") return { src: imageSrc, style: "camera_photo" };
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
@@ -988,9 +1055,28 @@ async function preprocessImageUrlForTesseract(imageSrc: string): Promise<string>
     });
     const natW = img.naturalWidth || 1000;
     const natH = img.naturalHeight || 1000;
-    const maxSide = Math.max(natW, natH);
-    // Upscale low-res screenshots to ~1800px so small decimal dots survive; cap huge photos at 2200px
-    const targetScale = maxSide < 1600 ? Math.min(2.4, 1800 / maxSide) : Math.min(1, 2200 / maxSide);
+
+    // Inspect original image style first on a small probe canvas
+    const probeW = Math.min(320, natW);
+    const probeH = Math.max(1, Math.round((natH / natW) * probeW));
+    const probeCanvas = document.createElement("canvas");
+    probeCanvas.width = probeW;
+    probeCanvas.height = probeH;
+    const probeCtx = probeCanvas.getContext("2d", { willReadFrequently: true });
+    let style: "digital_white" | "camera_photo" = "camera_photo";
+    if (probeCtx) {
+      probeCtx.drawImage(img, 0, 0, probeW, probeH);
+      const probeData = probeCtx.getImageData(0, 0, probeW, probeH).data;
+      style = classifyLabImageStyle(probeData, probeW, probeH);
+    }
+
+    // Scale primarily by WIDTH so tall 2-page screenshots (e.g. 601x1024 or 900x2600) stay readable!
+    const desiredWidth = style === "digital_white" ? 2000 : 1800;
+    let targetScale = natW < desiredWidth ? Math.min(3.2, desiredWidth / natW) : Math.min(1, 2400 / natW);
+    // Keep total pixel budget safe on iOS Safari canvas limits (<= 14MP, max height 4800px)
+    if (natH * targetScale > 4800) {
+      targetScale = 4800 / natH;
+    }
     const w = Math.max(1, Math.round(natW * targetScale));
     const h = Math.max(1, Math.round(natH * targetScale));
 
@@ -998,17 +1084,36 @@ async function preprocessImageUrlForTesseract(imageSrc: string): Promise<string>
     canvas.width = w;
     canvas.height = h;
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    if (!ctx) return imageSrc;
+    if (!ctx) return { src: imageSrc, style };
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, w, h);
     ctx.drawImage(img, 0, 0, w, h);
+
+    if (style === "digital_white") {
+      // Preserve crisp anti-aliased grayscale for clean white digital screenshots (never hard-binarize thin fonts!)
+      const srcData = ctx.getImageData(0, 0, w, h);
+      const d = srcData.data;
+      for (let i = 0; i < d.length; i += 4) {
+        const lum = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+        // Gentle contrast boost while keeping anti-aliased edges smooth
+        const stretched = lum >= 242 ? 255 : Math.max(0, Math.min(255, Math.round((lum - 24) * 1.15)));
+        d[i] = stretched;
+        d[i + 1] = stretched;
+        d[i + 2] = stretched;
+      }
+      ctx.putImageData(srcData, 0, 0);
+      return { src: canvas.toDataURL("image/png"), style };
+    }
+
     const srcData = ctx.getImageData(0, 0, w, h);
     const cleaned = preprocessRgbaForLabOcr(srcData.data, w, h);
     const outData = new ImageData(new Uint8ClampedArray(cleaned), w, h);
     ctx.putImageData(outData, 0, 0);
-    return canvas.toDataURL("image/png");
+    return { src: canvas.toDataURL("image/png"), style };
   } catch {
-    return imageSrc;
+    return { src: imageSrc, style: "camera_photo" };
   }
 }
 
@@ -1334,9 +1439,9 @@ export async function runOfflineLabOcr(
     // Graceful fallback to offline OCR
   }
 
-  // Layer 2: Preprocessed Offline Tesseract with grid-line removal + TSV spatial row reconstruction
+  // Layer 2: Adaptive Preprocessed Offline Tesseract
   onProgress?.(22);
-  const preprocessedSrc = await preprocessImageUrlForTesseract(imageSrc);
+  const { src: preprocessedSrc, style } = await preprocessImageUrlForTesseract(imageSrc);
   onProgress?.(35);
 
   const Tesseract = await import("tesseract.js");
@@ -1350,7 +1455,8 @@ export async function runOfflineLabOcr(
 
   try {
     await worker.setParameters({
-      tessedit_pageseg_mode: Tesseract.PSM.SPARSE_TEXT,
+      tessedit_pageseg_mode:
+        style === "digital_white" ? Tesseract.PSM.AUTO : Tesseract.PSM.SPARSE_TEXT,
     });
     const result = await worker.recognize(preprocessedSrc, {}, { tsv: true });
     const tsvText = result.data.tsv ? reconstructLinesFromTsv(result.data.tsv) : "";
@@ -1359,10 +1465,10 @@ export async function runOfflineLabOcr(
     const tsvMetrics = tsvText ? parseLabTextToIdexxMetrics(tsvText, species) : [];
     const plainMetrics = plainText ? parseLabTextToIdexxMetrics(plainText, species) : [];
 
-    // Merge unique metrics preferring TSV spatial rows, then tilt-tolerant spatial neighbors, then plain text
+    // Merge unique metrics preferring TSV spatial rows, then tilt-tolerant spatial neighbors (for camera photos), then plain text
     const merged: BloodMetricValue[] = [...tsvMetrics];
     const seen = new Set(tsvMetrics.map((m) => m.code));
-    if (result.data.tsv) {
+    if (style === "camera_photo" && result.data.tsv) {
       const spatialExtras = extractSpatialMetricsFromTsv(result.data.tsv, species, seen);
       for (const m of spatialExtras) {
         if (!seen.has(m.code)) {

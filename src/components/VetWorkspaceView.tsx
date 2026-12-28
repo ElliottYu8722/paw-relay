@@ -135,7 +135,14 @@ interface LocalSavedVetLabTable {
   savedAt: string;
   petName: string;
   fileName: string;
-  method: "PDF數位擷取" | "PDF掃描OCR" | "圖片OCR" | "手動表格";
+  method:
+    | "PDF數位擷取"
+    | "PDF掃描OCR"
+    | "PDF掃描增強OCR"
+    | "圖片OCR"
+    | "圖片增強OCR"
+    | "AI視覺辨識"
+    | "手動表格";
   metrics: BloodMetricValue[];
   vetComment: string;
 }
@@ -916,6 +923,7 @@ export function VetWorkspaceView() {
 
   const handleVetUploadPdfOrImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file || !activePet) return;
     setPdfParsing(true);
     setPdfProgress(10);
@@ -927,7 +935,14 @@ export function VetWorkspaceView() {
           setPdfProgress(pct)
         );
         setPdfRawText(res.rawText);
-        setPdfMethodTag(res.usedOcrFallback ? "PDF掃描OCR" : "PDF數位擷取");
+        setPdfMethodTag(
+          res.engine === "gemini_vision"
+            ? "AI視覺辨識"
+            : res.usedOcrFallback
+            ? "PDF掃描增強OCR"
+            : "PDF數位擷取"
+        );
+        if (res.detectedDate) setVetLabDate(res.detectedDate);
         if (res.pagePreviewDataUrl) {
           const ref = await saveImageToDb(res.pagePreviewDataUrl);
           setPdfPreviewRef(ref);
@@ -935,8 +950,12 @@ export function VetWorkspaceView() {
         if (res.detectedMetrics.length > 0) {
           populateVetTableFromMetrics(res.detectedMetrics);
           showToast(
-            res.usedOcrFallback ? "掃描檔已轉成表格" : "PDF 已轉成表格",
-            `已讀出 ${res.detectedMetrics.length} 項，可儲存或傳送。`
+            res.engine === "gemini_vision"
+              ? "AI 已轉成血檢表格"
+              : res.usedOcrFallback
+              ? "掃描檔已轉成表格"
+              : "PDF 已轉成表格",
+            `已讀出 ${res.detectedMetrics.length} 項，可核對後儲存或傳送。`
           );
         } else {
           showToast(
@@ -946,18 +965,21 @@ export function VetWorkspaceView() {
           );
         }
       } else {
-        const dataUrl = await compressImageFile(file, 1500, 0.86);
+        const dataUrl = await compressImageFile(file, 1800, 0.88);
         const ref = await saveImageToDb(dataUrl);
         setPdfPreviewRef(ref);
         const ocrRes = await runOfflineLabOcr(dataUrl, activePet.species, setPdfProgress);
         setPdfRawText(ocrRes.rawText);
-        setPdfMethodTag("圖片OCR");
+        setPdfMethodTag(ocrRes.engine === "gemini_vision" ? "AI視覺辨識" : "圖片增強OCR");
+        if (ocrRes.detectedDate) setVetLabDate(ocrRes.detectedDate);
         if (ocrRes.detectedMetrics.length > 0) {
           populateVetTableFromMetrics(ocrRes.detectedMetrics);
           showToast(
-            "圖片已轉成表格",
+            ocrRes.engine === "gemini_vision" ? "AI 圖片辨識完成" : "圖片已轉成表格",
             `已讀出 ${ocrRes.detectedMetrics.length} 項。`
           );
+        } else {
+          showToast("圖片已載入", "未辨識出標準數值，請手動補項目。", "amber");
         }
       }
     } catch {
@@ -1057,7 +1079,14 @@ export function VetWorkspaceView() {
       petId: activePet.id,
       date: vetLabDate,
       labName: `${vetClinicName}・IDEXX 檢驗報告`,
-      sourceType: pdfMethodTag === "PDF掃描OCR" ? "PDF_OCR" : pdfFileName ? "PDF" : "院所上傳",
+      sourceType:
+        pdfMethodTag === "PDF掃描OCR" || pdfMethodTag === "PDF掃描增強OCR"
+          ? "PDF_OCR"
+          : pdfMethodTag === "AI視覺辨識" || pdfMethodTag === "圖片OCR" || pdfMethodTag === "圖片增強OCR"
+          ? "拍照OCR"
+          : pdfFileName
+          ? "PDF"
+          : "院所上傳",
       verifiedBy: `${vetDoctorName} 簽核上傳（IDEXX 標準區間）`,
       referenceStandard: "IDEXX",
       clinicName: vetClinicName,

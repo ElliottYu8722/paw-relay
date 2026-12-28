@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {
+  buildShareHelpText,
+  filterCommunityPosts,
+  formatRelativePostTime,
+  normalizeBoardCategory,
+  sortCommunityPosts,
+} from "./boardModel.ts";
 import { DEMO_POSTS } from "./demoBoard.ts";
 import {
   createInvite,
@@ -18,6 +25,7 @@ import {
   reportTarget,
   setClinicPrefs,
   setShare,
+  updatePostStatus,
   adminSetBadge,
 } from "./engine.ts";
 import { ownerNudge, RED_HINTS, WAIT_HINT } from "./etiquette.ts";
@@ -365,4 +373,88 @@ test("a shared photo is stored by an unguessable id, not inside the chat text", 
   assert.equal(missing.ok, false);
   const tooBig = savePhoto(emptyHub(), { data: `data:image/jpeg;base64,${"A".repeat(800_000)}`, now: NOW });
   assert.equal(tooBig.ok, false);
+});
+
+test("urgent help posts stay pinned until resolved, support status updates, and filter by region", async () => {
+  const author = await hashToken("urgent-author");
+  const other = await hashToken("other-user");
+
+  const normal = createPost(emptyHub(), {
+    tokenHash: other,
+    title: "寵物友善咖啡廳推薦",
+    body: "桃園藝文特區有一間可以推車入內的咖啡廳",
+    category: "寵物友善資訊",
+    species: "犬",
+    nickname: "柴柴媽",
+    region: "桃園市",
+    now: NOW + 10_000,
+  });
+  assert.equal(normal.ok, true);
+  if (!normal.ok) return;
+
+  const urgent = createPost(normal.state, {
+    tokenHash: author,
+    title: "林口急借氧氣機",
+    body: "家裡氧氣鋼瓶只剩一小時，徵求附近可出借氧氣機",
+    category: "急需協助",
+    species: "貓",
+    nickname: "橘貓家長",
+    region: "林口／上龜山 A7 A8",
+    urgentTag: "氧氣機／氧氣鋼瓶",
+    urgencyNote: "僅剩 1 小時",
+    now: NOW,
+  });
+  assert.equal(urgent.ok, true);
+  if (!urgent.ok) return;
+
+  const { listPosts } = await import("./engine.ts");
+  // Even though urgent post is older, it must pin above the newer normal post while unresolved
+  const pinnedList = listPosts(urgent.state, {});
+  assert.equal(pinnedList.posts[0]?.id, urgent.value.post.id);
+  assert.equal(pinnedList.posts[0]?.region, "林口／上龜山 A7 A8");
+
+  // Non-author cannot change status
+  const forbidden = updatePostStatus(urgent.state, {
+    tokenHash: other,
+    postId: urgent.value.post.id,
+    resolved: true,
+    statusUpdate: "已解決",
+    now: NOW + 20_000,
+  });
+  assert.equal(forbidden.ok, false);
+  if (!forbidden.ok) assert.equal(forbidden.status, 403);
+
+  // Author updates progress and marks resolved -> unpins cleanly
+  const resolved = updatePostStatus(urgent.state, {
+    tokenHash: author,
+    postId: urgent.value.post.id,
+    resolved: true,
+    statusUpdate: "已聯絡到廠商送氧氣機過來，感謝大家🙏",
+    now: NOW + 20_000,
+  });
+  assert.equal(resolved.ok, true);
+  if (!resolved.ok) return;
+  assert.equal(resolved.value.post.resolved, true);
+  assert.match(resolved.value.post.statusUpdate || "", /已聯絡到廠商/);
+
+  const unpinnedList = listPosts(resolved.state, {});
+  assert.equal(unpinnedList.posts[0]?.id, normal.value.post.id);
+
+  // Client boardModel helpers
+  assert.equal(normalizeBoardCategory("飲食營養"), "照護經驗");
+  assert.equal(normalizeBoardCategory("緊急"), "急需協助");
+  assert.equal(normalizeBoardCategory("寵物友善資訊"), "寵物友善資訊");
+
+  const sortedDemo = sortCommunityPosts(DEMO_POSTS);
+  assert.equal(sortedDemo[0]?.category, "急需協助");
+
+  const linkouOnly = filterCommunityPosts(DEMO_POSTS, { query: "林口" });
+  assert.ok(linkouOnly.length >= 1);
+  assert.ok(linkouOnly.every((p) => `${p.title}${p.body}${p.region || ""}`.includes("林口")));
+
+  const shareText = buildShareHelpText(DEMO_POSTS[0]);
+  assert.match(shareText, /毛寶急需協助/);
+  assert.match(shareText, /林口/);
+
+  assert.equal(formatRelativePostTime(new Date(NOW - 5 * 60_000).toISOString(), NOW), "5 分鐘前");
 });

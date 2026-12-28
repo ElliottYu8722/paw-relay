@@ -27,6 +27,7 @@ import {
   Table2,
   Trash2,
   TrendingUp,
+  X,
 } from "lucide-react";
 import {
   CartesianGrid,
@@ -166,7 +167,7 @@ export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "b
   const [labDate, setLabDate] = useState(getLocalToday());
   const [labName, setLabName] = useState("IDEXX 院內生化／血球檢驗");
   const [labPhotoRef, setLabPhotoRef] = useState<string | undefined>(undefined);
-  const [activeLabCatFilter, setActiveLabCatFilter] = useState<LabPanelCategory | "全部">("全部");
+  const [activeLabCatFilter, setActiveLabCatFilter] = useState<LabPanelCategory | "全部" | "已填寫">("全部");
   // Keyed by IDEXX analyte code -> value string (blank = automatically ignored on save!)
   const [manualGridValues, setManualGridValues] = useState<Record<string, string>>({});
   const [manualCustomRefs, setManualCustomRefs] = useState<
@@ -175,6 +176,7 @@ export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "b
   const [ocrRunning, setOcrRunning] = useState(false);
   const [ocrProgress, setOcrProgress] = useState(0);
   const [ocrRawText, setOcrRawText] = useState<string | null>(null);
+  const [ocrEngineLabel, setOcrEngineLabel] = useState<string | null>(null);
   const ocrInputRef = useRef<HTMLInputElement | null>(null);
 
   // Visit Form State
@@ -469,6 +471,7 @@ export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "b
     setLabName("IDEXX 檢驗報告（OCR 辨識）");
     setLabPhotoRef(undefined);
     setOcrRawText(null);
+    setOcrEngineLabel(null);
     setActiveLabCatFilter("全部");
     setLabEntryMode("ocr");
     setTimeout(() => ocrInputRef.current?.click(), 80);
@@ -481,6 +484,7 @@ export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "b
     setLabName("IDEXX 血檢手動登錄");
     setLabPhotoRef(undefined);
     setOcrRawText(null);
+    setOcrEngineLabel(null);
     setActiveLabCatFilter("全部");
     setLabEntryMode("manual");
   };
@@ -492,15 +496,18 @@ export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "b
     setLabName(rep.labName);
     setLabPhotoRef(rep.photoRef);
     setOcrRawText(null);
-    setActiveLabCatFilter("全部");
+    setOcrEngineLabel(null);
+    setActiveLabCatFilter("已填寫");
     setLabEntryMode("manual");
   };
 
   const handleOwnerFileOcr = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
     setOcrRunning(true);
     setOcrProgress(0);
+    setOcrEngineLabel(null);
     try {
       const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
       const ocrRes = isPdf
@@ -508,7 +515,7 @@ export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "b
             setOcrProgress(pct)
           )
         : await (async () => {
-            const dataUrl = await compressImageFile(file, 1400, 0.85);
+            const dataUrl = await compressImageFile(file, 1800, 0.88);
             const photoRef = await saveImageToDb(dataUrl);
             setLabPhotoRef(photoRef);
             return runOfflineLabOcr(dataUrl, activePet.species, setOcrProgress);
@@ -519,6 +526,17 @@ export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "b
         setLabPhotoRef(photoRef);
       }
       setOcrRawText(ocrRes.rawText);
+
+      const engineText =
+        ocrRes.engine === "gemini_vision"
+          ? "Gemini AI 視覺辨識"
+          : ocrRes.engine === "pdf_digital"
+          ? "PDF 數位表格直接擷取"
+          : "離線影像增強 OCR（已自動去格線）";
+      setOcrEngineLabel(engineText);
+
+      if (ocrRes.detectedDate) setLabDate(ocrRes.detectedDate);
+      if (ocrRes.detectedLabName) setLabName(ocrRes.detectedLabName);
 
       if (ocrRes.detectedMetrics.length > 0) {
         setManualGridValues((prev) => {
@@ -539,14 +557,15 @@ export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "b
           }
           return next;
         });
+        setActiveLabCatFilter("已填寫");
         showToast(
-          "已帶入檢驗值",
-          `已填入 ${ocrRes.detectedMetrics.length} 項，空白會略過。`
+          `已辨識 ${ocrRes.detectedMetrics.length} 項數值`,
+          `使用「${engineText}」，已自動篩選已填項目方便快速核對。`
         );
       } else {
         showToast(
           "已保留報告影像",
-          "沒對到代碼，請在表格裡補上有的項目。",
+          "未辨識出標準數值，請確認圖片清晰度，或直接於表格手動補填。",
           "amber"
         );
       }
@@ -675,13 +694,17 @@ export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "b
     ? handovers.find((h) => h.id === currentDiary.linkedHandoverId)
     : null;
 
-  const visiblePanelSpecs = useMemo(
-    () =>
-      activeLabCatFilter === "全部"
-        ? SPECIES_LAB_PANEL
-        : SPECIES_LAB_PANEL.filter((s) => s.category === activeLabCatFilter),
-    [activeLabCatFilter]
-  );
+  const visiblePanelSpecs = useMemo(() => {
+    if (activeLabCatFilter === "已填寫") {
+      return SPECIES_LAB_PANEL.filter((s) => {
+        const v = manualGridValues[s.code];
+        return v !== undefined && v.trim() !== "" && !Number.isNaN(Number(v));
+      });
+    }
+    return activeLabCatFilter === "全部"
+      ? SPECIES_LAB_PANEL
+      : SPECIES_LAB_PANEL.filter((s) => s.category === activeLabCatFilter);
+  }, [activeLabCatFilter, manualGridValues]);
 
   const visibleSubTabs =
     mode === "diary" || mode === "blood" || mode === "visits"
@@ -1489,24 +1512,40 @@ export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "b
                 </div>
               </div>
 
-              {/* TWO PRIMARY OWNER BLOOD TEST ENTRY BUTTONS */}
+              {/* Primary Blood Entry Buttons (hidden while panel is open so OCR button never duplicates!) */}
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={openOwnerOcrEntry}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-brand-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-brand-800 transition shadow-hairline"
-                >
-                  <ScanText className="h-3.5 w-3.5" />
-                  拍照／PDF 辨識
-                </button>
-                <button
-                  type="button"
-                  onClick={openOwnerManualEntry}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition shadow-hairline"
-                >
-                  <Edit3 className="h-3.5 w-3.5" />
-                  手動輸入
-                </button>
+                {labEntryMode === "none" ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={openOwnerOcrEntry}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-brand-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-brand-800 transition shadow-hairline"
+                    >
+                      <ScanText className="h-3.5 w-3.5" />
+                      拍照／PDF 辨識
+                    </button>
+                    <button
+                      type="button"
+                      onClick={openOwnerManualEntry}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition shadow-hairline"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                      手動輸入
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLabEntryMode("none");
+                      setEditingReportId(null);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    收合表單
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1522,28 +1561,39 @@ export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "b
 
             {/* Owner OCR or Manual Entry Panel (unentered fields automatically ignored!) */}
             {labEntryMode !== "none" && (
-              <div className="rounded-2xl border border-brand-600/40 bg-brand-50/25 p-4 sm:p-5 space-y-4 animate-fade">
+              <div className="rounded-2xl border border-brand-600/40 bg-slate-50 p-4 sm:p-5 space-y-4 animate-fade">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h4 className="text-sm font-semibold text-slate-950">
-                      {editingReportId
-                        ? "編輯 IDEXX 血檢報告"
-                        : labEntryMode === "ocr"
-                        ? "拍照／PDF 報告 OCR 自動辨識（可補填或修改）"
-                        : "手動輸入 IDEXX 血檢數值（只需填報告上有的項目，沒填的自動忽略）"}
-                    </h4>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h4 className="text-sm font-semibold text-slate-950">
+                        {editingReportId
+                          ? "編輯血檢報告"
+                          : labEntryMode === "ocr"
+                          ? "拍照／PDF 報告智慧辨識（核對後可補填或修改）"
+                          : "手動輸入血檢數值（只需填報告上有的項目）"}
+                      </h4>
+                      {ocrEngineLabel && (
+                        <span className="rounded-md bg-brand-50 border border-brand-200 px-2 py-0.5 text-[10px] font-semibold text-brand-800">
+                          {ocrEngineLabel}
+                        </span>
+                      )}
+                    </div>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      目前已填寫 <strong className="text-brand-800 tabular-nums">{filledCount}</strong> 項檢驗值；其餘空白欄位儲存時將自動略過。
+                      目前已填寫 <strong className="text-brand-800 tabular-nums">{filledCount}</strong> 項檢驗值；空白欄位儲存時將自動略過。
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => ocrInputRef.current?.click()}
                     disabled={ocrRunning}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-brand-300 bg-white px-3 py-1.5 text-xs font-semibold text-brand-800 hover:bg-brand-50 transition"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-brand-300 bg-white px-3 py-1.5 text-xs font-semibold text-brand-800 hover:bg-brand-50 transition"
                   >
                     <Camera className="h-3.5 w-3.5" />
-                    {ocrRunning ? `OCR 辨識中 ${ocrProgress}%` : "選擇照片或 PDF 執行 OCR"}
+                    {ocrRunning
+                      ? `辨識中 ${ocrProgress}%`
+                      : labPhotoRef || ocrRawText
+                      ? "重新上傳照片／PDF"
+                      : "選擇照片或 PDF 辨識"}
                   </button>
                 </div>
 
@@ -1606,8 +1656,21 @@ export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "b
                   </div>
                 </div>
 
-                {/* Category Filter Tabs */}
+                {/* Category Filter Tabs (includes "已填寫" quick review tab) */}
                 <div className="flex flex-wrap gap-1.5">
+                  {filledCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveLabCatFilter("已填寫")}
+                      className={`rounded-full px-3 py-1 text-[11px] font-semibold border transition ${
+                        activeLabCatFilter === "已填寫"
+                          ? "bg-brand-700 text-white border-brand-700"
+                          : "bg-brand-50 text-brand-800 border-brand-200 hover:border-brand-400"
+                      }`}
+                    >
+                      已辨識／已填 ({filledCount})
+                    </button>
+                  )}
                   {(["全部", ...LAB_PANEL_CATEGORIES] as const).map((cat) => (
                     <button
                       key={cat}

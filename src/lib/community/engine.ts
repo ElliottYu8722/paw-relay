@@ -8,7 +8,17 @@ export const TEXT_MAX = 2000;
 export const TITLE_MAX = 80;
 export const BODY_MAX = 4000;
 export const REPORT_HIDE_AT = 3;
-export const CATEGORIES = ["飲食", "行為", "照護", "異寵", "其他"] as const;
+export const CATEGORIES = [
+  "急需協助",
+  "照護經驗",
+  "生活交流",
+  "寵物友善資訊",
+  "飲食",
+  "行為",
+  "照護",
+  "異寵",
+  "其他",
+] as const;
 export const SPECIES = ["貓", "犬", "兔", "鳥", "鼠", "其他"] as const;
 
 export interface Participant {
@@ -85,6 +95,12 @@ export interface BoardPost {
   hidden: boolean;
   reports: string[];
   imageNote?: string;
+  region?: string;
+  urgentTag?: string;
+  urgencyNote?: string;
+  resolved?: boolean;
+  statusUpdate?: string;
+  statusUpdatedAt?: string;
 }
 
 export interface BoardReply {
@@ -479,6 +495,9 @@ export function createPost(
     species: string;
     nickname: string;
     image?: string;
+    region?: string;
+    urgentTag?: string;
+    urgencyNote?: string;
     now: number;
   }
 ): Out<{ post: ReturnType<typeof publicPost>; removed: string[]; warning?: string }> {
@@ -491,6 +510,9 @@ export function createPost(
   if (!title || !body) return fail(state, 400, "請寫標題和內容。");
   if (!CATEGORIES.includes(input.category as (typeof CATEGORIES)[number])) return fail(state, 400, "請選分類。");
   if (!SPECIES.includes(input.species as (typeof SPECIES)[number])) return fail(state, 400, "請選物種。");
+  const region = input.region ? cleanPublicText(input.region).text.slice(0, 40) : undefined;
+  const urgentTag = input.urgentTag ? input.urgentTag.trim().slice(0, 32) : undefined;
+  const urgencyNote = input.urgencyNote ? cleanPublicText(input.urgencyNote).text.slice(0, 60) : undefined;
   const image = keepImage(state, input.image);
   const next = hit(state, `post:${input.tokenHash}`, input.now, 6, 10 * 60_000);
   if (!next) return fail(state, 429, "貼文太密了，請稍後再發。");
@@ -504,6 +526,10 @@ export function createPost(
     tokenHash: input.tokenHash,
     image: image.image,
     imageNote: image.note,
+    region: region || undefined,
+    urgentTag: urgentTag || undefined,
+    urgencyNote: urgencyNote || undefined,
+    resolved: false,
     createdAt: new Date(input.now).toISOString(),
     hidden: false,
     reports: [],
@@ -512,6 +538,38 @@ export function createPost(
     post: publicPost(next, post),
     removed: [...titleClean.removed, ...bodyClean.removed],
     warning: image.note,
+  });
+}
+
+export function updatePostStatus(
+  state: HubState,
+  input: {
+    tokenHash: string;
+    postId: string;
+    resolved?: boolean;
+    statusUpdate?: string;
+    now: number;
+  }
+): Out<{ post: ReturnType<typeof publicPost>; removed: string[] }> {
+  const post = state.posts.find((item) => item.id === input.postId && !item.hidden);
+  if (!post) return fail(state, 404, "找不到這則貼文。");
+  if (post.tokenHash !== input.tokenHash) return fail(state, 403, "只有原發文裝置可以更新這則貼文進度。");
+  const updateClean = input.statusUpdate !== undefined ? cleanPublicText(input.statusUpdate) : null;
+  if (updateClean?.blocked) return fail(state, 400, updateClean.blocked);
+  const updated: BoardPost = {
+    ...post,
+    resolved: input.resolved !== undefined ? Boolean(input.resolved) : post.resolved,
+    statusUpdate:
+      updateClean !== null ? updateClean.text.slice(0, 300) || undefined : post.statusUpdate,
+    statusUpdatedAt: new Date(input.now).toISOString(),
+  };
+  const nextState: HubState = {
+    ...state,
+    posts: state.posts.map((item) => (item.id === post.id ? updated : item)),
+  };
+  return pass(nextState, {
+    post: publicPost(nextState, updated),
+    removed: updateClean?.removed || [],
   });
 }
 
@@ -529,10 +587,17 @@ export function listPosts(
   if (query.category) posts = posts.filter((item) => item.category === query.category);
   if (query.species) posts = posts.filter((item) => item.species === query.species);
   if (q) {
-    posts = posts.filter((item) => `${item.title}\n${item.body}\n${item.nickname}`.toLowerCase().includes(q));
+    posts = posts.filter((item) =>
+      `${item.title}\n${item.body}\n${item.nickname}\n${item.region || ""}\n${item.urgentTag || ""}`
+        .toLowerCase()
+        .includes(q)
+    );
   }
   const replyCount = (id: string) => state.replies.filter((item) => item.postId === id && !item.hidden).length;
   posts.sort((a, b) => {
+    const aUrgentOpen = a.category === "急需協助" && !a.resolved ? 1 : 0;
+    const bUrgentOpen = b.category === "急需協助" && !b.resolved ? 1 : 0;
+    if (aUrgentOpen !== bUrgentOpen) return bUrgentOpen - aUrgentOpen;
     if (query.sort === "replies") {
       const diff = replyCount(b.id) - replyCount(a.id);
       if (diff) return diff;

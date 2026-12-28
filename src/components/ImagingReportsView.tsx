@@ -27,7 +27,12 @@ import {
 } from "lucide-react";
 import { DicomViewer } from "@/components/DicomViewer";
 import { DisclaimerBanner } from "@/components/DisclaimerBanner";
-import { Modal, PhotoLightbox } from "@/components/Modal";
+import { Modal } from "@/components/Modal";
+import {
+  PacsDarkroomModal,
+  PacsImageModal,
+  type PacsLightboxTarget,
+} from "@/components/PacsImageModal";
 import { NoPetOnboarding } from "@/components/NoPetOnboarding";
 import { StoredImage } from "@/components/StoredImage";
 import { uploadCloudMedia } from "@/lib/cloud/client";
@@ -150,9 +155,12 @@ export function ImagingReportsView({
   const [editAnnotation, setEditAnnotation] = useState<string>("");
   const [isComposingInline, setIsComposingInline] = useState(false);
 
-  // Fullscreen Lightbox (Images) & Fullscreen Media Modal (DICOM / Video)
-  const [zoomPhotoUrl, setZoomPhotoUrl] = useState<string | null>(null);
-  const [activeMediaModal, setActiveMediaModal] = useState<ImagingPhotoItem | null>(null);
+  // Fullscreen PACS Dark-Room Viewer (Images) & Fullscreen Media Modal (DICOM / Video)
+  const [pacsImageTarget, setPacsImageTarget] = useState<PacsLightboxTarget | null>(null);
+  const [activeMediaModal, setActiveMediaModal] = useState<{
+    photo: ImagingPhotoItem;
+    modality?: ImagingModality;
+  } | null>(null);
 
   // Clear unread badge when Owner views Imaging Reports
   useEffect(() => {
@@ -892,7 +900,14 @@ export function ImagingReportsView({
                         <StoredImage
                           photoRef={draft.photoRef}
                           alt={draft.title || `${draft.modality} 影像`}
-                          onClick={(url) => setZoomPhotoUrl(url)}
+                          onClick={(url) =>
+                            setPacsImageTarget({
+                              src: url,
+                              title: draft.title || `${draft.modality} 影像`,
+                              modality: draft.modality,
+                              annotation: draft.annotation || undefined,
+                            })
+                          }
                           className="max-h-48 w-full object-contain cursor-zoom-in"
                         />
                       </div>
@@ -1331,11 +1346,16 @@ export function ImagingReportsView({
                                           />
                                           <button
                                             type="button"
-                                            onClick={() => setActiveMediaModal(entry.photo)}
+                                            onClick={() =>
+                                              setActiveMediaModal({
+                                                photo: entry.photo,
+                                                modality: entry.modality,
+                                              })
+                                            }
                                             className="w-full inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-slate-50 py-1.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 transition"
                                           >
                                             <ZoomIn className="h-3.5 w-3.5 text-brand-700" />
-                                            開啟完整 DICOM 檢視器（播放／窗寬窗位）
+                                            開啟 PACS DICOM 閱片（滑動調亮度／對比・尺規）
                                           </button>
                                         </div>
                                       ) : entry.photo.mediaKind === "video" ? (
@@ -1343,7 +1363,12 @@ export function ImagingReportsView({
                                           <StoredVideo photoRef={entry.photo.photoRef} />
                                           <button
                                             type="button"
-                                            onClick={() => setActiveMediaModal(entry.photo)}
+                                            onClick={() =>
+                                              setActiveMediaModal({
+                                                photo: entry.photo,
+                                                modality: entry.modality,
+                                              })
+                                            }
                                             className="w-full inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-slate-50 py-1.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 transition"
                                           >
                                             <ZoomIn className="h-3.5 w-3.5 text-brand-700" />
@@ -1351,23 +1376,51 @@ export function ImagingReportsView({
                                           </button>
                                         </div>
                                       ) : (
-                                        <div
-                                          className={`group relative rounded-xl overflow-hidden border ${
-                                            meta.darkViewerFrame
-                                              ? "bg-slate-950 border-slate-800"
-                                              : "bg-slate-100 border-slate-200"
-                                          } flex items-center justify-center min-h-[196px] max-h-[260px]`}
-                                        >
-                                          <StoredImage
-                                            photoRef={entry.photo.photoRef}
-                                            alt={entry.photo.title || `${entry.modality} 影像`}
-                                            onClick={(url) => setZoomPhotoUrl(url)}
-                                            className="max-h-[256px] w-full object-contain cursor-zoom-in"
-                                          />
-                                          <span className="pointer-events-none absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-md bg-black/65 px-2 py-0.5 text-[10px] font-medium text-white opacity-80 group-hover:opacity-100 transition">
-                                            <ZoomIn className="h-3 w-3" />
-                                            點擊放大檢視
-                                          </span>
+                                        <div className="space-y-1.5">
+                                          <div
+                                            className={`group relative rounded-xl overflow-hidden border ${
+                                              meta.darkViewerFrame
+                                                ? "bg-slate-950 border-slate-800"
+                                                : "bg-slate-100 border-slate-200"
+                                            } flex items-center justify-center min-h-[196px] max-h-[260px]`}
+                                          >
+                                            <StoredImage
+                                              photoRef={entry.photo.photoRef}
+                                              alt={entry.photo.title || `${entry.modality} 影像`}
+                                              onClick={(url) =>
+                                                setPacsImageTarget({
+                                                  src: url,
+                                                  title: entry.photo.title || `${entry.modality} 影像`,
+                                                  modality: entry.modality,
+                                                  annotation: entry.photo.annotation,
+                                                  subtitle: `${entry.date}${entry.clinicName ? ` · ${entry.clinicName}` : ""}`,
+                                                })
+                                              }
+                                              className="max-h-[256px] w-full object-contain cursor-zoom-in"
+                                            />
+                                            <span className="pointer-events-none absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-md bg-black/75 px-2 py-0.5 text-[10px] font-medium text-emerald-200 opacity-90 group-hover:opacity-100 transition">
+                                              <ZoomIn className="h-3 w-3" />
+                                              {meta.darkViewerFrame
+                                                ? "PACS 閱片（滑動調亮度／對比）"
+                                                : "放大・PACS 調光"}
+                                            </span>
+                                          </div>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setPacsImageTarget({
+                                                photoRef: entry.photo.photoRef,
+                                                title: entry.photo.title || `${entry.modality} 影像`,
+                                                modality: entry.modality,
+                                                annotation: entry.photo.annotation,
+                                                subtitle: `${entry.date}${entry.clinicName ? ` · ${entry.clinicName}` : ""}`,
+                                              })
+                                            }
+                                            className="w-full inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-slate-50 py-1.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 transition"
+                                          >
+                                            <ZoomIn className="h-3.5 w-3.5 text-brand-700" />
+                                            開啟 PACS 閱片器（窗寬窗位・縮放・反白・尺規）
+                                          </button>
                                         </div>
                                       )
                                     ) : (
@@ -1466,34 +1519,46 @@ export function ImagingReportsView({
         </div>
       )}
 
-      <PhotoLightbox url={zoomPhotoUrl} onClose={() => setZoomPhotoUrl(null)} />
+      <PacsImageModal target={pacsImageTarget} onClose={() => setPacsImageTarget(null)} />
 
       <DisclaimerBanner compact label="影像報告與臨床註解僅供整理，診斷判讀以主治獸醫師為準。" />
 
+      {/* Fullscreen Dark-Room DICOM PACS Modal */}
+      <PacsDarkroomModal
+        open={Boolean(activeMediaModal && activeMediaModal.photo.mediaKind === "dicom")}
+        onClose={() => setActiveMediaModal(null)}
+        title={activeMediaModal?.photo.title || activeMediaModal?.photo.fileName || "DICOM 影像閱片"}
+        modality={activeMediaModal?.modality || "DICOM"}
+        subtitle="單指上下調亮度 (WL)・左右調對比 (WW)・雙指縮放"
+      >
+        {activeMediaModal?.photo.mediaKind === "dicom" && (
+          <DicomViewer
+            photoRef={activeMediaModal.photo.photoRef}
+            fileName={activeMediaModal.photo.fileName}
+            role={role}
+            fillHeight
+            annotation={activeMediaModal.photo.annotation}
+          />
+        )}
+      </PacsDarkroomModal>
+
+      {/* Ultrasound Video Modal */}
       <Modal
-        open={Boolean(activeMediaModal)}
+        open={Boolean(activeMediaModal && activeMediaModal.photo.mediaKind !== "dicom")}
         onClose={() => setActiveMediaModal(null)}
         maxWidthClass="max-w-3xl"
-        title={activeMediaModal?.title || "臨床影像檢視器"}
-        eyebrow={activeMediaModal?.mediaKind === "dicom" ? "DICOM Cine-Loop & Window/Level Viewer" : "Ultrasound Video Player"}
+        title={activeMediaModal?.photo.title || "超音波動態影片"}
+        eyebrow="Ultrasound Video Player"
       >
-        {activeMediaModal && (
+        {activeMediaModal && activeMediaModal.photo.mediaKind !== "dicom" && (
           <div className="space-y-3">
-            {activeMediaModal.mediaKind === "dicom" ? (
-              <DicomViewer
-                photoRef={activeMediaModal.photoRef}
-                fileName={activeMediaModal.fileName}
-                role={role}
-              />
-            ) : (
-              <StoredVideo
-                photoRef={activeMediaModal.photoRef}
-                className="max-h-[70vh] w-full rounded-xl bg-black"
-              />
-            )}
-            {activeMediaModal.annotation && (
+            <StoredVideo
+              photoRef={activeMediaModal.photo.photoRef}
+              className="max-h-[70vh] w-full rounded-xl bg-black"
+            />
+            {activeMediaModal.photo.annotation && (
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-800 whitespace-pre-line">
-                {activeMediaModal.annotation}
+                {activeMediaModal.photo.annotation}
               </div>
             )}
           </div>

@@ -2,8 +2,6 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertTriangle,
-  ArrowRight,
   Building2,
   Check,
   ChevronDown,
@@ -14,43 +12,25 @@ import {
   MessageCircle,
   QrCode,
   ShieldCheck,
-  Stethoscope,
   Trash2,
   UserCheck,
   UserPlus,
 } from "lucide-react";
-import { DisclaimerBanner } from "@/components/DisclaimerBanner";
 import { MedicalChatView } from "@/components/MedicalChatView";
 import { NoPetOnboarding } from "@/components/NoPetOnboarding";
+import {
+  countOpenUrgentPosts,
+  DEFAULT_OPEN_URGENT_COUNT,
+  PetCommunityBoard,
+} from "@/components/PetCommunityBoard";
 import { QrMark } from "@/components/QrMark";
 import { createLink, listDeliveries, lookupVet } from "@/lib/cloud/client";
 import { DEMO_VET_LOGINS } from "@/lib/cloud/seed";
 import { useCloudPoll } from "@/lib/cloud/useCloudPoll";
 import type { Delivery, VetLookup } from "@/lib/cloud/types";
-import { DEMO_POSTS } from "@/lib/community/demoBoard";
-import {
-  BOARD_REMINDERS,
-  matchingRedRules,
-  URGENT_HINT,
-} from "@/lib/community/etiquette";
 import { generatePetFriendCode } from "@/lib/petUtils";
 import { useAppStore } from "@/lib/store";
 import type { FriendConnection } from "@/types/pet";
-
-interface LocalBoardPost {
-  id: string;
-  sample?: boolean;
-  label?: string;
-  title: string;
-  body: string;
-  category: string;
-  species: string;
-  nickname: string;
-  createdAt: string;
-  replies: { id: string; body: string; nickname: string; createdAt: string }[];
-}
-
-const BOARD_STORAGE_KEY = "paw_relay_local_board_v1";
 
 export function ConnectAndChatView() {
   const {
@@ -81,25 +61,13 @@ export function ConnectAndChatView() {
 
   // Portable Vet -> Owner Sync Code (PAWSYNC1.*) receiver
   const [syncCodeInput, setSyncCodeInput] = useState("");
+  const [openUrgentBoardCount, setOpenUrgentBoardCount] = useState<number>(
+    DEFAULT_OPEN_URGENT_COUNT
+  );
 
-  // Community Etiquette Board state
-  const [posts, setPosts] = useState<LocalBoardPost[]>(() => {
-    if (typeof localStorage === "undefined") return DEMO_POSTS;
-    try {
-      const saved = localStorage.getItem(BOARD_STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved) as LocalBoardPost[];
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {
-      // ignore
-    }
-    return DEMO_POSTS;
-  });
-  const [newPostTitle, setNewPostTitle] = useState("");
-  const [newPostBody, setNewPostBody] = useState("");
-  const [newPostCat, setNewPostCat] = useState("照護經驗");
-  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  useEffect(() => {
+    setOpenUrgentBoardCount(countOpenUrgentPosts());
+  }, []);
 
   const petConnections = useMemo(
     () =>
@@ -316,59 +284,6 @@ export function ConnectAndChatView() {
     }
   };
 
-  const urgentRulesInDraft = matchingRedRules(`${newPostTitle} ${newPostBody}`);
-
-  const saveBoardPosts = (next: LocalBoardPost[]) => {
-    setPosts(next);
-    try {
-      localStorage.setItem(BOARD_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // ignore
-    }
-  };
-
-  const handleCreatePost = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newPostTitle.trim() || !newPostBody.trim()) return;
-    const post: LocalBoardPost = {
-      id: `post-${Date.now()}`,
-      title: newPostTitle.trim(),
-      body: newPostBody.trim(),
-      category: newPostCat,
-      species: activePet.species === "cat" ? "貓" : "犬",
-      nickname: `${activePet.name}的家長`,
-      createdAt: new Date().toISOString(),
-      replies: [],
-    };
-    saveBoardPosts([post, ...posts]);
-    setNewPostTitle("");
-    setNewPostBody("");
-    showToast("已發佈貼文", "緊急狀況請改用急診分級。");
-  };
-
-  const handleAddReply = (postId: string) => {
-    const txt = (replyDrafts[postId] || "").trim();
-    if (!txt) return;
-    const next = posts.map((p) =>
-      p.id === postId
-        ? {
-            ...p,
-            replies: [
-              ...p.replies,
-              {
-                id: `rep-${Date.now()}`,
-                body: txt,
-                nickname: `${activePet.name}的家長`,
-                createdAt: new Date().toISOString(),
-              },
-            ],
-          }
-        : p
-    );
-    saveBoardPosts(next);
-    setReplyDrafts((prev) => ({ ...prev, [postId]: "" }));
-  };
-
   return (
     <div className="space-y-5 animate-fade">
       {/* Sub-Tabs */}
@@ -393,7 +308,12 @@ export function ConnectAndChatView() {
           }`}
         >
           <MessageCircle className="h-3.5 w-3.5" strokeWidth={1.75} />
-          照護交流版
+          毛寶交流區
+          {openUrgentBoardCount > 0 && (
+            <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white tabular-nums">
+              {openUrgentBoardCount}
+            </span>
+          )}
         </button>
       </div>
 
@@ -703,140 +623,9 @@ export function ConnectAndChatView() {
         </div>
       )}
 
-      {/* === TAB 2: VET-ETIQUETTE COMMUNITY BOARD === */}
+      {/* === TAB 2: PET COMMUNITY BOARD (毛寶交流區) === */}
       {subTab === "board" && (
-        <div className="space-y-5 animate-fade">
-          <DisclaimerBanner compact label="公開經驗交流版・嚴格遵守獸醫師法第 10 條，不進行隔空診斷或開藥建議" />
-
-          <section className="rounded-2xl bg-amber-50/70 border border-amber-200/80 p-4 text-xs space-y-1.5">
-            <p className="font-semibold text-amber-950">醫病溝通禮儀與版規提醒</p>
-            <ul className="list-disc pl-4 text-amber-900 space-y-0.5">
-              {BOARD_REMINDERS.map((r) => (
-                <li key={r}>{r}</li>
-              ))}
-            </ul>
-          </section>
-
-          <form
-            onSubmit={handleCreatePost}
-            className="rounded-2xl bg-white border border-slate-200/80 p-5 shadow-hairline space-y-3 text-xs"
-          >
-            <h3 className="text-sm font-semibold text-slate-950">發表日常照護／飲食經驗提問</h3>
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
-              <select
-                value={newPostCat}
-                onChange={(e) => setNewPostCat(e.target.value)}
-                className="rounded-lg border border-slate-200 bg-slate-50 p-2 font-medium"
-              >
-                <option value="照護經驗">照護經驗</option>
-                <option value="飲食營養">飲食營養</option>
-                <option value="術後生活">術後生活</option>
-                <option value="老年安養">老年安養</option>
-              </select>
-              <input
-                required
-                value={newPostTitle}
-                onChange={(e) => setNewPostTitle(e.target.value)}
-                placeholder="主題標題（請勿貼出個人電話或地址）"
-                className="sm:col-span-3 rounded-lg border border-slate-200 bg-slate-50 p-2"
-              />
-            </div>
-
-            <textarea
-              required
-              rows={2}
-              value={newPostBody}
-              onChange={(e) => setNewPostBody(e.target.value)}
-              placeholder="分享您的照護問題或經驗..."
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5"
-            />
-
-            {urgentRulesInDraft.length > 0 && (
-              <div className="rounded-xl bg-rose-50 border border-rose-200 p-3 flex flex-wrap items-center justify-between gap-2 text-rose-900">
-                <span className="flex items-center gap-1.5 font-semibold">
-                  <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0" />
-                  {URGENT_HINT}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setOwnerTab("triage")}
-                  className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-3 py-1.5 text-[11px] font-semibold text-white"
-                >
-                  前往急診分級 <ArrowRight className="h-3 w-3" />
-                </button>
-              </div>
-            )}
-
-            <div className="flex justify-end">
-              <button
-                type="submit"
-                className="rounded-xl bg-slate-900 px-4 py-2 font-semibold text-white hover:bg-slate-800 transition"
-              >
-                發佈貼文
-              </button>
-            </div>
-          </form>
-
-          <div className="space-y-3">
-            {posts.map((post) => (
-              <section
-                key={post.id}
-                className="rounded-2xl bg-white border border-slate-200/80 p-5 shadow-hairline space-y-3 text-xs"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
-                      {post.category} ・ {post.species}
-                    </span>
-                    {post.sample && (
-                      <span className="rounded bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-medium text-amber-800">
-                        本機示範貼文
-                      </span>
-                    )}
-                    <span className="text-[11px] text-slate-500 font-medium">{post.nickname}</span>
-                  </div>
-                  <span className="text-[11px] text-slate-400 tabular-nums">
-                    {post.createdAt.slice(0, 10)}
-                  </span>
-                </div>
-
-                <div>
-                  <h4 className="text-sm font-semibold text-slate-950">{post.title}</h4>
-                  <p className="text-slate-600 mt-1 leading-relaxed">{post.body}</p>
-                </div>
-
-                {post.replies.length > 0 && (
-                  <div className="space-y-1.5 pt-2 border-t border-slate-100">
-                    {post.replies.map((rep) => (
-                      <div key={rep.id} className="rounded-lg bg-slate-50 p-2.5">
-                        <span className="font-semibold text-slate-800 mr-1.5">{rep.nickname}：</span>
-                        <span className="text-slate-600">{rep.body}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                <div className="flex gap-2 pt-1">
-                  <input
-                    value={replyDrafts[post.id] || ""}
-                    onChange={(e) =>
-                      setReplyDrafts((prev) => ({ ...prev, [post.id]: e.target.value }))
-                    }
-                    placeholder="友善回覆經驗分享（不代替獸醫診斷）..."
-                    className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => handleAddReply(post.id)}
-                    className="rounded-lg bg-slate-900 px-3 py-1.5 font-semibold text-white hover:bg-slate-800"
-                  >
-                    回覆
-                  </button>
-                </div>
-              </section>
-            ))}
-          </div>
-        </div>
+        <PetCommunityBoard onUrgentCountChange={setOpenUrgentBoardCount} />
       )}
     </div>
   );

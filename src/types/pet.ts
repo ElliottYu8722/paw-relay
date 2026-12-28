@@ -216,6 +216,8 @@ export interface ImagingDicomMeta {
   numberOfFrames?: number;
   fps?: number;
   transferSyntax?: string;
+  /** Physical spacing [rowMm, colMm] per pixel from DICOM (0028,0030) or (0018,1164) */
+  pixelSpacing?: [number, number];
 }
 
 export interface ImagingPhotoItem {

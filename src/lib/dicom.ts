@@ -114,6 +114,15 @@ export function parseDicomBuffer(buffer: ArrayBuffer): ParsedDicomStudy {
   const defaultWindowCenter = parseFirstNumber(dataSet.string("x00281050"), Math.round(maxPossible / 2));
   const defaultWindowWidth = Math.max(1, parseFirstNumber(dataSet.string("x00281051"), maxPossible));
 
+  const pixelSpacingRaw = dataSet.string("x00280030") || dataSet.string("x00181164");
+  let pixelSpacing: [number, number] | undefined;
+  if (pixelSpacingRaw) {
+    const parts = pixelSpacingRaw.split("\\").map((v) => Number(v.trim()));
+    if (parts.length >= 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1]) && parts[0] > 0 && parts[1] > 0) {
+      pixelSpacing = [parts[0], parts[1]];
+    }
+  }
+
   const meta: ImagingDicomMeta = {
     modalityCode,
     studyDate,
@@ -122,6 +131,7 @@ export function parseDicomBuffer(buffer: ArrayBuffer): ParsedDicomStudy {
     numberOfFrames,
     fps,
     transferSyntax: transferSyntax || undefined,
+    pixelSpacing,
   };
 
   const pixelElement = dataSet.elements.x7fe00010;

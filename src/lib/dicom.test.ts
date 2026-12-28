@@ -63,6 +63,7 @@ function buildSyntheticDicom(options: {
   pushTagStr(0x0028, 0x0008, "IS", String(options.frames));
   pushTagU16(0x0028, 0x0010, options.rows);
   pushTagU16(0x0028, 0x0011, options.cols);
+  pushTagStr(0x0028, 0x0030, "DS", "0.25\\0.25");
   pushTagU16(0x0028, 0x0100, 8); // BitsAllocated
   pushTagU16(0x0028, 0x0101, 8); // BitsStored
   pushTagU16(0x0028, 0x0102, 7); // HighBit
@@ -120,6 +121,7 @@ test("parseDicomBuffer parses multi-frame ultrasound DICOM and renders frames", 
   assert.equal(study.numberOfFrames, 2);
   assert.equal(study.rows, 2);
   assert.equal(study.columns, 2);
+  assert.deepEqual(study.meta.pixelSpacing, [0.25, 0.25]);
 
   const frame0 = renderDicomFrameToRgba(study, 0);
   assert.equal(frame0.length, 16);

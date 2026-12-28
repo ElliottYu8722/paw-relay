@@ -22,6 +22,7 @@ import {
   reportTarget,
   setClinicPrefs,
   setShare,
+  updatePostStatus,
   type PetShare,
 } from "./engine.ts";
 import { sortInbox } from "./helpers.ts";
@@ -197,6 +198,23 @@ export async function handleCommunity(request: Request, options: { store: HubSto
           species: String(body.species || ""),
           nickname: String(body.nickname || ""),
           image: body.image ? String(body.image) : undefined,
+          region: body.region ? String(body.region) : undefined,
+          urgentTag: body.urgentTag ? String(body.urgentTag) : undefined,
+          urgencyNote: body.urgencyNote ? String(body.urgencyNote) : undefined,
+          now,
+        })
+      );
+      return result.ok ? json(200, result.value) : json(result.status, { error: result.error });
+    }
+    const statusPath = path.match(/^\/api\/board\/posts\/([^/]+)\/status$/);
+    if (statusPath && request.method === "POST") {
+      if (!tokenHash) return json(401, { error: "這台裝置還沒有留言身分。" });
+      const result = await options.store.transact((state) =>
+        updatePostStatus(state, {
+          tokenHash,
+          postId: decodeURIComponent(statusPath[1]),
+          resolved: typeof body.resolved === "boolean" ? body.resolved : undefined,
+          statusUpdate: typeof body.statusUpdate === "string" ? body.statusUpdate : undefined,
           now,
         })
       );

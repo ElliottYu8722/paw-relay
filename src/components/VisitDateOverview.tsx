@@ -13,7 +13,11 @@ import {
 } from "lucide-react";
 import { IdexxBloodReportTable } from "@/components/BloodRangeChartAndTable";
 import { DicomViewer } from "@/components/DicomViewer";
-import { Modal, PhotoLightbox } from "@/components/Modal";
+import {
+  PacsDarkroomModal,
+  PacsImageModal,
+  type PacsLightboxTarget,
+} from "@/components/PacsImageModal";
 import { NoPetOnboarding } from "@/components/NoPetOnboarding";
 import { StoredImage } from "@/components/StoredImage";
 import { ownerInboxLine } from "@/lib/cloud/format";
@@ -60,8 +64,11 @@ export function VisitDateOverview({
   }, [targetPetId, visits, bloodTests, imagingReports, prevention]);
 
   const [expandedDate, setExpandedDate] = useState<string | null>(null);
-  const [zoomPhotoUrl, setZoomPhotoUrl] = useState<string | null>(null);
-  const [activeMediaModal, setActiveMediaModal] = useState<ImagingPhotoItem | null>(null);
+  const [pacsTarget, setPacsTarget] = useState<PacsLightboxTarget | null>(null);
+  const [activeMediaModal, setActiveMediaModal] = useState<{
+    photo: ImagingPhotoItem;
+    modality?: string;
+  } | null>(null);
 
   if (!targetPetId) {
     return <NoPetOnboarding contextTitle="當日完整診斷報告總覽" />;
@@ -291,11 +298,13 @@ export function VisitDateOverview({
                                       />
                                       <button
                                         type="button"
-                                        onClick={() => setActiveMediaModal(ph)}
+                                        onClick={() =>
+                                          setActiveMediaModal({ photo: ph, modality: group.modality })
+                                        }
                                         className="w-full inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-slate-50 py-1.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-100"
                                       >
                                         <ZoomIn className="h-3.5 w-3.5 text-brand-700" />
-                                        開啟完整 DICOM 檢視器
+                                        開啟 PACS DICOM 閱片
                                       </button>
                                     </div>
                                   ) : ph.mediaKind === "video" ? (
@@ -304,7 +313,18 @@ export function VisitDateOverview({
                                     <StoredImage
                                       photoRef={ph.photoRef}
                                       alt={ph.title || group.modality}
-                                      onClick={(u) => setZoomPhotoUrl(u)}
+                                      onClick={(u) =>
+                                        setPacsTarget({
+                                          src: u,
+                                          title: ph.title || `${group.modality} 影像`,
+                                          modality: group.modality,
+                                          annotation:
+                                            ph.annotation && role === "owner"
+                                              ? ownerInboxLine(ph.annotation)
+                                              : ph.annotation,
+                                          subtitle: day.date,
+                                        })
+                                      }
                                       className="max-h-40 w-full rounded-lg object-contain bg-slate-950 cursor-zoom-in"
                                     />
                                   ) : null}
@@ -348,23 +368,25 @@ export function VisitDateOverview({
         </div>
       )}
 
-      <PhotoLightbox url={zoomPhotoUrl} onClose={() => setZoomPhotoUrl(null)} />
+      <PacsImageModal target={pacsTarget} onClose={() => setPacsTarget(null)} />
 
-      <Modal
+      <PacsDarkroomModal
         open={Boolean(activeMediaModal)}
         onClose={() => setActiveMediaModal(null)}
-        maxWidthClass="max-w-3xl"
-        title={activeMediaModal?.title || "DICOM 影像檢視器"}
-        eyebrow="DICOM Cine-Loop & Window/Level Viewer"
+        title={activeMediaModal?.photo.title || "DICOM 影像閱片器"}
+        modality={activeMediaModal?.modality || "DICOM"}
+        subtitle="單指上下調亮度 (WL)・左右調對比 (WW)・雙指縮放"
       >
         {activeMediaModal && (
           <DicomViewer
-            photoRef={activeMediaModal.photoRef}
-            fileName={activeMediaModal.fileName}
+            photoRef={activeMediaModal.photo.photoRef}
+            fileName={activeMediaModal.photo.fileName}
             role={role}
+            fillHeight
+            annotation={activeMediaModal.photo.annotation}
           />
         )}
-      </Modal>
+      </PacsDarkroomModal>
     </div>
   );
 }

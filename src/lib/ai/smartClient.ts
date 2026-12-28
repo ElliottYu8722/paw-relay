@@ -21,10 +21,12 @@ export function setStoredGeminiKey(key: string): void {
  * OR via optional user-supplied Gemini API key in browser storage (for live GitHub Pages demos),
  * returning null cleanly when offline or unconfigured so deterministic local clinical NLP takes over.
  */
-export async function tryCallGeminiJson(prompt: string): Promise<Record<string, unknown> | null> {
+async function callGeminiPartsJson(
+  parts: Array<{ text: string } | { inline_data: { mime_type: string; data: string } }>
+): Promise<Record<string, unknown> | null> {
   const payload = {
-    contents: [{ role: "user", parts: [{ text: prompt }] }],
-    generationConfig: { temperature: 0.2, responseMimeType: "application/json" },
+    contents: [{ role: "user", parts }],
+    generationConfig: { temperature: 0.1, responseMimeType: "application/json" },
   };
 
   const localKey = getStoredGeminiKey();
@@ -65,6 +67,26 @@ export async function tryCallGeminiJson(prompt: string): Promise<Record<string, 
     // Static GitHub Pages without /api/ai -> gracefully return null
   }
   return null;
+}
+
+export async function tryCallGeminiJson(prompt: string): Promise<Record<string, unknown> | null> {
+  return callGeminiPartsJson([{ text: prompt }]);
+}
+
+/**
+ * Multimodal Gemini Vision helper for structured JSON extraction from photos (e.g. blood test sheets).
+ * Automatically uses stored Gemini API key or same-origin /api/ai proxy, failing soft to null when offline.
+ */
+export async function tryCallGeminiVisionJson(
+  prompt: string,
+  imageDataUrl: string
+): Promise<Record<string, unknown> | null> {
+  const match = imageDataUrl.match(/^data:([^;]+);base64,(.+)$/);
+  if (!match) return null;
+  return callGeminiPartsJson([
+    { inline_data: { mime_type: match[1], data: match[2] } },
+    { text: prompt },
+  ]);
 }
 
 function extractFirstJsonObject(text: string): Record<string, unknown> | null {

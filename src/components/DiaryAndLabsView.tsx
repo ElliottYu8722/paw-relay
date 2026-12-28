@@ -60,6 +60,7 @@ import {
   readFileAsDataUrl,
   runOfflineLabOcr,
   SPECIES_LAB_PANEL,
+  type SuspectDecimalHint,
 } from "@/lib/labOcr";
 import {
   DEFECATION_STATUS_OPTIONS,
@@ -178,6 +179,7 @@ export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "b
   const [ocrProgress, setOcrProgress] = useState(0);
   const [ocrRawText, setOcrRawText] = useState<string | null>(null);
   const [ocrEngineLabel, setOcrEngineLabel] = useState<string | null>(null);
+  const [ocrSuspectDecimals, setOcrSuspectDecimals] = useState<Record<string, SuspectDecimalHint>>({});
   const ocrInputRef = useRef<HTMLInputElement | null>(null);
 
   // Visit Form State
@@ -473,6 +475,7 @@ export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "b
     setLabPhotoRef(undefined);
     setOcrRawText(null);
     setOcrEngineLabel(null);
+    setOcrSuspectDecimals({});
     setActiveLabCatFilter("全部");
     setLabEntryMode("ocr");
     setTimeout(() => ocrInputRef.current?.click(), 80);
@@ -486,6 +489,7 @@ export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "b
     setLabPhotoRef(undefined);
     setOcrRawText(null);
     setOcrEngineLabel(null);
+    setOcrSuspectDecimals({});
     setActiveLabCatFilter("全部");
     setLabEntryMode("manual");
   };
@@ -509,6 +513,7 @@ export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "b
     setOcrRunning(true);
     setOcrProgress(0);
     setOcrEngineLabel(null);
+    setOcrSuspectDecimals({});
     try {
       const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
       const ocrRes = isPdf
@@ -540,6 +545,7 @@ export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "b
 
       if (ocrRes.detectedDate) setLabDate(ocrRes.detectedDate);
       if (ocrRes.detectedLabName) setLabName(ocrRes.detectedLabName);
+      setOcrSuspectDecimals(ocrRes.suspectDecimals || {});
 
       if (ocrRes.detectedMetrics.length > 0) {
         setManualGridValues((prev) => {
@@ -561,9 +567,13 @@ export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "b
           return next;
         });
         setActiveLabCatFilter("已填寫");
+        const suspectCount = Object.keys(ocrRes.suspectDecimals || {}).length;
         showToast(
           `已辨識 ${ocrRes.detectedMetrics.length} 項數值`,
-          `使用「${engineText}」，已自動篩選已填項目方便快速核對。`
+          suspectCount > 0
+            ? `使用「${engineText}」，其中 ${suspectCount} 項疑漏小數點已標橘色提示，可一鍵修正。`
+            : `使用「${engineText}」，已自動篩選已填項目方便快速核對。`,
+          suspectCount > 0 ? "amber" : "teal"
         );
       } else {
         showToast(
@@ -1706,6 +1716,7 @@ export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "b
                     };
                     const hasVal = valStr.trim() !== "" && !Number.isNaN(Number(valStr));
                     const numVal = hasVal ? Number(valStr) : null;
+                    const suspect = ocrSuspectDecimals[spec.code];
                     const isOut =
                       numVal !== null &&
                       (numVal < Number(ref.refLow) || numVal > Number(ref.refHigh));
@@ -1716,6 +1727,8 @@ export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "b
                         className={`rounded-xl border p-2.5 text-xs transition ${
                           !hasVal
                             ? "border-slate-200/80 bg-white"
+                            : suspect
+                            ? "border-amber-400 bg-amber-50"
                             : isOut
                             ? "lab-row-abnormal border-rose-300 bg-rose-50/80"
                             : "lab-row-normal border-emerald-300 bg-emerald-50/60"
@@ -1734,12 +1747,19 @@ export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "b
                             type="number"
                             step="0.01"
                             value={valStr}
-                            onChange={(e) =>
+                            onChange={(e) => {
                               setManualGridValues((prev) => ({
                                 ...prev,
                                 [spec.code]: e.target.value,
-                              }))
-                            }
+                              }));
+                              if (suspect) {
+                                setOcrSuspectDecimals((prev) => {
+                                  const next = { ...prev };
+                                  delete next[spec.code];
+                                  return next;
+                                });
+                              }
+                            }}
                             placeholder="未測留空自動忽略"
                             className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-semibold tabular-nums focus:bg-white focus:border-brand-700 focus:outline-none"
                           />
@@ -1747,6 +1767,43 @@ export function DiaryAndLabsView({ mode = "all" }: { mode?: "all" | "diary" | "b
                             {ref.unit}
                           </span>
                         </div>
+                        {suspect && (
+                          <div className="mt-1.5 flex items-center justify-between gap-1.5 rounded-lg bg-amber-100/90 px-2 py-1 text-[10px] text-amber-950">
+                            <span className="font-semibold">疑漏小數點</span>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setManualGridValues((prev) => ({
+                                    ...prev,
+                                    [spec.code]: String(suspect.suggestedValue),
+                                  }));
+                                  setOcrSuspectDecimals((prev) => {
+                                    const next = { ...prev };
+                                    delete next[spec.code];
+                                    return next;
+                                  });
+                                }}
+                                className="rounded bg-amber-700 px-1.5 py-0.5 font-bold text-white hover:bg-amber-800"
+                              >
+                                改為 {suspect.suggestedValue}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setOcrSuspectDecimals((prev) => {
+                                    const next = { ...prev };
+                                    delete next[spec.code];
+                                    return next;
+                                  })
+                                }
+                                className="rounded border border-amber-300 bg-white px-1.5 py-0.5 font-medium text-amber-900 hover:bg-amber-50"
+                              >
+                                保留
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     );
                   })}

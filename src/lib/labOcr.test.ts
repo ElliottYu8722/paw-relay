@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   classifyLabImageStyle,
+  detectSuspectMissingDecimals,
   extractLabDateFromText,
   extractLabTitleFromText,
   normalizeGeminiLabPayload,
@@ -241,4 +242,31 @@ cL  100  mgidL  74-143
     pinkBuf[i * 4 + 3] = 255;
   }
   assert.equal(classifyLabImageStyle(pinkBuf, 20, 20), "camera_photo");
+});
+
+test("leading-zero OCR tokens recover decimals unambiguously and detectSuspectMissingDecimals flags 10x exploded offline values", () => {
+  const ocrWithDroppedDots = `
+%RETIC 02 %
+PCT 037 %
+BASO 002 K/uL
+%MONO 38 %
+CREA 12 mg/dL
+T4 17 ug/dL
+ALT 93 U/L
+`;
+  const parsed = parseLabTextToIdexxMetrics(ocrWithDroppedDots, "dog");
+  const byCode = new Map(parsed.map((m) => [m.code, m]));
+
+  // Unambiguous leading-zero values auto-recover exact decimals
+  assert.equal(byCode.get("%RETIC")?.value, 0.2);
+  assert.equal(byCode.get("PCT")?.value, 0.37);
+  assert.equal(byCode.get("BASO")?.value, 0.02);
+
+  // Suspect 10x values are flagged for 1-tap user confirmation instead of silently looking verified
+  const suspects = detectSuspectMissingDecimals(parsed);
+  assert.deepEqual(suspects["%MONO"], { rawValue: 38, suggestedValue: 3.8 });
+  assert.deepEqual(suspects["CREA"], { rawValue: 12, suggestedValue: 1.2 });
+  assert.deepEqual(suspects["T4"], { rawValue: 17, suggestedValue: 1.7 });
+  // Normal integer analytes (ALT 93 inside 10-125) are NOT flagged
+  assert.equal(suspects["ALT"], undefined);
 });

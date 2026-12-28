@@ -635,6 +635,11 @@ export function evaluateMetricRangeStatus(
 
 export type LabOcrEngineKind = "pdf_digital" | "gemini_vision" | "offline_ocr";
 
+export interface SuspectDecimalHint {
+  rawValue: number;
+  suggestedValue: number;
+}
+
 export interface OcrLabParseResult {
   rawText: string;
   detectedMetrics: BloodMetricValue[];
@@ -643,6 +648,74 @@ export interface OcrLabParseResult {
   detectedDate?: string;
   detectedLabName?: string;
   pagePreviewDataUrl?: string;
+  /** Offline OCR analytes whose integer value looks 10x too high due to a dropped decimal dot (e.g. %MONO 38 -> 3.8). */
+  suspectDecimals?: Record<string, SuspectDecimalHint>;
+}
+
+const DECIMAL_SENSITIVE_CODES = new Set([
+  "RBC",
+  "HCT",
+  "HGB",
+  "MCV",
+  "MCH",
+  "MCHC",
+  "RDW",
+  "%RETIC",
+  "RETIC",
+  "RETIC-HGB",
+  "WBC",
+  "%NEU",
+  "%LYM",
+  "%MONO",
+  "%EOS",
+  "%BASO",
+  "NEU",
+  "LYM",
+  "MONO",
+  "EOS",
+  "BASO",
+  "MPV",
+  "PDW",
+  "PCT",
+  "CREA",
+  "PHOS",
+  "TBIL",
+  "TP",
+  "ALB",
+  "GLOB",
+  "CA",
+  "ICA",
+  "K",
+  "MG",
+  "T4",
+  "CORTISOL",
+  "LACT",
+]);
+
+/**
+ * Detect offline OCR metrics that likely dropped a decimal dot (e.g. %MONO 3.8 -> 38, CREA 1.2 -> 12, T4 1.7 -> 17).
+ * Never silently overwrites clinical values; instead returns explicit 1-tap verification hints for the user.
+ */
+export function detectSuspectMissingDecimals(
+  metrics: BloodMetricValue[]
+): Record<string, SuspectDecimalHint> {
+  const suspects: Record<string, SuspectDecimalHint> = {};
+  for (const m of metrics) {
+    if (!DECIMAL_SENSITIVE_CODES.has(m.code)) continue;
+    if (!Number.isInteger(m.value) || m.value < 10) continue;
+    if (m.value <= m.refHigh * 2.0) continue;
+    const div10 = Math.round((m.value / 10) * 100) / 100;
+    const lowBound = m.refLow === 0 ? 0 : m.refLow * 0.4;
+    if (div10 >= lowBound && div10 <= m.refHigh * 1.5) {
+      suspects[m.code] = { rawValue: m.value, suggestedValue: div10 };
+      continue;
+    }
+    const div100 = Math.round((m.value / 100) * 100) / 100;
+    if (m.refHigh <= 2.5 && div100 >= lowBound && div100 <= m.refHigh * 1.5) {
+      suspects[m.code] = { rawValue: m.value, suggestedValue: div100 };
+    }
+  }
+  return suspects;
 }
 
 /** Normalize noisy OCR line text (fix decimal spaces, comma decimals, strip box-border glyphs). */
@@ -798,7 +871,12 @@ export function parseLabTextToIdexxMetrics(
       const numMatch = cleanedForValue.match(/[<>]?\s*(\d+(?:\.\d+)?)/);
       if (!numMatch) continue;
 
-      let val = Number(numMatch[1]);
+      const rawNumToken = numMatch[1];
+      // Unambiguous leading-zero decimal drop in OCR (e.g. "037" -> 0.37, "02" -> 0.2, "002" -> 0.02)
+      let val =
+        /^0\d+$/.test(rawNumToken) && !rawNumToken.includes(".")
+          ? Number(`0.${rawNumToken.slice(1)}`)
+          : Number(rawNumToken);
       if (!Number.isFinite(val) || val < 0) continue;
 
       // Auto-normalize /uL -> K/uL (e.g. WBC 12650 /uL -> 12.65 K/uL)
@@ -1071,8 +1149,8 @@ async function preprocessImageUrlForTesseract(
     }
 
     // Scale primarily by WIDTH so tall 2-page screenshots (e.g. 601x1024 or 900x2600) stay readable!
-    const desiredWidth = style === "digital_white" ? 2000 : 1800;
-    let targetScale = natW < desiredWidth ? Math.min(3.2, desiredWidth / natW) : Math.min(1, 2400 / natW);
+    const desiredWidth = style === "digital_white" ? 2200 : 1800;
+    let targetScale = natW < desiredWidth ? Math.min(3.5, desiredWidth / natW) : Math.min(1, 2400 / natW);
     // Keep total pixel budget safe on iOS Safari canvas limits (<= 14MP, max height 4800px)
     if (natH * targetScale > 4800) {
       targetScale = 4800 / natH;
@@ -1092,16 +1170,16 @@ async function preprocessImageUrlForTesseract(
     ctx.drawImage(img, 0, 0, w, h);
 
     if (style === "digital_white") {
-      // Preserve crisp anti-aliased grayscale for clean white digital screenshots (never hard-binarize thin fonts!)
+      // Preserve crisp anti-aliased grayscale while darkening faint 1px gray decimal dots!
       const srcData = ctx.getImageData(0, 0, w, h);
       const d = srcData.data;
       for (let i = 0; i < d.length; i += 4) {
         const lum = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
-        // Gentle contrast boost while keeping anti-aliased edges smooth
-        const stretched = lum >= 242 ? 255 : Math.max(0, Math.min(255, Math.round((lum - 24) * 1.15)));
-        d[i] = stretched;
-        d[i + 1] = stretched;
-        d[i + 2] = stretched;
+        const darkened =
+          lum >= 240 ? 255 : Math.max(0, Math.min(255, Math.round(Math.pow(lum / 255, 1.45) * 255)));
+        d[i] = darkened;
+        d[i + 1] = darkened;
+        d[i + 2] = darkened;
       }
       ctx.putImageData(srcData, 0, 0);
       return { src: canvas.toDataURL("image/png"), style };
@@ -1485,6 +1563,7 @@ export async function runOfflineLabOcr(
     }
 
     const rawText = tsvText || plainText;
+    const suspectDecimals = detectSuspectMissingDecimals(merged);
     onProgress?.(100);
     return {
       rawText,
@@ -1493,10 +1572,39 @@ export async function runOfflineLabOcr(
       engine: "offline_ocr",
       detectedDate: extractLabDateFromText(rawText),
       detectedLabName: extractLabTitleFromText(rawText),
+      suspectDecimals: Object.keys(suspectDecimals).length > 0 ? suspectDecimals : undefined,
     };
   } finally {
     await worker.terminate();
   }
+}
+
+let cachedPdfWorkerUrl: string | null = null;
+
+/**
+ * Resolve PDF.js worker script URL with automatic JS-MIME Blob fallback so module worker loading
+ * NEVER fails even on static servers that misconfigure `.mjs` as `application/octet-stream`.
+ */
+async function resolvePdfWorkerSrc(): Promise<string> {
+  const staticUrl = assetPath("/pdf.worker.min.mjs");
+  if (typeof window === "undefined") return staticUrl;
+  if (cachedPdfWorkerUrl) return cachedPdfWorkerUrl;
+  try {
+    const res = await fetch(staticUrl);
+    if (res.ok) {
+      const contentType = (res.headers.get("content-type") || "").toLowerCase();
+      if (contentType.includes("javascript")) {
+        cachedPdfWorkerUrl = staticUrl;
+        return staticUrl;
+      }
+      const code = await res.text();
+      cachedPdfWorkerUrl = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+      return cachedPdfWorkerUrl;
+    }
+  } catch {
+    // Fall back to static URL
+  }
+  return staticUrl;
 }
 
 /**
@@ -1514,7 +1622,7 @@ export async function extractPdfLabReport(
   onProgress?.("正在載入 PDF 解析引擎...", 10);
   const pdfjs = await import("pdfjs-dist");
   if (typeof window !== "undefined") {
-    pdfjs.GlobalWorkerOptions.workerSrc = assetPath("/pdf.worker.min.mjs");
+    pdfjs.GlobalWorkerOptions.workerSrc = await resolvePdfWorkerSrc();
   }
 
   const buffer = await file.arrayBuffer();

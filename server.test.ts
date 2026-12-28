@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer, request as httpRequest } from "node:http";
 import test from "node:test";
-import { handleAi } from "./server.ts";
+import { createAppServer, handleAi } from "./server.ts";
 import { assessmentPrompt } from "./src/lib/daily/model.ts";
 import { forwardAi, generationForUpstream } from "./src/lib/ai/proxy.ts";
 import { GEMINI_MODEL } from "./src/lib/ai/model.ts";
@@ -142,5 +142,25 @@ test("missing key and oversized body fail in plain words", async () => {
   assert.match(big.body, /太大/);
   } finally {
     await app.close();
+  }
+});
+
+test("static server serves .mjs PDF worker with text/javascript MIME type", async () => {
+  const srv = createAppServer();
+  await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", () => resolve()));
+  const addr = srv.address();
+  assert.ok(addr && typeof addr !== "string");
+  try {
+    const res = await fetch(`http://127.0.0.1:${addr.port}/pdf.worker.min.mjs`, {
+      method: "HEAD",
+      headers: { Connection: "close" },
+    });
+    await res.body?.cancel();
+    if (res.status === 200) {
+      assert.match(res.headers.get("content-type") || "", /text\/javascript/);
+    }
+  } finally {
+    srv.closeAllConnections?.();
+    await new Promise<void>((resolve) => srv.close(() => resolve()));
   }
 });

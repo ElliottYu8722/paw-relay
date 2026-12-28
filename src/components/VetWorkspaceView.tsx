@@ -71,6 +71,7 @@ import {
   readFileAsDataUrl,
   runOfflineLabOcr,
   SPECIES_LAB_PANEL,
+  type SuspectDecimalHint,
 } from "@/lib/labOcr";
 import {
   generatePetFriendCode,
@@ -576,6 +577,7 @@ export function VetWorkspaceView() {
   const [pdfProgress, setPdfProgress] = useState(0);
   const [pdfFileName, setPdfFileName] = useState<string>("");
   const [pdfMethodTag, setPdfMethodTag] = useState<LocalSavedVetLabTable["method"]>("PDF數位擷取");
+  const [vetSuspectDecimals, setVetSuspectDecimals] = useState<Record<string, SuspectDecimalHint>>({});
   const [pdfRawText, setPdfRawText] = useState<string | null>(null);
   const [pdfPreviewRef, setPdfPreviewRef] = useState<string | undefined>(undefined);
   const [vetLabDate, setVetLabDate] = useState(getLocalToday());
@@ -929,6 +931,7 @@ export function VetWorkspaceView() {
     setPdfParsing(true);
     setPdfProgress(10);
     setPdfFileName(file.name);
+    setVetSuspectDecimals({});
     try {
       const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
       if (isPdf) {
@@ -973,6 +976,7 @@ export function VetWorkspaceView() {
         const ocrRes = await runOfflineLabOcr(fullOriginalUrl, activePet.species, setPdfProgress);
         setPdfRawText(ocrRes.rawText);
         setPdfMethodTag(ocrRes.engine === "gemini_vision" ? "AI視覺辨識" : "圖片增強OCR");
+        setVetSuspectDecimals(ocrRes.suspectDecimals || {});
         if (ocrRes.detectedDate) setVetLabDate(ocrRes.detectedDate);
         if (ocrRes.detectedMetrics.length > 0) {
           populateVetTableFromMetrics(ocrRes.detectedMetrics);
@@ -2059,79 +2063,135 @@ export function VetWorkspaceView() {
                     </div>
                   ) : (
                     <div className="space-y-2">
-                      {vetTableRows.map((row, idx) => (
-                        <div
-                          key={row.code + idx}
-                          className="grid grid-cols-12 gap-2 items-center rounded-lg bg-slate-50/70 border border-slate-200/80 p-2"
-                        >
-                          <input
-                            value={row.name}
-                            onChange={(e) =>
-                              setVetTableRows((prev) =>
-                                prev.map((r, i) => (i === idx ? { ...r, name: e.target.value } : r))
-                              )
-                            }
-                            className="col-span-5 sm:col-span-4 rounded border border-slate-200 bg-white px-2 py-1.5 font-medium"
-                          />
-                          <input
-                            type="number"
-                            step="0.01"
-                            value={row.value}
-                            onChange={(e) =>
-                              setVetTableRows((prev) =>
-                                prev.map((r, i) => (i === idx ? { ...r, value: e.target.value } : r))
-                              )
-                            }
-                            placeholder="數值"
-                            className="col-span-3 sm:col-span-2 rounded border border-brand-400 bg-white px-2 py-1.5 font-bold tabular-nums"
-                          />
-                          <input
-                            value={row.unit}
-                            onChange={(e) =>
-                              setVetTableRows((prev) =>
-                                prev.map((r, i) => (i === idx ? { ...r, unit: e.target.value } : r))
-                              )
-                            }
-                            className="col-span-3 sm:col-span-2 rounded border border-slate-200 bg-white px-2 py-1.5"
-                          />
-                          <div className="col-span-10 sm:col-span-3 flex items-center gap-1 tabular-nums">
-                            <input
-                              value={row.refLow}
-                              onChange={(e) =>
-                                setVetTableRows((prev) =>
-                                  prev.map((r, i) =>
-                                    i === idx ? { ...r, refLow: e.target.value } : r
-                                  )
-                                )
-                              }
-                              className="w-1/2 rounded border border-slate-200 bg-white px-1.5 py-1.5 text-center"
-                              title="IDEXX 下限"
-                            />
-                            <span>–</span>
-                            <input
-                              value={row.refHigh}
-                              onChange={(e) =>
-                                setVetTableRows((prev) =>
-                                  prev.map((r, i) =>
-                                    i === idx ? { ...r, refHigh: e.target.value } : r
-                                  )
-                                )
-                              }
-                              className="w-1/2 rounded border border-slate-200 bg-white px-1.5 py-1.5 text-center"
-                              title="IDEXX 上限"
-                            />
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setVetTableRows((prev) => prev.filter((_, i) => i !== idx))
-                            }
-                            className="col-span-2 sm:col-span-1 flex justify-center text-slate-400 hover:text-rose-600"
+                      {vetTableRows.map((row, idx) => {
+                        const suspect = vetSuspectDecimals[row.code];
+                        return (
+                          <div
+                            key={row.code + idx}
+                            className={`rounded-lg border p-2 space-y-1.5 ${
+                              suspect
+                                ? "border-amber-400 bg-amber-50"
+                                : "bg-slate-50/70 border-slate-200/80"
+                            }`}
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      ))}
+                            <div className="grid grid-cols-12 gap-2 items-center">
+                              <input
+                                value={row.name}
+                                onChange={(e) =>
+                                  setVetTableRows((prev) =>
+                                    prev.map((r, i) => (i === idx ? { ...r, name: e.target.value } : r))
+                                  )
+                                }
+                                className="col-span-5 sm:col-span-4 rounded border border-slate-200 bg-white px-2 py-1.5 font-medium"
+                              />
+                              <input
+                                type="number"
+                                step="0.01"
+                                value={row.value}
+                                onChange={(e) => {
+                                  setVetTableRows((prev) =>
+                                    prev.map((r, i) => (i === idx ? { ...r, value: e.target.value } : r))
+                                  );
+                                  if (suspect) {
+                                    setVetSuspectDecimals((prev) => {
+                                      const next = { ...prev };
+                                      delete next[row.code];
+                                      return next;
+                                    });
+                                  }
+                                }}
+                                placeholder="數值"
+                                className="col-span-3 sm:col-span-2 rounded border border-brand-400 bg-white px-2 py-1.5 font-bold tabular-nums"
+                              />
+                              <input
+                                value={row.unit}
+                                onChange={(e) =>
+                                  setVetTableRows((prev) =>
+                                    prev.map((r, i) => (i === idx ? { ...r, unit: e.target.value } : r))
+                                  )
+                                }
+                                className="col-span-3 sm:col-span-2 rounded border border-slate-200 bg-white px-2 py-1.5"
+                              />
+                              <div className="col-span-10 sm:col-span-3 flex items-center gap-1 tabular-nums">
+                                <input
+                                  value={row.refLow}
+                                  onChange={(e) =>
+                                    setVetTableRows((prev) =>
+                                      prev.map((r, i) =>
+                                        i === idx ? { ...r, refLow: e.target.value } : r
+                                      )
+                                    )
+                                  }
+                                  className="w-1/2 rounded border border-slate-200 bg-white px-1.5 py-1.5 text-center"
+                                  title="IDEXX 下限"
+                                />
+                                <span>–</span>
+                                <input
+                                  value={row.refHigh}
+                                  onChange={(e) =>
+                                    setVetTableRows((prev) =>
+                                      prev.map((r, i) =>
+                                        i === idx ? { ...r, refHigh: e.target.value } : r
+                                      )
+                                    )
+                                  }
+                                  className="w-1/2 rounded border border-slate-200 bg-white px-1.5 py-1.5 text-center"
+                                  title="IDEXX 上限"
+                                />
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setVetTableRows((prev) => prev.filter((_, i) => i !== idx))
+                                }
+                                className="col-span-2 sm:col-span-1 flex justify-center text-slate-400 hover:text-rose-600"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                            {suspect && (
+                              <div className="flex items-center justify-between gap-2 rounded bg-amber-100 px-2.5 py-1 text-[11px] text-amber-950">
+                                <span className="font-semibold">
+                                  ⚠️ OCR 疑漏小數點（目前 {row.value}，原圖是否為 {suspect.suggestedValue}？）
+                                </span>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setVetTableRows((prev) =>
+                                        prev.map((r, i) =>
+                                          i === idx ? { ...r, value: String(suspect.suggestedValue) } : r
+                                        )
+                                      );
+                                      setVetSuspectDecimals((prev) => {
+                                        const next = { ...prev };
+                                        delete next[row.code];
+                                        return next;
+                                      });
+                                    }}
+                                    className="rounded bg-amber-700 px-2 py-0.5 font-bold text-white hover:bg-amber-800"
+                                  >
+                                    改為 {suspect.suggestedValue}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setVetSuspectDecimals((prev) => {
+                                        const next = { ...prev };
+                                        delete next[row.code];
+                                        return next;
+                                      })
+                                    }
+                                    className="rounded border border-amber-300 bg-white px-2 py-0.5 font-medium text-amber-900"
+                                  >
+                                    保留
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
 

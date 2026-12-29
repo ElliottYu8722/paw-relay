@@ -53,19 +53,45 @@ const VALID_CATEGORIES = new Set<TriageCategory>(Object.keys(CATEGORY_LABELS) as
 
 /** Extra pre-visit veterinary DDx / Rx terms blocked on top of `filterOwnerText` before a vet exam. */
 const EXTRA_PREVISIT_BLOCKED_TERMS = [
+  "脾肝破裂內出血",
+  "脾肝破裂",
+  "脾臟破裂",
+  "肝臟破裂",
+  "內臟破裂",
+  "膀胱破裂",
+  "顱內出血",
+  "內出血",
+  "腦震盪",
   "肺水腫",
-  "心衰竭",
   "鬱血性心衰竭",
+  "心衰竭",
   "肥厚性心肌病",
   "心肌病",
+  "心律不整",
   "急性腎損傷",
   "慢性腎病",
   "貓下泌尿道症候群",
+  "下泌尿道症候群",
+  "下泌尿道阻塞",
+  "泌尿道阻塞",
+  "尿道阻塞",
   "椎間盤突出",
   "腦膜炎",
   "胃翻轉",
+  "胃扭轉",
+  "胃擴張",
   "氣胸",
   "血胸",
+  "胰臟炎",
+  "胰腺炎",
+  "角膜潰瘍",
+  "青光眼",
+  "高血壓",
+  "低血糖",
+  "喉頭水腫",
+  "過敏性休克",
+  "癲癇重積",
+  "癲癇",
   "HCM",
   "CHF",
   "FLUTD",
@@ -91,6 +117,25 @@ const EXTRA_PREVISIT_BLOCKED_TERMS = [
   "強心藥",
   "抗生素",
   "止痛藥",
+];
+
+/**
+ * Semantic neutralizations applied BEFORE clause-level DDx/Rx stripping so owner-reported
+ * exposure context stays grammatically intact and never leaves broken stubs like
+ * "誤食人類" or "公貓泌高危紅燈條件".
+ */
+const SAFE_SEMANTIC_REPLACEMENTS: [RegExp, string][] = [
+  [
+    /(?:誤食|誤吃|偷吃|誤吞|吃了)[^，。；！？\n]{0,4}(?:人類|人吃(?:的)?|人用(?:的)?)[^，。；！？\n]{0,4}(?:止痛藥|消炎藥|退燒藥|感冒藥|安眠藥|類固醇|抗生素|利尿劑|強心藥|普拿疼|布洛芬|藥物中毒|藥物|藥)/gi,
+    "誤食人類常用藥物",
+  ],
+  [
+    /(?:人類|人吃(?:的)?|人用(?:的)?)(?:止痛藥|消炎藥|退燒藥|感冒藥|安眠藥|類固醇|抗生素|利尿劑|強心藥|普拿疼|布洛芬)/gi,
+    "人類常用藥物",
+  ],
+  [/(?:疑似|擔心|可能)?(?:藥物|食物|百合|巧克力|葡萄)?中毒/g, "疑似誤食危險物質"],
+  [/公貓泌尿道阻塞/g, "公貓急性排尿困難"],
+  [/下泌尿道阻塞|泌尿道阻塞|尿道阻塞/g, "急性排尿困難"],
 ];
 
 const RED_DOWNGRADE_PATTERNS = [
@@ -691,17 +736,54 @@ export function extractRuleCriticalPrechecks(
   return { categories, precheckedAnswers, precheckedVitals };
 }
 
+const EXTRA_PREVISIT_TERM_RES = EXTRA_PREVISIT_BLOCKED_TERMS.map((term) =>
+  /^[A-Za-z]+$/.test(term)
+    ? new RegExp(`\\b${escapeRegex(term)}\\b`, "i")
+    : new RegExp(escapeRegex(term), "i")
+);
+
+function containsExtraPreVisitTerm(segment: string): boolean {
+  return EXTRA_PREVISIT_TERM_RES.some((re) => re.test(segment));
+}
+
 /**
- * Strips any leaked DDx/Rx terms from pre-visit owner-facing AI text.
+ * Strips any leaked DDx/Rx terms from pre-visit owner-facing AI text at parenthetical/clause level
+ * so removing blocked diagnoses/drugs never leaves broken fragments (e.g. "誤食人類", "公貓泌高危紅燈條件").
  * Returns empty string if the text becomes meaningless after sanitization.
  */
 export function sanitizePreVisitOwnerText(raw: string): string {
   let cleaned = (raw || "").trim();
   if (!cleaned) return "";
-  for (const term of EXTRA_PREVISIT_BLOCKED_TERMS) {
-    cleaned = cleaned.replace(new RegExp(escapeRegex(term), "gi"), "");
+
+  for (const [pattern, replacement] of SAFE_SEMANTIC_REPLACEMENTS) {
+    cleaned = cleaned.replace(pattern, replacement);
   }
-  const filtered = filterOwnerText(cleaned);
+
+  const lines: string[] = [];
+  for (const rawLine of cleaned.replace(/\r\n/g, "\n").split("\n")) {
+    const bulletMatch = rawLine.match(/^(\s*[•\-]\s*)/);
+    const bullet = bulletMatch ? bulletMatch[1] : "";
+    const body = (bullet ? rawLine.slice(bullet.length) : rawLine)
+      .replace(/（[^（）]*）/g, (m) => (containsExtraPreVisitTerm(m) ? "" : m))
+      .replace(/\([^()]*\)/g, (m) => (containsExtraPreVisitTerm(m) ? "" : m));
+
+    const tokens = body.match(/[^，。；！？!?]+[，。；！？!?]?/g) || [];
+    const safeTokens = tokens.filter((tok) => !containsExtraPreVisitTerm(tok));
+    let rebuilt = safeTokens
+      .join("")
+      .replace(/[ \t]{2,}/g, " ")
+      .replace(/^[，。、；：:\s]+/g, "")
+      .replace(/[，、；：:\s]+$/g, "")
+      .trim();
+    if (rebuilt.replace(/[^\u4e00-\u9fffA-Za-z]/g, "").length >= 2) {
+      if (bullet) rebuilt = `${bullet.trimEnd()} ${rebuilt}`;
+      lines.push(rebuilt);
+    }
+  }
+
+  const preFiltered = lines.join("\n").trim();
+  if (!preFiltered) return "";
+  const filtered = filterOwnerText(preFiltered);
   if (filtered.text.startsWith("這段不能顯示")) return "";
   return filtered.text.trim();
 }
@@ -1164,11 +1246,19 @@ export function buildLocalFallbackHandoverSummary(input: {
     .map((line) => sanitizePreVisitOwnerText(line))
     .filter(Boolean);
 
+  const safeReminders = (handover.firstAidWarnings || [])
+    .slice(0, 2)
+    .map((line) => sanitizePreVisitOwnerText(line))
+    .filter(Boolean);
+
   return {
     summary: safeLines.join("\n") || lines.join("\n"),
-    preVisitReminders: handover.firstAidWarnings?.slice(0, 2) || [
-      "出發前可先電聯確認急診收治狀況，並拍下現場異常表現或嘔吐／排泄物供醫師參考。",
-    ],
+    preVisitReminders:
+      safeReminders.length > 0
+        ? safeReminders
+        : [
+            "出發前可先電聯確認急診收治狀況，並拍下現場異常表現或嘔吐／排泄物供醫師參考。",
+          ],
     source: "rule_fallback",
     lockedLevel: handover.level,
   };
@@ -1201,9 +1291,10 @@ export async function generateAiHandoverSummary(
 
 【絕對安全紅線】
 1. 緊急燈號已由臨床安全規則鎖定為「${levelLabel}」，你絕對不可調降或反駁此燈號。
-2. 嚴禁自行推測或寫出任何疾病診斷名（DDx）、嚴禁推薦任何藥物名稱或劑量（Rx）。
+2. 嚴禁自行推測或寫出任何疾病診斷名或器官傷病推測（例如氣胸、內出血、脾肝破裂、腦震盪、膀胱破裂、癲癇、心臟病、肺水腫、尿道阻塞、胰臟炎、腎衰竭、低血糖、中毒等），也嚴禁推薦任何藥物名稱或劑量（Rx）。
 3. 只聚焦整理本次急診主訴、發作時間軸、已確認的檢核重點與補問結果；既往病史與現行用藥已列於交接單下方「授權基線」欄位，本摘要內**不要**重複帶出既往疾病名稱。
-4. 只回傳純 JSON：{"summary":"...","preVisitReminders":["...","..."]}
+4. 嚴禁自行推定或補寫飼主未提及的時間長度（例如飼主未提及小時數時，絕對不可寫出「過去 6 小時內」「過去 12 小時內」）。
+5. 只回傳純 JSON：{"summary":"...","preVisitReminders":["...","..."]}
 
 毛孩：${pet.name}（${pet.species === "cat" ? "貓" : "犬"}／${pet.breed || "米克斯"}／${pet.ageYears}歲／${pet.weightKg}kg）
 規則鎖定燈號：${handover.level.toUpperCase()}
@@ -1228,7 +1319,19 @@ export async function generateAiHandoverSummary(
       return buildLocalFallbackHandoverSummary(input);
     }
 
-    const safeSummary = sanitizePreVisitOwnerText(rawSummary);
+    const ownerTimeSource = [
+      handover.chiefComplaintTimeline,
+      onsetTimeline || "",
+      ...followUpAnswers.map((qa) => `${qa.question} ${qa.answer}`),
+    ].join(" ");
+    let cleanedSummary = sanitizePreVisitOwnerText(rawSummary);
+    if (!/(?:6|六)\s*(?:個)?小時/.test(ownerTimeSource)) {
+      cleanedSummary = cleanedSummary.replace(/(?:過去|近)\s*(?:6|六)\s*(?:個)?小時內?/g, "目前");
+    }
+    if (!/(?:12|十二)\s*(?:個)?小時/.test(ownerTimeSource)) {
+      cleanedSummary = cleanedSummary.replace(/(?:過去|近)\s*(?:12|十二)\s*(?:個)?小時內?/g, "本次");
+    }
+    const safeSummary = cleanedSummary.trim();
     if (!safeSummary || safeSummary.length < 12) {
       return buildLocalFallbackHandoverSummary(input);
     }

@@ -49,7 +49,7 @@ export const QUICK_SYMPTOM_CHIPS: QuickSymptomChip[] = [
   {
     id: "chip-car-accident",
     label: "車禍／高處墜落／撞擊外傷",
-    template: "剛發生車禍撞擊（或高處墜落／嚴重外力撞擊），擔心內出血或骨折。",
+    template: "剛發生車禍撞擊（或高處墜落／嚴重外力撞擊），擔心有深層受傷。",
     category: "trauma",
     urgentTag: true,
   },
@@ -69,7 +69,7 @@ export const QUICK_SYMPTOM_CHIPS: QuickSymptomChip[] = [
   },
   {
     id: "chip-seizure",
-    label: "抽搐／癲癇／意識改變",
+    label: "抽搐／倒地／意識改變",
     template: "出現肢體抽搐、倒地或突然意識呆滯。",
     category: "seizure_neuro",
     urgentTag: true,
@@ -250,7 +250,7 @@ export const TRIAGE_PRESET_SCENARIOS = [
     label: "車禍擦撞後驚嚇喘氣・外表無明顯大傷口",
     petId: "pet-odi",
     category: "trauma" as const,
-    symptomText: "剛散步時遭遇機車車禍擦撞，目前站得起來但一直發抖喘氣，外觀只有後腿小擦傷，擔心胸腹內出血或氣胸。",
+    symptomText: "剛散步時遭遇機車車禍擦撞，目前站得起來但一直發抖喘氣，外觀只有後腿小擦傷，擔心有看不見的深層受傷。",
     mediaNote: "後肢擦傷與呼吸起伏 10 秒短片",
   },
   {
@@ -309,7 +309,7 @@ export const CATEGORY_LABELS: Record<TriageCategory, string> = {
   trauma: "車禍／高處墜樓／創傷外傷評估",
   urinary: "排尿困難／泌尿系統評估",
   respiratory: "呼吸系統急症評估",
-  seizure_neuro: "抽搐／癲癇／意識與前庭異常",
+  seizure_neuro: "抽搐／意識與平衡異常",
   paralysis_gait: "神經運動異常（癱瘓／步態／肢體無力）",
   hematemesis_bleeding: "吐血／血便／出血評估",
   toxin: "毒物／藥物／危險食物暴露",
@@ -622,7 +622,7 @@ export function getDynamicQuestions(category: TriageCategory, pet: PetProfile): 
       return [
         {
           id: "urineVolume",
-          question: "過去 6 小時內實際排出的尿量（可複選）？",
+          question: "目前實際排出的尿量觀察（可複選）？",
           options: [
             { label: "完全沒有尿（空蹲無尿塊）", value: "完全無尿排出", riskWeight: 9 },
             { label: "僅滴出數滴或極小尿塊", value: "僅滴出極少量尿液", riskWeight: 7 },
@@ -661,7 +661,7 @@ export function getDynamicQuestions(category: TriageCategory, pet: PetProfile): 
       return [
         {
           id: "giFreq",
-          question: "過去 12 小時內嘔吐或腹瀉的「次數」？",
+          question: "本次嘔吐或腹瀉的觀察次數？",
           options: [
             { label: "僅 1 次", value: "單次發作（1 次）", riskWeight: 0 },
             { label: "2–3 次", value: "反覆 2–3 次", riskWeight: 3 },
@@ -845,7 +845,7 @@ export function evaluateTriageRuleEngine(input: TriageInput): SoapHandover {
   if (allCategories.includes("trauma") || /車禍|被車撞|擦撞|墜樓|重物壓傷/.test(combinedText)) {
     if (/車禍|被車撞|擦撞|墜樓|高能量|重物壓傷/.test(combinedText)) {
       hardRedFlag = true;
-      triggerReasons.push("高能量創傷紅燈：車禍撞擊或高處墜落即使外表無明顯大傷口，仍可能存在延遲性氣胸、脾肝破裂內出血或腦震盪");
+      triggerReasons.push("高能量創傷紅燈：車禍撞擊或高處墜落即使外表無明顯大傷口，仍可能存在看不見的深層胸腹或頭部受傷風險，須立即由獸醫師檢查");
     }
     firstAidWarnings.push("車禍／外傷搬運請使用硬板、硬紙箱或外出籠平穩水平托起，切勿懸空抱起折彎脊椎。");
     firstAidWarnings.push("因驚嚇疼痛可能反射性咬人，移動前可用毛巾輕柔保護頭部（但呼吸吃力時切勿遮住口鼻）；若有異物刺入切勿自行拔出。");
@@ -858,14 +858,14 @@ export function evaluateTriageRuleEngine(input: TriageInput): SoapHandover {
         triggerReasons.push("貓咪高危紅燈：突發後肢癱瘓合併肢端冰冷／蒼白發紫，須立即急診評估周邊循環與止痛");
       }
       firstAidWarnings.push("移動時請以平穩硬板或雙手托住胸腹與臀部，盡量減少脊椎彎折與劇烈晃動。");
-      firstAidWarnings.push("切勿自行餵食人類止痛藥或任意推拿、熱敷患肢。");
+      firstAidWarnings.push("切勿自行餵食未經獸醫師開立之藥物，也不要任意推拿或熱敷患肢。");
     }
   }
 
   if (allCategories.includes("hematemesis_bleeding")) {
     if (/吐血|咖啡渣|大量|持續|反覆出血/.test(combinedText)) {
       hardRedFlag = true;
-      firstAidWarnings.push("請先暫停餵食與飲水，切勿自行催吐或餵食牛奶、胃藥、人類止血藥。");
+      firstAidWarnings.push("請先暫停餵食與飲水，切勿自行催吐或餵食牛奶與任何未經醫師指示之藥物。");
       firstAidWarnings.push("請拍照留存嘔吐物或血便色澤與估算量，到院時提供獸醫師參考。");
     }
   }
@@ -887,7 +887,7 @@ export function evaluateTriageRuleEngine(input: TriageInput): SoapHandover {
   }
 
   if (allCategories.includes("eye")) {
-    firstAidWarnings.push("請立即配戴頭套防止抓揉眼睛，切勿自行點用先前殘留之眼藥水（尤其含類固醇製劑）。");
+    firstAidWarnings.push("請立即配戴頭套防止抓揉眼睛，切勿自行點用先前殘留或未經本次醫師開立之眼藥水。");
   }
 
   if (allCategories.includes("respiratory") || /張口呼吸|呼吸費力|發紺/.test(combinedText)) {
@@ -901,12 +901,12 @@ export function evaluateTriageRuleEngine(input: TriageInput): SoapHandover {
   if (hasDiabetes && /虛弱|搖晃|昏迷|抽搐|呆滯/.test(combinedText)) {
     hardRedFlag = true;
     score += 8;
-    triggerReasons.push("慢性病修飾因子：已知糖尿病史合併神經／意識異常（低血糖紅燈警戒）");
+    triggerReasons.push("慢性病史修飾因子：既有內分泌照護史合併神經或意識異常，屬優先急診警戒");
   }
   if (hasHypertension && (allCategories.includes("eye") || /失明|瞳孔異常|抽搐/.test(combinedText))) {
     hardRedFlag = true;
     score += 6;
-    triggerReasons.push("慢性病修飾因子：已知高血壓史合併急性眼部或神經異常");
+    triggerReasons.push("慢性病史修飾因子：既有心血管／血壓照護史合併急性眼部或神經異常，須立即檢查");
   }
   if (pet.ageYears >= 10 || pet.ageYears < 1) {
     score += 2;
@@ -1000,12 +1000,16 @@ export function evaluateTriageRuleEngine(input: TriageInput): SoapHandover {
     .filter(([k, v]) => !matchedQIds.has(k) && v?.trim())
     .map(([, v]) => `其他補充觀察：${v.trim()}`);
 
+  const DISPLAY_OBSERVATION_VALUE: Record<string, string> = {
+    外觀無大出血但受撞擊需防內出血: "外觀無明顯出血，但受撞擊後喘氣／發抖",
+    "近期有 NSAIDs／類固醇用藥史": "近期有消炎鎮痛或免疫調節類用藥史",
+  };
   const specificObservations = [
     ...questions
       .filter((q) => asList(answers[q.id]).length > 0 || otherSectionNotes[q.id]?.trim())
       .map((q) => {
         const vals = [
-          ...asList(answers[q.id]),
+          ...asList(answers[q.id]).map((v) => DISPLAY_OBSERVATION_VALUE[v] || v),
           otherSectionNotes[q.id]?.trim() ? `其他：${otherSectionNotes[q.id].trim()}` : "",
         ].filter(Boolean);
         return `${q.question.replace(/[？?]/g, "").replace(/（可複選）/, "")}：${vals.join("、")}`;

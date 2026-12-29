@@ -1,9 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { INITIAL_PETS } from "../../data/demoData.ts";
-import { detectCategories, EMPTY_VITALS, evaluateTriageRuleEngine } from "../triageEngine.ts";
+import {
+  CATEGORY_LABELS,
+  detectCategories,
+  EMPTY_VITALS,
+  evaluateTriageRuleEngine,
+  QUICK_SYMPTOM_CHIPS,
+  TRIAGE_PRESET_SCENARIOS,
+} from "../triageEngine.ts";
 import {
   analyzeComplaintWithAi,
+  buildLocalFallbackHandoverSummary,
   buildTriageExtractionPrompt,
   extractRuleCriticalPrechecks,
   generateAiHandoverSummary,
@@ -914,4 +922,130 @@ test("rules auto-precheck explicit critical symptoms and turn RED even when AI r
     });
     assert.notEqual(res.handover.level, "red", `"${tc.complaint}" must NEVER falsely turn RED`);
   }
+});
+
+test("pre-visit owner rule copy and sanitized AI summaries contain zero disease names and no garbled fragments", async () => {
+  const FORBIDDEN_DIAGNOSIS_RE =
+    /氣胸|血胸|脾肝破裂|內出血|腦震盪|膀胱破裂|癲癇|肺水腫|心衰竭|尿道阻塞|腎衰竭|低血糖/;
+
+  // 1) Static owner-facing triage labels/chips/scenarios must not show pre-visit diagnoses
+  for (const label of Object.values(CATEGORY_LABELS)) {
+    assert.doesNotMatch(label, FORBIDDEN_DIAGNOSIS_RE, `CATEGORY_LABELS leaked diagnosis: ${label}`);
+  }
+  for (const chip of QUICK_SYMPTOM_CHIPS) {
+    assert.doesNotMatch(
+      `${chip.label} ${chip.template}`,
+      FORBIDDEN_DIAGNOSIS_RE,
+      `QUICK_SYMPTOM_CHIPS leaked diagnosis: ${chip.id}`
+    );
+  }
+  for (const sc of TRIAGE_PRESET_SCENARIOS) {
+    assert.doesNotMatch(
+      `${sc.label} ${sc.symptomText}`,
+      FORBIDDEN_DIAGNOSIS_RE,
+      `TRIAGE_PRESET_SCENARIOS leaked diagnosis: ${sc.id}`
+    );
+  }
+
+  // 2) "從陽台掉下來" rule output + fallback summary + AI summary with leaked diagnoses stay 100% clean
+  const balcony = evaluateFromSanitizedAi(CAT, "從陽台掉下來", {
+    categories: [],
+    precheckedAnswers: {},
+    precheckedVitals: {},
+  });
+  assert.equal(balcony.handover.level, "red");
+  const ruleVisibleText = [
+    balcony.handover.actionTitle,
+    balcony.handover.actionSummary,
+    balcony.handover.chiefComplaintTimeline,
+    ...balcony.handover.keyObservations,
+    ...(balcony.handover.firstAidWarnings || []),
+  ].join("\n");
+  assert.doesNotMatch(ruleVisibleText, FORBIDDEN_DIAGNOSIS_RE);
+
+  const fallbackBalcony = buildLocalFallbackHandoverSummary({
+    pet: CAT,
+    handover: balcony.handover,
+  });
+  assert.doesNotMatch(
+    `${fallbackBalcony.summary}\n${fallbackBalcony.preVisitReminders.join("\n")}`,
+    FORBIDDEN_DIAGNOSIS_RE
+  );
+
+  const aiBalcony = await generateAiHandoverSummary(
+    { pet: CAT, handover: balcony.handover },
+    async () => ({
+      summary:
+        "• 主訴從陽台掉下來，可能存在氣胸、脾肝破裂內出血或腦震盪。\n• 需注意是否有膀胱破裂或癲癇。\n• 規則已鎖定紅燈，請使用硬板平穩搬運並立即前往急診。",
+      preVisitReminders: ["搬運時維持水平避免折彎脊椎，疑似氣胸請保持通風。"],
+    })
+  );
+  const aiVisible = `${aiBalcony.summary}\n${aiBalcony.preVisitReminders.join("\n")}`;
+  assert.doesNotMatch(aiVisible, FORBIDDEN_DIAGNOSIS_RE);
+  assert.match(aiBalcony.summary, /從陽台掉下來/);
+  assert.match(aiBalcony.summary, /立即前往急診/);
+
+  // 3) No garbled residue like "誤食人類" or "公貓泌高危紅燈條件"
+  const humanDrugClean = sanitizePreVisitOwnerText("誤食人類止痛藥，請攜帶包裝立即就醫。");
+  assert.doesNotMatch(humanDrugClean, /止痛藥/);
+  assert.doesNotMatch(humanDrugClean, /誤食人類[，。！？\s]*$/);
+  assert.doesNotMatch(humanDrugClean, /誤食人類，/);
+  assert.match(humanDrugClean, /誤食人類常用藥物/);
+  assert.match(humanDrugClean, /攜帶包裝立即就醫/);
+
+  const urinaryClean = sanitizePreVisitOwnerText("公貓泌尿道阻塞屬高危紅燈條件，請立即急診。");
+  assert.doesNotMatch(urinaryClean, /尿道阻塞/);
+  assert.doesNotMatch(urinaryClean, /公貓泌高危/);
+  assert.match(urinaryClean, /公貓急性排尿困難/);
+
+  const bladderClean = sanitizePreVisitOwnerText("疑似膀胱破裂，請立即急診。");
+  assert.doesNotMatch(bladderClean, /膀胱破裂/);
+  assert.doesNotMatch(bladderClean, /^疑似[，。]/);
+  assert.match(bladderClean, /請立即急診/);
+});
+
+test("urinary rule auto-precheck does NOT fabricate '過去 6 小時內' when owner did not mention duration", async () => {
+  for (const complaint of ["布丁都尿不出來", "布丁蹲貓砂一直蹲，沒看到尿尿"]) {
+    const res = evaluateFromSanitizedAi(CAT, complaint, {
+      categories: [],
+      precheckedAnswers: {},
+      precheckedVitals: {},
+    });
+    assert.equal(res.handover.level, "red");
+    const obsText = res.handover.keyObservations.join("\n");
+    assert.doesNotMatch(obsText, /過去\s*6\s*小時|6\s*小時/, `keyObservations must not invent 6h for "${complaint}"`);
+
+    const fallback = buildLocalFallbackHandoverSummary({
+      pet: CAT,
+      handover: res.handover,
+    });
+    assert.doesNotMatch(fallback.summary, /過去\s*6\s*小時|6\s*小時/);
+
+    // Even if Gemini tries to fabricate "過去 6 小時內", runtime guard strips it
+    const aiSummary = await generateAiHandoverSummary(
+      { pet: CAT, handover: res.handover },
+      async () => ({
+        summary:
+          "• 分級鎖定：紅燈（立即就醫）。\n• 過去 6 小時內完全無尿排出，請立即攜帶毛孩前往 24H 急診檢查。",
+        preVisitReminders: ["出發前請先電聯急診院所。"],
+      })
+    );
+    assert.doesNotMatch(aiSummary.summary, /過去\s*6\s*小時|6\s*小時/);
+    assert.match(aiSummary.summary, /完全無尿排出/);
+  }
+
+  // When owner explicitly mentions 6 hours, keep it intact
+  const explicit6h = evaluateFromSanitizedAi(CAT, "布丁過去 6 小時內都尿不出來", {
+    categories: ["urinary"],
+    precheckedAnswers: { urineVolume: ["完全無尿排出"], duration: ["1–6 小時"] },
+    precheckedVitals: {},
+  });
+  const aiExplicit = await generateAiHandoverSummary(
+    { pet: CAT, handover: explicit6h.handover, onsetTimeline: "過去 6 小時內" },
+    async () => ({
+      summary: "• 分級鎖定：紅燈。\n• 飼主敘述過去 6 小時內完全無尿排出，請立即前往急診。",
+      preVisitReminders: ["出發前請先電聯急診院所。"],
+    })
+  );
+  assert.match(aiExplicit.summary, /6\s*小時/);
 });

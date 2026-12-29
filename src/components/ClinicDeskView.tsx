@@ -103,7 +103,8 @@ export function ClinicDeskView() {
     }
   };
 
-  const forwardToVet = async (deliveryId: string, vetId: string) => {
+  const forwardToVet = async (deliveryId: string, vetId: string): Promise<boolean> => {
+    if (!vetId) return false;
     setForwardingId(deliveryId);
     setNote(null);
     try {
@@ -113,8 +114,10 @@ export function ClinicDeskView() {
         `已轉派給 ${res.vet.name}`,
         `急診交接單已送入 ${res.vet.name}（${res.vet.doctorCode}）收件匣並自動加入病患目錄。`
       );
+      return true;
     } catch (err) {
       setNote(err instanceof Error ? err.message : "轉派給獸醫師失敗");
+      return false;
     } finally {
       setForwardingId(null);
     }
@@ -154,6 +157,8 @@ export function ClinicDeskView() {
         payload: {
           summary: summaryParts.join("｜") || "現場掃描急診交接單",
           source: "clinic_qr_scan",
+          species: decoded.pet?.species === "犬" ? "dog" : "cat",
+          breed: decoded.pet?.breed || "",
         },
       });
       await inbox.refresh();
@@ -426,7 +431,7 @@ export function ClinicDeskView() {
               onReply={(id, clinicReply) => void reply(id, clinicReply)}
               replyingId={replyingId}
               clinicVets={clinicVets.data || []}
-              onForwardToVet={(deliveryId, vetId) => void forwardToVet(deliveryId, vetId)}
+              onForwardToVet={(deliveryId, vetId) => forwardToVet(deliveryId, vetId)}
               forwardingId={forwardingId}
             />
           </section>

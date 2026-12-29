@@ -191,6 +191,22 @@ export function ImagingReportsView({
     [imagingReports, activePet, today]
   );
 
+  // Reset staged drafts & modal editors when switching active pet to prevent cross-pet misfiling
+  const prevImagingPetIdRef = useRef<string | null>(activePet?.id ?? null);
+  useEffect(() => {
+    const nextId = activePet?.id ?? null;
+    if (prevImagingPetIdRef.current && nextId && prevImagingPetIdRef.current !== nextId) {
+      setShowBuilder(false);
+      setDraftPhotos([]);
+      setOwnerSourceNote("");
+      setEditingKey(null);
+      setFilterDate("");
+      setExpandedDates({});
+      setExpandedModalities({});
+    }
+    prevImagingPetIdRef.current = nextId;
+  }, [activePet?.id]);
+
   // Auto-expand the newest date folder and its first non-empty modality folder on initial pet load
   useEffect(() => {
     if (visibleDateFolders.length === 0) return;

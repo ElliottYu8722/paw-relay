@@ -310,12 +310,15 @@ export function createMemoryCloudStore(options?: {
       return mutate((snap) => {
         const source = snap.deliveries.find((row) => row.id === deliveryId);
         if (!source) return null;
+        if (source.targetType !== "clinic_er") {
+          throw new CloudInputError("僅支援轉派急診院所收件匣內的案件。", 400);
+        }
         const vet = snap.vets.find((row) => row.id === vetId);
         if (!vet) throw new CloudInputError("找不到指定的值班獸醫師。", 404);
-        const clinic =
-          snap.clinics.find((row) => row.id === source.targetId) ||
-          snap.clinics.find((row) => row.id === vet.clinicId) ||
-          null;
+        if (vet.clinicId !== source.targetId) {
+          throw new CloudInputError("只能轉派給本院所的值班獸醫師。", 403);
+        }
+        const clinic = snap.clinics.find((row) => row.id === source.targetId) || null;
         const clinicName = clinic?.name || "急診院所";
         const actor = forwardedBy.trim().slice(0, 40) || "急診櫃台";
         const isoNow = new Date(now).toISOString();

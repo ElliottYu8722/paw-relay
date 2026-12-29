@@ -20,6 +20,7 @@ import {
   formatRelativeTime,
   ownerInboxLine,
   payloadSummary,
+  URGENCY_LABEL,
 } from "@/lib/cloud/format";
 import type { Delivery } from "@/lib/cloud/types";
 import { useCloudPoll } from "@/lib/cloud/useCloudPoll";
@@ -391,14 +392,27 @@ export function MedicalChatView({
 
                 {isReportCard ? (
                   <div className="max-w-[85%] rounded-2xl border border-brand-200 bg-white p-3.5 shadow-hairline space-y-2 text-xs">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span className="rounded-md bg-brand-50 px-2 py-0.5 text-[10px] font-semibold text-brand-800">
                         {DELIVERY_KIND_LABEL[msg.kind]}
                       </span>
+                      {msg.urgencyLevel && (
+                        <span
+                          className={`rounded-md px-2 py-0.5 text-[10px] font-semibold text-white ${
+                            msg.urgencyLevel === "red"
+                              ? "bg-rose-600"
+                              : msg.urgencyLevel === "amber"
+                              ? "bg-amber-500"
+                              : "bg-emerald-600"
+                          }`}
+                        >
+                          {URGENCY_LABEL[msg.urgencyLevel]}
+                        </span>
+                      )}
                       <span className="font-semibold text-slate-900">{msg.petName}</span>
                     </div>
                     {displayText && (
-                      <p className="text-slate-700 leading-relaxed">{displayText}</p>
+                      <p className="text-slate-700 leading-relaxed whitespace-pre-line">{displayText}</p>
                     )}
                     {msg.kind === "imaging" && onOpenImaging && (
                       <button

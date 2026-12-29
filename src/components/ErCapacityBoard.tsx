@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { MapPin, Phone, RefreshCw, Send } from "lucide-react";
 import { createDelivery, fetchClinics, listDeliveries, patchDelivery } from "@/lib/cloud/client";
 import { ER_DISCLAIMER } from "@/lib/cloud/logic";
@@ -16,7 +16,13 @@ const RESOURCE_BADGES = [
   { key: "icuWard" as const, label: "住院ICU" },
 ];
 
-export function ErCapacityBoard({ handover }: { handover: SoapHandover | null }) {
+export function ErCapacityBoard({
+  handover,
+  summarizingAi = false,
+}: {
+  handover: SoapHandover | null;
+  summarizingAi?: boolean;
+}) {
   const { activePet, activeMember, friendConnections, showToast } = useAppStore();
   const board = useCloudPoll(true, "clinics", fetchClinics);
   const [targetMode, setTargetMode] = useState<"clinic_er" | "vet" | null>(null);
@@ -25,6 +31,12 @@ export function ErCapacityBoard({ handover }: { handover: SoapHandover | null })
   const [sending, setSending] = useState(false);
   const [sentId, setSentId] = useState<string | null>(null);
   const [sentTarget, setSentTarget] = useState<{ type: "clinic_er" | "vet"; id: string } | null>(null);
+
+  useEffect(() => {
+    setSentId(null);
+    setSentTarget(null);
+    setVetId(null);
+  }, [handover?.id, activePet?.id]);
   const sentInbox = useCloudPoll(Boolean(sentTarget), sentTarget ? `${sentTarget.type}:${sentTarget.id}` : "none", () =>
     sentTarget ? listDeliveries(sentTarget.type, sentTarget.id) : Promise.resolve([])
   );
@@ -224,12 +236,22 @@ export function ErCapacityBoard({ handover }: { handover: SoapHandover | null })
           )}
           <button
             type="button"
-            disabled={sending || !targetMode}
+            disabled={
+              sending ||
+              summarizingAi ||
+              !targetMode ||
+              (targetMode === "clinic_er" && !clinicId) ||
+              (targetMode === "vet" && !vetId)
+            }
             onClick={() => void send()}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-3 text-xs font-semibold text-white disabled:opacity-40"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-3 text-xs font-semibold text-white disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <Send className="h-3.5 w-3.5" />
-            {sending ? "送出中" : "送出急診交接"}
+            {sending
+              ? "送出中"
+              : summarizingAi
+              ? "等待 AI 交接摘要..."
+              : "送出急診交接"}
           </button>
           {sent && sent.targetType === "clinic_er" && (
             <div className="rounded-xl bg-white border border-slate-200 p-3 space-y-2">

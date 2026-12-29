@@ -586,12 +586,16 @@ export function createD1CloudStore(db: D1Database): CloudStore {
       const current = await db.prepare("SELECT * FROM deliveries WHERE id = ?").bind(deliveryId).first<DeliveryRow>();
       if (!current) return null;
       const source = deliveryFromRow(current);
+      if (source.targetType !== "clinic_er") {
+        throw new CloudInputError("僅支援轉派急診院所收件匣內的案件。", 400);
+      }
       const vetRow = await db.prepare("SELECT * FROM vets WHERE id = ?").bind(vetId).first<VetRow>();
       if (!vetRow) throw new CloudInputError("找不到指定的值班獸醫師。", 404);
       const vet = vetFromRow(vetRow);
-      const clinicRow =
-        (await db.prepare("SELECT * FROM clinics WHERE id = ?").bind(source.targetId).first<ClinicRow>()) ||
-        (await db.prepare("SELECT * FROM clinics WHERE id = ?").bind(vet.clinicId).first<ClinicRow>());
+      if (vet.clinicId !== source.targetId) {
+        throw new CloudInputError("只能轉派給本院所的值班獸醫師。", 403);
+      }
+      const clinicRow = await db.prepare("SELECT * FROM clinics WHERE id = ?").bind(source.targetId).first<ClinicRow>();
       const clinicName = clinicRow?.name || "急診院所";
       const actor = forwardedBy.trim().slice(0, 40) || "急診櫃台";
       const isoNow = new Date(now).toISOString();

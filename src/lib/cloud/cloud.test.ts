@@ -583,4 +583,15 @@ test("clinic ER desk can list clinic vets and 1-click forward ER handover to a d
   const leePatients = await store.listPatients("vet-lee");
   assert.ok(yuPatients.some((p) => p.petId === "pet-er-new-01" && p.friendCode === "PAW-BAL001"));
   assert.equal(leePatients.some((p) => p.petId === "pet-er-new-01"), false);
+
+  // Forwarding to a vet from another clinic must be rejected (403)
+  const crossClinicRes = await handleCloud(
+    new Request(`http://127.0.0.1/api/cloud/deliveries/${erDelivery.id}/forward`, {
+      method: "POST",
+      body: JSON.stringify({ vetId: "vet-chen", forwardedBy: "夜班急診櫃台" }),
+    }),
+    store,
+    NOW + 40_000
+  );
+  assert.equal(crossClinicRes.status, 403);
 });

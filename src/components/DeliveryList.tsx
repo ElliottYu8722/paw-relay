@@ -49,7 +49,7 @@ export function DeliveryList({
   onReply?: (id: string, reply: ClinicReply) => void;
   replyingId?: string | null;
   clinicVets?: Vet[];
-  onForwardToVet?: (deliveryId: string, vetId: string) => void;
+  onForwardToVet?: (deliveryId: string, vetId: string) => void | Promise<boolean | void>;
   forwardingId?: string | null;
   onOpenChat?: (delivery: Delivery) => void;
   onMarkRead?: (delivery: Delivery) => void;
@@ -75,7 +75,7 @@ export function DeliveryList({
         const urgency = delivery.urgencyLevel;
         const clickable = audience === "vet" && Boolean(onOpenChat);
         const forwarded = readForwardedInfo(delivery.payload);
-        const selectedVetId = pickedVetByDelivery[delivery.id] || clinicVets?.[0]?.id || "";
+        const selectedVetId = pickedVetByDelivery[delivery.id] || "";
         return (
           <article
             key={delivery.id}
@@ -195,6 +195,7 @@ export function DeliveryList({
                       }
                       className="flex-1 min-w-0 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-800"
                     >
+                      <option value="">請選擇醫師</option>
                       {clinicVets.map((vet) => (
                         <option key={vet.id} value={vet.id}>
                           {vet.name}（{vet.specialty}・{vet.doctorCode}）
@@ -204,8 +205,15 @@ export function DeliveryList({
                     <button
                       type="button"
                       disabled={!selectedVetId || forwardingId === delivery.id}
-                      onClick={() => onForwardToVet(delivery.id, selectedVetId)}
-                      className="shrink-0 rounded-lg bg-brand-700 px-3 py-2 text-xs font-semibold text-white hover:bg-brand-800 disabled:opacity-50 transition"
+                      onClick={() => {
+                        if (!selectedVetId) return;
+                        void Promise.resolve(onForwardToVet(delivery.id, selectedVetId)).then((ok) => {
+                          if (ok !== false) {
+                            setPickedVetByDelivery((prev) => ({ ...prev, [delivery.id]: "" }));
+                          }
+                        });
+                      }}
+                      className="shrink-0 rounded-lg bg-brand-700 px-3 py-2 text-xs font-semibold text-white hover:bg-brand-800 disabled:opacity-40 disabled:cursor-not-allowed transition"
                     >
                       {forwardingId === delivery.id
                         ? "轉派中..."

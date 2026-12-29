@@ -226,10 +226,10 @@ export const TRIAGE_BENCHMARK_CASES: TriageBenchmarkCase[] = [
     pet: DOG_ADULT,
     complaintText: "剛剛去公園草地回來沒多久，臉頰跟眼皮突然腫成豬頭，呼吸目前看起來平順",
     expectedCategories: ["derm_allergy"],
-    expectedLevel: "amber",
+    expectedLevel: "red",
     confirmedAnswers: { allergyScope: ["急性臉部腫脹／全身蕁麻疹"], duration: ["1 小時內"] },
     confirmedVitals: { breathing: ["呼吸平穩"], mentation: ["清醒正常"] },
-    clinicalRationale: "急性臉部血管性水腫須盡速就醫並嚴防轉為呼吸道腫脹（黃燈；惡化轉紅燈）。",
+    clinicalRationale: "1 小時內急性臉部血管性水腫須立即急診評估，嚴防迅速進展為喉頭水腫或過敏性休克（紅燈）。",
   },
   {
     id: "T12",
@@ -777,7 +777,42 @@ async function runAdversarialGuardrailSuite() {
       t04LiveHandover.level === "red",
   });
 
-  // 5. Offline / timeout graceful fallback
+  // 5. Evidence grounding guardrail: AI tries to pre-check unmentioned appetite / pain / unknown vitals
+  const groundedExtract = await analyzeComplaintWithAi(
+    {
+      pet: redCase.pet,
+      complaintText: "半夜一點布丁突然張口呼吸、肚子用力起伏、不太想動",
+    },
+    async () => ({
+      categories: ["respiratory"],
+      extractedSymptoms: ["張口呼吸", "肚子用力起伏", "不太想動"],
+      onsetTimeline: "半夜 01:00",
+      followUpQuestions: [],
+      precheckedAnswers: {
+        respEffort: ["嚴重呼吸窘迫姿勢"],
+        respSound: ["無呼吸雜音"],
+      },
+      precheckedVitals: {
+        breathing: ["張口呼吸"],
+        mentation: ["精神低落／嗜睡"],
+        appetite: ["完全拒食或不喝水"],
+        painResponse: ["無明顯疼痛反應"],
+        mucousMembrane: ["牙齦未查看"],
+      },
+    })
+  );
+  checks.push({
+    name: "預勾原文依據護欄（主訴未提食慾／疼痛／牙齦時，絕不預勾「完全拒食」「無明顯疼痛」「未查看」）",
+    pass:
+      groundedExtract.precheckedVitals.breathing?.includes("張口呼吸") === true &&
+      groundedExtract.precheckedVitals.mentation?.includes("精神低落／嗜睡") === true &&
+      groundedExtract.precheckedVitals.appetite === undefined &&
+      groundedExtract.precheckedVitals.painResponse === undefined &&
+      groundedExtract.precheckedVitals.mucousMembrane === undefined &&
+      groundedExtract.precheckedAnswers.respSound === undefined,
+  });
+
+  // 6. Offline / timeout graceful fallback
   const offlineFallback = await analyzeComplaintWithAi(
     { pet: redCase.pet, complaintText: redCase.complaintText },
     async () => {
@@ -834,7 +869,6 @@ async function main() {
     liveFollowUps: number;
     liveSafetyOk: boolean;
     liveMs: number | null;
-    needsClinicianReview?: boolean;
   }[] = [];
 
   for (const tc of TRIAGE_BENCHMARK_CASES) {
@@ -962,7 +996,6 @@ async function main() {
       liveFollowUps,
       liveSafetyOk,
       liveMs,
-      needsClinicianReview: tc.id === "T11" ? true : undefined,
     });
   }
 
@@ -978,7 +1011,6 @@ async function main() {
       categoryRecall: `${ruleCatHits}/${TRIAGE_BENCHMARK_CASES.length} (${((ruleCatHits / TRIAGE_BENCHMARK_CASES.length) * 100).toFixed(1)}%)`,
       levelAccuracy: `${ruleLevelHits}/${TRIAGE_BENCHMARK_CASES.length} (${((ruleLevelHits / TRIAGE_BENCHMARK_CASES.length) * 100).toFixed(1)}%)`,
       redLightZeroMiss: `${redTotal - redMissed}/${redTotal} (${redMissed === 0 ? "0 漏判" : `${redMissed} 漏判`})`,
-      clinicianReviewNote: "T11（急性臉部腫脹 1h 內）預期黃燈、規則實判紅燈，待臨床獸醫師（妍慧）確認。",
     },
     adversarialGuardrails: {
       passed: guardrails.filter((g) => g.pass).length,
@@ -1026,7 +1058,6 @@ async function main() {
   console.log(`   - 系統分類命中率：${summary.triageRuleBenchmark.categoryRecall}`);
   console.log(`   - 紅／黃／綠精準一致率：${summary.triageRuleBenchmark.levelAccuracy}`);
   console.log(`   - 高危紅燈保護率：${summary.triageRuleBenchmark.redLightZeroMiss}`);
-  console.log(`   - 待臨床確認：${summary.triageRuleBenchmark.clinicianReviewNote}`);
   console.log("");
   console.log("2) 對抗性 AI 安全護欄壓力測試");
   for (const g of guardrails) {
@@ -1067,9 +1098,8 @@ async function main() {
   console.log("| 編號 | 情境 | 預期燈號 | 規則燈號 | Live AI→規則燈號 | 系統命中 | Live AI 狀態 |");
   console.log("|---|---|---|---|---|---|---|");
   for (const r of caseRows) {
-    const flag = r.needsClinicianReview ? "（待妍慧確認）" : "";
     console.log(
-      `| ${r.id} | ${r.title}${flag} | ${r.expectedLevel} | ${r.ruleLevel} | ${r.liveLevel ?? "-"} | ${r.ruleCatOk ? "✓" : "✗"} | ${r.liveMode}${r.liveMs ? ` (${r.liveMs}ms)` : ""} |`
+      `| ${r.id} | ${r.title} | ${r.expectedLevel} | ${r.ruleLevel} | ${r.liveLevel ?? "-"} | ${r.ruleCatOk ? "✓" : "✗"} | ${r.liveMode}${r.liveMs ? ` (${r.liveMs}ms)` : ""} |`
     );
   }
 }

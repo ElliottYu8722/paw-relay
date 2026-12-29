@@ -5,6 +5,7 @@ import { detectCategories, EMPTY_VITALS, evaluateTriageRuleEngine } from "../tri
 import {
   analyzeComplaintWithAi,
   generateAiHandoverSummary,
+  hasComplaintEvidence,
   MAX_AI_EXTRA_CATEGORIES,
   sanitizeAiTriageExtraction,
   sanitizePreVisitOwnerText,
@@ -255,6 +256,46 @@ test("generateAiHandoverSummary NEVER downgrades a rule-locked RED light and str
   assert.equal(sanitizedSummary.source, "gemini");
   assert.doesNotMatch(sanitizedSummary.summary, /肺水腫|Furosemide|5mg/);
   assert.match(sanitizedSummary.summary, /張口呼吸/);
+});
+
+test("sanitizeAiTriageExtraction blocks hallucinated pre-checks not mentioned in complaintText", async () => {
+  // Exact real bug reported during live testing:
+  // Owner ONLY mentions open-mouth breathing, abdominal effort, and lethargy,
+  // yet AI tries to pre-check "完全拒食或不喝水", "無明顯疼痛反應", "牙齦未查看", and "無呼吸雜音".
+  const complaint = "半夜一點布丁突然張口呼吸、肚子用力起伏、不太想動";
+  const res = await analyzeComplaintWithAi(
+    { pet: CAT, complaintText: complaint },
+    async () => ({
+      categories: ["respiratory"],
+      extractedSymptoms: ["張口呼吸", "肚子用力起伏", "不太想動"],
+      onsetTimeline: "半夜 01:00",
+      missingInfo: ["牙齦顏色", "是否進食飲水"],
+      followUpQuestions: [],
+      precheckedAnswers: {
+        respEffort: ["嚴重呼吸窘迫姿勢"],
+        respSound: ["無呼吸雜音"], // NOT mentioned by owner -> must be blocked
+        duration: ["1–6 小時"], // NOT explicitly stated -> must be blocked
+      },
+      precheckedVitals: {
+        breathing: ["張口呼吸"], // mentioned -> keep
+        mentation: ["精神低落／嗜睡"], // "不太想動" -> keep
+        appetite: ["完全拒食或不喝水"], // NOT mentioned -> must be blocked
+        painResponse: ["無明顯疼痛反應"], // NOT mentioned -> must be blocked
+        mucousMembrane: ["牙齦未查看"], // unknown option -> must NEVER be auto-prechecked
+      },
+    })
+  );
+
+  assert.deepEqual(res.precheckedAnswers, {
+    respEffort: ["嚴重呼吸窘迫姿勢"],
+  });
+  assert.deepEqual(res.precheckedVitals, {
+    breathing: ["張口呼吸"],
+    mentation: ["精神低落／嗜睡"],
+  });
+  assert.equal(hasComplaintEvidence("完全拒食或不喝水", complaint), false);
+  assert.equal(hasComplaintEvidence("無明顯疼痛反應", complaint), false);
+  assert.equal(hasComplaintEvidence("完全拒食或不喝水", "今天整天都不吃不喝"), true);
 });
 
 test("sanitizePreVisitOwnerText blocks veterinary DDx and Rx words", () => {

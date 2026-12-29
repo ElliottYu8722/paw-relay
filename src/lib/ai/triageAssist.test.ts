@@ -5,6 +5,7 @@ import { detectCategories, EMPTY_VITALS, evaluateTriageRuleEngine } from "../tri
 import {
   analyzeComplaintWithAi,
   buildTriageExtractionPrompt,
+  extractRuleCriticalPrechecks,
   generateAiHandoverSummary,
   hasComplaintEvidence,
   MAX_AI_EXTRA_CATEGORIES,
@@ -81,13 +82,13 @@ test("analyzeComplaintWithAi parses symptoms, timeline, missing info, follow-ups
   assert.deepEqual(res.categories, ["respiratory", "gi_distress"]);
   assert.equal(res.onsetTimeline, "半夜 01:00 起突發");
   assert.equal(res.followUpQuestions.length, 2);
-  // Whitelist verification: only real rule-catalog values survive
+  // Whitelist verification: only real rule-catalog values survive (plus deterministic critical rule backfill)
   assert.deepEqual(res.precheckedAnswers, {
     respEffort: ["嚴重呼吸窘迫姿勢"],
     giFreq: ["單次發作（1 次）"],
   });
   assert.deepEqual(res.precheckedVitals, {
-    breathing: ["張口呼吸"],
+    breathing: ["張口呼吸", "明顯呼吸費力／伸頸喘氣"],
   });
 });
 
@@ -311,7 +312,7 @@ test("sanitizeAiTriageExtraction blocks hallucinated pre-checks not mentioned in
     respEffort: ["嚴重呼吸窘迫姿勢"],
   });
   assert.deepEqual(res.precheckedVitals, {
-    breathing: ["張口呼吸"],
+    breathing: ["張口呼吸", "明顯呼吸費力／伸頸喘氣"],
     mentation: ["精神低落／嗜睡"],
   });
   assert.equal(hasComplaintEvidence("完全拒食或不喝水", complaint), false);
@@ -767,4 +768,131 @@ test("double negation, ambiguous denial, contrast clauses, and inherently negati
   assert.equal(hasComplaintEvidence("完全無尿排出", "都尿不出來"), true);
   assert.equal(hasComplaintEvidence("雙後肢無力或癱瘓", "後腿站不起來"), true);
   assert.equal(hasComplaintEvidence("昏迷／意識喪失", "叫不醒"), true);
+});
+
+test("urinary double negation ('不是沒有尿不出來', '並非沒有尿不出來') stays RED while genuine denial stays GREEN", () => {
+  for (const phrase of ["不是沒有尿不出來", "並非沒有尿不出來", "不是完全沒有尿不出來"]) {
+    assert.equal(
+      hasComplaintEvidence("完全無尿排出", phrase),
+      true,
+      `"${phrase}" must match 完全無尿排出`
+    );
+    // Works both when AI proposes the option AND when AI returns completely empty pre-checks
+    const withEmptyAi = evaluateFromSanitizedAi(CAT, phrase, {
+      categories: [],
+      precheckedAnswers: {},
+      precheckedVitals: {},
+    });
+    assert.ok(withEmptyAi.extraction.precheckedAnswers.urineVolume?.includes("完全無尿排出"));
+    assert.equal(withEmptyAi.handover.level, "red", `"${phrase}" must stay RED`);
+  }
+
+  for (const denied of ["沒有尿不出來", "不是沒尿", "有尿尿，沒有尿血"]) {
+    assert.equal(
+      hasComplaintEvidence("完全無尿排出", denied),
+      false,
+      `"${denied}" must NOT match 完全無尿排出`
+    );
+    const res = evaluateFromSanitizedAi(CAT, denied, {
+      categories: ["urinary"],
+      precheckedAnswers: { urineVolume: ["完全無尿排出"] },
+      precheckedVitals: {},
+    });
+    assert.equal(res.extraction.precheckedAnswers.urineVolume, undefined);
+    assert.equal(res.handover.level, "green", `"${denied}" must stay GREEN`);
+  }
+});
+
+test("rules auto-precheck explicit critical symptoms and turn RED even when AI returns empty pre-checks or is offline", async () => {
+  const criticalCases: { pet: typeof CAT; complaint: string }[] = [
+    { pet: CAT, complaint: "布丁後半夜開始後腿站不起來，用拖的" },
+    { pet: DOG, complaint: "旺財痛到一直叫，碰肚子就叫" },
+    { pet: DOG, complaint: "旺財剛剛暈過去，叫了好久才醒" },
+    { pet: CAT, complaint: "布丁嘴巴一直張開喘氣" },
+    { pet: CAT, complaint: "布丁舌頭白白的" },
+    { pet: CAT, complaint: "陽台掉下來" },
+    { pet: CAT, complaint: "布丁從陽台掉下來" },
+    { pet: CAT, complaint: "布丁從高台摔落" },
+    { pet: CAT, complaint: "布丁蹲貓砂一直蹲，沒看到尿尿" },
+    { pet: CAT, complaint: "布丁都尿不出來" },
+    { pet: CAT, complaint: "不確定有沒有發紫" },
+    { pet: CAT, complaint: "不確定舌頭有沒有發紫" },
+    { pet: CAT, complaint: "不知道牙齦有沒有白白的" },
+  ];
+
+  for (const tc of criticalCases) {
+    // 1) Gemini responds with completely empty pre-checks (real-world conservative Gemini case)
+    const emptyAi = evaluateFromSanitizedAi(tc.pet, tc.complaint, {
+      categories: [],
+      precheckedAnswers: {},
+      precheckedVitals: {},
+    });
+    assert.equal(
+      emptyAi.handover.level,
+      "red",
+      `"${tc.complaint}" must auto-precheck and turn RED even when AI returns {}`
+    );
+
+    // 2) Gemini is offline / times out -> rule_fallback must ALSO auto-precheck and turn RED
+    const offline = await analyzeComplaintWithAi(
+      { pet: tc.pet, complaintText: tc.complaint },
+      async () => null
+    );
+    assert.equal(offline.source, "rule_fallback");
+    const offlineHandover = evaluateTriageRuleEngine({
+      pet: tc.pet,
+      activeMeds: [],
+      symptomText: tc.complaint,
+      category: offline.categories[0] || "general",
+      extraCategories: offline.categories.slice(1),
+      answers: offline.precheckedAnswers,
+      vitals: { ...EMPTY_VITALS, ...offline.precheckedVitals },
+      hasMedia: false,
+    });
+    assert.equal(
+      offlineHandover.level,
+      "red",
+      `"${tc.complaint}" must auto-precheck and turn RED in offline rule_fallback`
+    );
+  }
+
+  // Negated and non-critical complaints must NEVER be falsely auto-prechecked to RED
+  const safeCases: { pet: typeof CAT; complaint: string }[] = [
+    { pet: CAT, complaint: "沒有發紫" },
+    { pet: CAT, complaint: "沒有發紫，牙齦粉紅" },
+    { pet: CAT, complaint: "牙齦沒有發紫" },
+    { pet: CAT, complaint: "沒有張口，呼吸正常" },
+    { pet: CAT, complaint: "嘴巴沒有張開" },
+    { pet: DOG, complaint: "沒有昏迷，叫牠有反應" },
+    { pet: DOG, complaint: "沒有痛到叫" },
+    { pet: CAT, complaint: "沒喘，只是一直吐" },
+    { pet: CAT, complaint: "舌頭沒有白白的" },
+    { pet: CAT, complaint: "沒有從陽台掉下來" },
+    { pet: CAT, complaint: "布丁毛一直掉下來，牙齒掉下來" },
+    { pet: CAT, complaint: "貓躲在高處不下來" },
+    { pet: DOG, complaint: "今天按時吃了心臟病藥，精神很好" },
+    { pet: DOG, complaint: "剛剛喝水太急輕輕咳了兩聲，現在呼吸很平穩很有精神" },
+    { pet: CAT, complaint: "晚上清貓砂發現大了一次偏軟的便便，沒有血，精神很好" },
+  ];
+
+  for (const tc of safeCases) {
+    const ruleOnly = extractRuleCriticalPrechecks(tc.pet, tc.complaint);
+    assert.equal(
+      Object.keys(ruleOnly.precheckedAnswers).length,
+      0,
+      `"${tc.complaint}" must NOT trigger critical rule precheckedAnswers`
+    );
+    assert.equal(
+      Object.keys(ruleOnly.precheckedVitals).length,
+      0,
+      `"${tc.complaint}" must NOT trigger critical rule precheckedVitals`
+    );
+
+    const res = evaluateFromSanitizedAi(tc.pet, tc.complaint, {
+      categories: [],
+      precheckedAnswers: {},
+      precheckedVitals: {},
+    });
+    assert.notEqual(res.handover.level, "red", `"${tc.complaint}" must NEVER falsely turn RED`);
+  }
 });

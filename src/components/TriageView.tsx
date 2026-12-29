@@ -30,6 +30,7 @@ import { QrMark } from "@/components/QrMark";
 import { VoiceButton } from "@/components/VoiceButton";
 import {
   analyzeComplaintWithAi,
+  extractRuleCriticalPrechecks,
   generateAiHandoverSummary,
   type AiFollowUpAnswer,
   type AiTriageExtraction,
@@ -313,11 +314,27 @@ export function TriageView() {
   };
 
   const handleProceedManual = () => {
+    const combined = `${symptomText || ""} ${otherComplaintNote || ""}`.trim();
+    const ruleCritical = extractRuleCriticalPrechecks(activePet, combined);
     setAiExtraction(null);
     setAiFollowUpResponses({});
-    setAnswers({});
+    if (ruleCritical.categories.length > 0) {
+      setSelectedCategories((prev) => {
+        const merged = Array.from(
+          new Set<TriageCategory>([
+            ...prev.filter((c) => c !== "general"),
+            ...ruleCritical.categories,
+          ])
+        );
+        return merged.length > 0 ? merged : ["general"];
+      });
+    }
+    setAnswers(ruleCritical.precheckedAnswers);
     setOtherSectionNotes({});
-    setVitals(EMPTY_VITALS);
+    setVitals({
+      ...EMPTY_VITALS,
+      ...ruleCritical.precheckedVitals,
+    });
     setStep("questions");
     window.scrollTo(0, 0);
   };
@@ -1057,8 +1074,12 @@ export function TriageView() {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {q.options.map((opt) => {
                         const selected = pickedList.includes(opt.value);
+                        const rulePrechecked = Boolean(
+                          aiExtraction?.rulePrecheckedAnswers?.[q.id]?.includes(opt.value)
+                        );
                         const aiPrechecked = Boolean(
-                          aiExtraction?.source === "gemini" &&
+                          !rulePrechecked &&
+                            aiExtraction?.source === "gemini" &&
                             aiExtraction.precheckedAnswers[q.id]?.includes(opt.value)
                         );
                         return (
@@ -1074,6 +1095,11 @@ export function TriageView() {
                           >
                             <span className="flex flex-wrap items-center gap-1.5">
                               <span>{opt.label}</span>
+                              {rulePrechecked && (
+                                <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-800">
+                                  規則預勾
+                                </span>
+                              )}
                               {aiPrechecked && (
                                 <span className="rounded bg-brand-100 px-1.5 py-0.5 text-[10px] font-semibold text-brand-800">
                                   AI 預勾
@@ -1128,8 +1154,12 @@ export function TriageView() {
                         const selected = picked.includes(opt.value);
                         const isDangerOpt =
                           opt.redFlag || (opt.catOnlyRedFlag && activePet.species === "cat");
+                        const rulePrechecked = Boolean(
+                          aiExtraction?.rulePrecheckedVitals?.[vq.key]?.includes(opt.value)
+                        );
                         const aiPrechecked = Boolean(
-                          aiExtraction?.source === "gemini" &&
+                          !rulePrechecked &&
+                            aiExtraction?.source === "gemini" &&
                             aiExtraction.precheckedVitals[vq.key]?.includes(opt.value)
                         );
                         return (
@@ -1147,6 +1177,17 @@ export function TriageView() {
                           >
                             {selected && <Check className="h-3 w-3" />}
                             <span>{opt.label}</span>
+                            {rulePrechecked && (
+                              <span
+                                className={`rounded px-1 py-0.5 text-[9px] font-semibold ${
+                                  selected
+                                    ? "bg-white/20 text-white"
+                                    : "bg-rose-100 text-rose-800"
+                                }`}
+                              >
+                                規則
+                              </span>
+                            )}
                             {aiPrechecked && (
                               <span
                                 className={`rounded px-1 py-0.5 text-[9px] font-semibold ${

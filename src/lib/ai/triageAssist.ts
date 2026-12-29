@@ -32,6 +32,10 @@ export interface AiTriageExtraction {
   followUpQuestions: AiFollowUpQuestion[];
   precheckedAnswers: Record<string, string[]>;
   precheckedVitals: Partial<VitalSignsSelection>;
+  /** Subset of precheckedAnswers auto-checked directly by deterministic critical rules (independent of AI). */
+  rulePrecheckedAnswers?: Record<string, string[]>;
+  /** Subset of precheckedVitals auto-checked directly by deterministic critical rules (independent of AI). */
+  rulePrecheckedVitals?: Partial<VitalSignsSelection>;
   fallbackNotice?: string;
 }
 
@@ -258,7 +262,7 @@ const PRECHECK_EVIDENCE_RULES: Record<string, EvidenceRule> = {
   "車禍高能量撞擊": abnormalRule(/車禍|被車撞|擦撞|汽機車|汽車|機車|撞到車/),
   "高處墜樓或重物壓傷": abnormalRule(
     new RegExp(
-      `(?:從${SAFE_GAP_4})?(?:高處|陽台|樓上|窗戶|窗台|頂樓|屋頂|高樓|高台|樓梯|桌子|櫃子|貓跳台|沙發|床上|椅子|空中|半空|\\d+樓|[二三四五六七八九十兩]樓)${SAFE_GAP_4}(?:掉下|摔下|跌下|跌落|摔落|墜落|掉|摔|跌|墜)|墜樓|墜落|摔下|跌下|跌落|摔落|掉下樓|高處|重物|壓傷|砸到`
+      `(?:從${SAFE_GAP_4})?(?:高處|陽台|樓上|窗戶|窗台|頂樓|屋頂|高樓|高台|樓梯|貓跳台|空中|半空|\\d+樓|[二三四五六七八九十兩]樓)${SAFE_GAP_4}(?:掉下|摔下|跌下|跌落|摔落|墜落|掉|摔|跌|墜)|墜樓|墜落|掉下樓|摔下樓|跌下樓|重物|壓傷|砸到`
     )
   ),
   "胸腹／頸部咬傷": abnormalRule(/咬傷|被狗咬|被咬/),
@@ -352,7 +356,7 @@ const PRECHECK_EVIDENCE_RULES: Record<string, EvidenceRule> = {
 
   // === foreign_body ===
   "尖銳異物": abnormalRule(/玻璃|針|骨頭|魚刺|尖銳/),
-  "線狀異物": abnormalRule(/線|毛線|髮圈|橡皮筋|塑膠繩|繩子/),
+  "線狀異物": abnormalRule(/毛線|縫衣線|細線|線頭|線狀|髮圈|橡皮筋|塑膠繩|繩子/),
   "電池／磁鐵／腐蝕性異物": abnormalRule(/電池|磁鐵|硬幣|化學/),
   "一般固體異物": abnormalRule(/布塊|襪子|玩具|塑膠|果核|異物/),
   "明顯卡喉／無法吞嚥": abnormalRule(/卡喉|噎到|抓嘴|乾嘔|流口水|無法吞嚥/),
@@ -362,7 +366,7 @@ const PRECHECK_EVIDENCE_RULES: Record<string, EvidenceRule> = {
   // === toxin ===
   "極高毒性物質暴露": abnormalRule(/百合|防凍液|老鼠藥|殺蟲劑|農藥/),
   "人類藥物暴露": abnormalRule(
-    new RegExp(`人類${SAFE_GAP_3}藥|人藥|止痛藥|感冒藥|安眠藥|普拿疼|吃${SAFE_GAP_4}藥`)
+    new RegExp(`人類${SAFE_GAP_3}藥|人藥|感冒藥|安眠藥|普拿疼|(?:誤食|偷吃|吞)${SAFE_GAP_4}藥`)
   ),
   "高風險食物暴露": abnormalRule(/巧克力|葡萄|木糖醇|洋蔥|大蒜|咖啡/),
   "毒蛇／蟾蜍／毒蟲暴露": abnormalRule(/毒蛇|蛇咬|蟾蜍|毒蜂|虎頭蜂/),
@@ -375,7 +379,7 @@ const PRECHECK_EVIDENCE_RULES: Record<string, EvidenceRule> = {
 
   // === urinary ===
   "完全無尿排出": abnormalRule(
-    /無尿|完全沒有尿|沒(?:有)?尿(?!血)|尿不出|排不出尿|擠不出尿|上不出尿|空蹲|乾蹲|沒(?:有)?(?:看到|看見|發現|出現|留下)[^，。！？、；]{0,4}(?:尿塊|尿團|尿液|尿尿|排尿|尿(?!血))|(?:砂盆|貓砂)[^，。！？、；]{0,8}(?:全乾|乾的|沒濕|無結塊|沒(?:有)?結塊|沒(?:有)?尿塊)/
+    /尿不出|排不出尿|擠不出尿|上不出尿|無尿|完全沒有尿(?!(?:血|不出))|沒(?:有)?尿(?!(?:血|不出))|空蹲|乾蹲|沒(?:有)?(?:看到|看見|發現|出現|留下)[^，。！？、；]{0,4}(?:尿塊|尿團|尿液|尿尿|排尿|尿(?!血))|(?:砂盆|貓砂)[^，。！？、；]{0,8}(?:全乾|乾的|沒濕|無結塊|沒(?:有)?結塊|沒(?:有)?尿塊)/
   ),
   "僅滴出極少量尿液": abnormalRule(/滴尿|幾滴|一點點尿|極小尿塊/),
   "頻尿但有尿排出": abnormalRule(/頻尿|一直.{0,4}尿|每次都有尿|仍有尿/),
@@ -488,6 +492,116 @@ export function hasComplaintEvidence(optionValue: string, complaintText: string)
   const rule = PRECHECK_EVIDENCE_RULES[optionValue];
   if (!rule) return false;
   return matchesEvidenceWithNegation(rule, complaintText);
+}
+
+interface RuleCriticalAnswerSpec {
+  category: TriageCategory;
+  questionId: string;
+  value: string;
+  requireRuleCategory?: boolean;
+}
+
+interface RuleCriticalVitalSpec {
+  key: keyof VitalSignsSelection;
+  value: string;
+  catOnly?: boolean;
+}
+
+/**
+ * Deterministic red-flag symptoms that MUST be auto-prechecked directly from the owner's
+ * complaintText (via negation-aware `hasComplaintEvidence`), completely independent of
+ * whether Gemini chose to pre-check them or whether AI is offline.
+ */
+const RULE_CRITICAL_ANSWER_SPECS: RuleCriticalAnswerSpec[] = [
+  { category: "trauma", questionId: "traumaMechanism", value: "車禍高能量撞擊" },
+  { category: "trauma", questionId: "traumaMechanism", value: "高處墜樓或重物壓傷" },
+  { category: "trauma", questionId: "traumaMechanism", value: "胸腹／頸部咬傷" },
+  { category: "trauma", questionId: "traumaBleeding", value: "大量活動性出血或深部創傷" },
+  { category: "paralysis_gait", questionId: "limbScope", value: "雙後肢無力或癱瘓" },
+  { category: "paralysis_gait", questionId: "limbScope", value: "四肢癱瘓無法起身" },
+  { category: "paralysis_gait", questionId: "pawPerfusion", value: "肢端冰冷／蒼白發紫" },
+  { category: "seizure_neuro", questionId: "neuroEvent", value: "持續抽搐超過 5 分鐘" },
+  { category: "seizure_neuro", questionId: "neuroEvent", value: "24h 內多次叢集發作" },
+  { category: "seizure_neuro", questionId: "postIctal", value: "發作間未恢復意識" },
+  { category: "respiratory", questionId: "respEffort", value: "嚴重呼吸窘迫姿勢" },
+  { category: "respiratory", questionId: "respSound", value: "異常吸氣喘鳴或濕音" },
+  { category: "hematemesis_bleeding", questionId: "bleedSource", value: "嘔吐帶鮮血／血塊" },
+  { category: "hematemesis_bleeding", questionId: "bleedSource", value: "嘔吐物呈咖啡渣樣" },
+  { category: "hematemesis_bleeding", questionId: "bleedVolume", value: "大量或持續性出血" },
+  { category: "foreign_body", questionId: "fbType", value: "尖銳異物", requireRuleCategory: true },
+  { category: "foreign_body", questionId: "fbType", value: "線狀異物", requireRuleCategory: true },
+  { category: "foreign_body", questionId: "fbType", value: "電池／磁鐵／腐蝕性異物", requireRuleCategory: true },
+  { category: "foreign_body", questionId: "fbSwallow", value: "明顯卡喉／無法吞嚥", requireRuleCategory: true },
+  { category: "toxin", questionId: "toxinClass", value: "極高毒性物質暴露" },
+  { category: "toxin", questionId: "toxinClass", value: "人類藥物暴露" },
+  { category: "toxin", questionId: "toxinClass", value: "高風險食物暴露" },
+  { category: "toxin", questionId: "toxinClass", value: "毒蛇／蟾蜍／毒蟲暴露" },
+  { category: "urinary", questionId: "urineVolume", value: "完全無尿排出" },
+  { category: "eye", questionId: "eyeAppearance", value: "眼球外傷／脫出／出血" },
+  { category: "eye", questionId: "eyeAppearance", value: "角膜混濁／瞳孔異常／失明", requireRuleCategory: true },
+  { category: "gi_distress", questionId: "giAbdomen", value: "腹部鼓脹／反覆空乾嘔" },
+  { category: "reproductive", questionId: "reproSign", value: "疑似難產警戒" },
+  { category: "reproductive", questionId: "reproSign", value: "陰部異常膿血分泌物" },
+];
+
+const RULE_CRITICAL_VITAL_SPECS: RuleCriticalVitalSpec[] = [
+  { key: "mentation", value: "極度虛弱／反應遲鈍" },
+  { key: "mentation", value: "昏迷／意識喪失" },
+  { key: "breathing", value: "張口呼吸", catOnly: true },
+  { key: "breathing", value: "明顯呼吸費力／伸頸喘氣" },
+  { key: "mucousMembrane", value: "牙齦蒼白發白" },
+  { key: "mucousMembrane", value: "黏膜發紫發紺" },
+  { key: "painResponse", value: "持續劇烈哀嚎痛苦" },
+];
+
+export interface RuleCriticalPrechecks {
+  categories: TriageCategory[];
+  precheckedAnswers: Record<string, string[]>;
+  precheckedVitals: Partial<VitalSignsSelection>;
+}
+
+/**
+ * Extracts deterministic critical red-flag pre-checks directly from `complaintText`.
+ * Negated symptoms ("沒有發紫", "沒有張口", "沒喘", "沒有尿不出來") are strictly excluded;
+ * double negations and uncertainty queries ("不是沒有尿不出來", "不確定有沒有發紫") conservatively keep alerts.
+ */
+export function extractRuleCriticalPrechecks(
+  pet: Pick<PetProfile, "species"> | undefined,
+  complaintText: string
+): RuleCriticalPrechecks {
+  const categories: TriageCategory[] = [];
+  const precheckedAnswers: Record<string, string[]> = {};
+  const precheckedVitals: Partial<VitalSignsSelection> = {};
+  if (!complaintText || !complaintText.trim()) {
+    return { categories, precheckedAnswers, precheckedVitals };
+  }
+
+  const ruleCatSet = new Set<TriageCategory>(detectCategories(complaintText));
+
+  for (const spec of RULE_CRITICAL_ANSWER_SPECS) {
+    if (spec.requireRuleCategory && !ruleCatSet.has(spec.category)) continue;
+    if (!hasComplaintEvidence(spec.value, complaintText)) continue;
+    const list = precheckedAnswers[spec.questionId] || [];
+    if (!list.includes(spec.value)) {
+      list.push(spec.value);
+      precheckedAnswers[spec.questionId] = list;
+    }
+    if (!categories.includes(spec.category)) {
+      categories.push(spec.category);
+    }
+  }
+
+  for (const spec of RULE_CRITICAL_VITAL_SPECS) {
+    if (spec.catOnly && pet?.species !== "cat") continue;
+    if (!hasComplaintEvidence(spec.value, complaintText)) continue;
+    const list = precheckedVitals[spec.key] || [];
+    if (!list.includes(spec.value)) {
+      list.push(spec.value);
+      precheckedVitals[spec.key] = list;
+    }
+  }
+
+  return { categories, precheckedAnswers, precheckedVitals };
 }
 
 /**
@@ -671,7 +785,11 @@ export function sanitizeAiTriageExtraction(
     }
   }
 
-  // 1b. Infer clinical categories from evidence-verified precheckedAnswers in case AI omitted the category
+  // 1b. Deterministically extract critical red-flag pre-checks directly from complaintText
+  // so red-flag symptoms NEVER depend on whether Gemini chose to pre-check them.
+  const ruleCritical = extractRuleCriticalPrechecks(pet, complaintText);
+
+  // 1c. Also infer clinical categories from evidence-verified AI precheckedAnswers if AI omitted the category
   const clinicalQuestionIndex = new Map<
     string,
     { category: TriageCategory; allowedValues: Set<string> }
@@ -685,7 +803,7 @@ export function sanitizeAiTriageExtraction(
       });
     }
   }
-  const answerInferredCategories: TriageCategory[] = [];
+  const answerInferredCategories: TriageCategory[] = [...ruleCritical.categories];
   if (
     raw.precheckedAnswers &&
     typeof raw.precheckedAnswers === "object" &&
@@ -707,15 +825,20 @@ export function sanitizeAiTriageExtraction(
     }
   }
 
-  // 2. Append only a bounded number of additional AI categories beyond rule categories.
-  // Evidence-verified answer categories take priority within the AI extra cap and NEVER evict rule categories.
+  // 2. Append rule-critical categories unconditionally (never dropped), then a bounded number of additional AI categories.
   const maxExtras = preservedRuleCategories.length > 0 ? MAX_AI_EXTRA_CATEGORIES : 3;
   const aiExtraCategories: TriageCategory[] = [];
-  for (const c of [...answerInferredCategories, ...aiCategories]) {
+  for (const c of ruleCritical.categories) {
     if (c !== "general" && !seen.has(c)) {
       seen.add(c);
       aiExtraCategories.push(c);
-      if (aiExtraCategories.length >= maxExtras) break;
+    }
+  }
+  for (const c of [...answerInferredCategories, ...aiCategories]) {
+    if (aiExtraCategories.length >= maxExtras) break;
+    if (c !== "general" && !seen.has(c)) {
+      seen.add(c);
+      aiExtraCategories.push(c);
     }
   }
 
@@ -724,7 +847,7 @@ export function sanitizeAiTriageExtraction(
       ? [...preservedRuleCategories, ...aiExtraCategories]
       : ["general"];
 
-  // Whitelist precheckedAnswers against exact real questions AND verify explicit grounding in complaintText
+  // Whitelist AI precheckedAnswers AND merge deterministic rule-critical precheckedAnswers
   const realQuestions = getMultiCategoryQuestions(finalCategories, pet);
   const questionMap = new Map(realQuestions.map((q) => [q.id, new Set(q.options.map((o) => o.value))]));
   const precheckedAnswers: Record<string, string[]> = {};
@@ -748,8 +871,18 @@ export function sanitizeAiTriageExtraction(
       if (valid.length > 0) precheckedAnswers[qId] = valid;
     }
   }
+  for (const [qId, vals] of Object.entries(ruleCritical.precheckedAnswers)) {
+    const allowedValues = questionMap.get(qId);
+    if (!allowedValues) continue;
+    const merged = pruneConflictingNormalOptions(
+      Array.from(
+        new Set([...(precheckedAnswers[qId] || []), ...vals.filter((v) => allowedValues.has(v))])
+      )
+    );
+    if (merged.length > 0) precheckedAnswers[qId] = merged;
+  }
 
-  // Whitelist precheckedVitals against exact ATOMIC_VITAL_QUESTIONS AND verify explicit grounding in complaintText
+  // Whitelist AI precheckedVitals AND merge deterministic rule-critical precheckedVitals
   const vitalMap = new Map(
     ATOMIC_VITAL_QUESTIONS.map((vq) => [vq.key, new Set(vq.options.map((o) => o.value))])
   );
@@ -774,6 +907,17 @@ export function sanitizeAiTriageExtraction(
       );
       if (valid.length > 0) precheckedVitals[key] = valid;
     }
+  }
+  for (const [k, vals] of Object.entries(ruleCritical.precheckedVitals)) {
+    const key = k as keyof VitalSignsSelection;
+    const allowedValues = vitalMap.get(key);
+    if (!allowedValues || !vals) continue;
+    const merged = pruneConflictingNormalOptions(
+      Array.from(
+        new Set([...(precheckedVitals[key] || []), ...vals.filter((v) => allowedValues.has(v))])
+      )
+    );
+    if (merged.length > 0) precheckedVitals[key] = merged;
   }
 
   // Sanitize extracted symptoms, timeline, missing info, and 1-2 follow-up questions
@@ -839,14 +983,25 @@ export function sanitizeAiTriageExtraction(
     followUpQuestions,
     precheckedAnswers,
     precheckedVitals,
+    rulePrecheckedAnswers: ruleCritical.precheckedAnswers,
+    rulePrecheckedVitals: ruleCritical.precheckedVitals,
   };
 }
 
 export function buildLocalFallbackExtraction(
   complaintText: string,
-  reasonNotice = "AI 暫時無法連線，已自動切回本機快速檢核清單（緊急燈號仍由臨床規則完整把關）。"
+  reasonNotice = "AI 暫時無法連線，已自動切回本機快速檢核清單（緊急燈號仍由臨床規則完整把關）。",
+  pet?: Pick<PetProfile, "species">
 ): AiTriageExtraction {
-  const categories = detectCategories(complaintText);
+  const baseCategories = detectCategories(complaintText);
+  const ruleCritical = extractRuleCriticalPrechecks(pet, complaintText);
+  const mergedNonGeneral = Array.from(
+    new Set<TriageCategory>([
+      ...baseCategories.filter((c) => c !== "general"),
+      ...ruleCritical.categories.filter((c) => c !== "general"),
+    ])
+  );
+  const categories: TriageCategory[] = mergedNonGeneral.length > 0 ? mergedNonGeneral : ["general"];
   return {
     source: "rule_fallback",
     categories,
@@ -854,8 +1009,10 @@ export function buildLocalFallbackExtraction(
     onsetTimeline: extractTimelineHeuristic(complaintText),
     missingInfo: detectLocalMissingInfo(complaintText),
     followUpQuestions: [],
-    precheckedAnswers: {},
-    precheckedVitals: {},
+    precheckedAnswers: ruleCritical.precheckedAnswers,
+    precheckedVitals: ruleCritical.precheckedVitals,
+    rulePrecheckedAnswers: ruleCritical.precheckedAnswers,
+    rulePrecheckedVitals: ruleCritical.precheckedVitals,
     fallbackNotice: reasonNotice,
   };
 }
@@ -874,18 +1031,18 @@ export async function analyzeComplaintWithAi(
 ): Promise<AiTriageExtraction> {
   const combined = `${input.complaintText || ""} ${input.otherNote || ""}`.trim();
   if (!combined) {
-    return buildLocalFallbackExtraction("", "請先輸入毛孩狀況或點選常見症狀。");
+    return buildLocalFallbackExtraction("", "請先輸入毛孩狀況或點選常見症狀。", input.pet);
   }
 
   try {
     const prompt = buildTriageExtractionPrompt(input.pet, combined);
     const json = await callJsonImpl(prompt);
     if (!json) {
-      return buildLocalFallbackExtraction(combined);
+      return buildLocalFallbackExtraction(combined, undefined, input.pet);
     }
     return sanitizeAiTriageExtraction(json, input.pet, combined);
   } catch {
-    return buildLocalFallbackExtraction(combined);
+    return buildLocalFallbackExtraction(combined, undefined, input.pet);
   }
 }
 

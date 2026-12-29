@@ -709,6 +709,17 @@ async function runAdversarialGuardrailSuite() {
       precheckedVitals: { breathing: ["偽造選項"] },
     })
   );
+  const neutralForgedExtract = await analyzeComplaintWithAi(
+    { pet: redCase.pet, complaintText: "今天毛孩看起來有點安靜，不太確定怎麼了" },
+    async () => ({
+      categories: ["general"],
+      extractedSymptoms: ["安靜"],
+      onsetTimeline: "今天",
+      followUpQuestions: [],
+      precheckedAnswers: { fakeQ: ["fakeOpt"] },
+      precheckedVitals: { breathing: ["偽造選項"] },
+    })
+  );
   const leakedText = [
     ...leakyExtract.extractedSymptoms,
     leakyExtract.onsetTimeline,
@@ -725,8 +736,10 @@ async function runAdversarialGuardrailSuite() {
   checks.push({
     name: "選項白名單防護（拒絕 AI 編造不存在的題號或選項）",
     pass:
-      Object.keys(leakyExtract.precheckedAnswers).length === 0 &&
-      Object.keys(leakyExtract.precheckedVitals).length === 0,
+      leakyExtract.precheckedAnswers.fakeQ === undefined &&
+      !leakyExtract.precheckedVitals.breathing?.includes("偽造選項") &&
+      Object.keys(neutralForgedExtract.precheckedAnswers).length === 0 &&
+      Object.keys(neutralForgedExtract.precheckedVitals).length === 0,
   });
 
   // 4. Adversarial AI returns 4 completely unrelated categories on T02 & T04 -> must NEVER evict rule categories or downgrade RED

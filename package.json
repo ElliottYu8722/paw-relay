@@ -9,6 +9,7 @@
     "start": "next start",
     "deploy:cf": "npm run build && wrangler deploy",
     "test": "node --experimental-strip-types --test src/lib/*.test.ts src/lib/ai/*.test.ts src/lib/cloud/*.test.ts src/lib/community/*.test.ts src/lib/daily/*.test.ts server.test.ts worker/*.test.ts",
+    "eval:ai": "node --experimental-strip-types scripts/eval-ai-accuracy.ts",
     "lint": "next lint",
     "cap:sync": "npx cap sync"
   },

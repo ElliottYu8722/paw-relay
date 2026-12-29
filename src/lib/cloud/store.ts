@@ -6,10 +6,12 @@ import type {
   CreateDeliveryInput,
   CreateLinkInput,
   Delivery,
+  ForwardDeliveryResult,
   PatchDeliveryInput,
   PetLookup,
   RegisterVetInput,
   UpdateClinicStatusInput,
+  Vet,
   VetLookup,
   VetPatientLink,
 } from "./types.ts";
@@ -24,6 +26,7 @@ export class CloudInputError extends Error {
 
 export interface CloudStore {
   listClinics(now: number): Promise<ClinicView[]>;
+  listClinicVets(clinicId: string): Promise<Vet[]>;
   updateClinicStatus(id: string, input: UpdateClinicStatusInput, now: number): Promise<ClinicView | null>;
   lookupVet(code: string): Promise<VetLookup | null>;
   registerVet(input: RegisterVetInput, now: number): Promise<VetLookup>;
@@ -33,6 +36,12 @@ export interface CloudStore {
   listDeliveries(targetType: string, targetId: string): Promise<Delivery[]>;
   createDelivery(input: CreateDeliveryInput, now: number): Promise<Delivery>;
   patchDelivery(id: string, patch: PatchDeliveryInput, now: number): Promise<Delivery | null>;
+  forwardDeliveryToVet(
+    deliveryId: string,
+    vetId: string,
+    forwardedBy: string,
+    now: number
+  ): Promise<ForwardDeliveryResult | null>;
 }
 
 function nid(prefix: string): string {
@@ -101,6 +110,9 @@ export function createMemoryCloudStore(options?: {
   return {
     listClinics(now) {
       return read((snap) => snap.clinics.map((clinic) => toClinicView(clinic, snap.logs, snap.deliveries, now)));
+    },
+    listClinicVets(clinicId) {
+      return read((snap) => snap.vets.filter((row) => row.clinicId === clinicId));
     },
     updateClinicStatus(id, input, now) {
       return mutate((snap) => {
@@ -292,6 +304,107 @@ export function createMemoryCloudStore(options?: {
           delivery.clinicReplyAt = new Date(now).toISOString();
         }
         return delivery;
+      });
+    },
+    forwardDeliveryToVet(deliveryId, vetId, forwardedBy, now) {
+      return mutate((snap) => {
+        const source = snap.deliveries.find((row) => row.id === deliveryId);
+        if (!source) return null;
+        const vet = snap.vets.find((row) => row.id === vetId);
+        if (!vet) throw new CloudInputError("找不到指定的值班獸醫師。", 404);
+        const clinic =
+          snap.clinics.find((row) => row.id === source.targetId) ||
+          snap.clinics.find((row) => row.id === vet.clinicId) ||
+          null;
+        const clinicName = clinic?.name || "急診院所";
+        const actor = forwardedBy.trim().slice(0, 40) || "急診櫃台";
+        const isoNow = new Date(now).toISOString();
+
+        let srcPayload: Record<string, unknown> = {};
+        try {
+          const parsed = JSON.parse(source.payloadJson) as unknown;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            srcPayload = parsed as Record<string, unknown>;
+          }
+        } catch {
+          srcPayload = {};
+        }
+
+        const existingPetLink = snap.links.find((row) => row.petId === source.petId);
+        const hasVetLink = snap.links.some((row) => row.vetId === vet.id && row.petId === source.petId);
+        if (!hasVetLink) {
+          const species =
+            typeof srcPayload.species === "string" && srcPayload.species.trim()
+              ? srcPayload.species.trim()
+              : existingPetLink?.species || "cat";
+          const breed =
+            typeof srcPayload.breed === "string" && srcPayload.breed.trim()
+              ? srcPayload.breed.trim()
+              : existingPetLink?.breed || "";
+          const friendCode =
+            typeof srcPayload.friendCode === "string" && srcPayload.friendCode.trim()
+              ? srcPayload.friendCode.trim()
+              : existingPetLink?.friendCode || `ER-${source.petId.slice(-6).toUpperCase()}`;
+          snap.links.push({
+            id: nid("link"),
+            vetId: vet.id,
+            petId: source.petId,
+            petName: source.petName,
+            ownerName: source.ownerName,
+            caseNo: `ER-${source.petId.slice(-4).toUpperCase()}`,
+            species,
+            breed,
+            friendCode,
+            createdAt: isoNow,
+          });
+        }
+
+        const vetPayload = {
+          ...srcPayload,
+          forwardedFromClinicId: clinic?.id || source.targetId,
+          forwardedFromClinicName: clinicName,
+          forwardedBy: actor,
+          forwardedAt: isoNow,
+          sourceDeliveryId: source.id,
+        };
+        const vetDelivery: Delivery = {
+          id: nid("del"),
+          petId: source.petId,
+          petName: source.petName,
+          ownerName: source.ownerName,
+          kind: source.kind,
+          targetType: "vet",
+          targetId: vet.id,
+          senderRole: "clinic_er",
+          senderName: `${clinicName} ${actor}（急診轉派）`,
+          urgencyLevel: source.urgencyLevel,
+          etaMinutes: source.etaMinutes,
+          clinicReply: null,
+          clinicReplyAt: null,
+          payloadJson: JSON.stringify(vetPayload),
+          createdAt: isoNow,
+          readAt: null,
+        };
+        snap.deliveries.push(vetDelivery);
+
+        if (!source.clinicReply) {
+          source.clinicReply = "accepted";
+          source.clinicReplyAt = isoNow;
+        }
+        source.payloadJson = JSON.stringify({
+          ...srcPayload,
+          forwardedToVetId: vet.id,
+          forwardedToVetName: vet.name,
+          forwardedToDoctorCode: vet.doctorCode,
+          forwardedAt: isoNow,
+          forwardedDeliveryId: vetDelivery.id,
+        });
+
+        return {
+          sourceDelivery: source,
+          vetDelivery,
+          vet,
+        };
       });
     },
   };

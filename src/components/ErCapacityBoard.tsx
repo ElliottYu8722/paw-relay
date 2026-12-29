@@ -6,6 +6,7 @@ import { createDelivery, fetchClinics, listDeliveries, patchDelivery } from "@/l
 import { ER_DISCLAIMER } from "@/lib/cloud/logic";
 import { CLINIC_REPLY_LABEL, ER_STATUS_LABEL, formatRelativeTime } from "@/lib/cloud/format";
 import { useCloudPoll } from "@/lib/cloud/useCloudPoll";
+import { generatePetFriendCode } from "@/lib/petUtils";
 import { useAppStore } from "@/lib/store";
 import type { SoapHandover } from "@/types/pet";
 
@@ -49,6 +50,9 @@ export function ErCapacityBoard({ handover }: { handover: SoapHandover | null })
     }
     setSending(true);
     try {
+      const handoverSummary = handover.aiStructuredSummary
+        ? `${handover.actionTitle}\n${handover.aiStructuredSummary}`
+        : `${handover.actionTitle}。${handover.chiefComplaintTimeline}`;
       const delivery = await createDelivery({
         petId: activePet.id,
         petName: activePet.name,
@@ -60,9 +64,15 @@ export function ErCapacityBoard({ handover }: { handover: SoapHandover | null })
         senderName: activeMember?.name || "飼主",
         urgencyLevel: handover.level,
         payload: {
-          summary: `${handover.actionTitle}。${handover.chiefComplaintTimeline}`,
+          summary: handoverSummary,
           actionTitle: handover.actionTitle,
           chiefComplaint: handover.chiefComplaintTimeline,
+          aiStructuredSummary: handover.aiStructuredSummary,
+          aiSummarySource: handover.aiSummarySource,
+          keyObservations: handover.keyObservations.slice(0, 10),
+          species: activePet.species,
+          breed: activePet.breed || "",
+          friendCode: activePet.friendCode || generatePetFriendCode(activePet.id, activePet.name),
         },
       });
       setSentId(delivery.id);
@@ -240,6 +250,18 @@ export function ErCapacityBoard({ handover }: { handover: SoapHandover | null })
                   ? `院方回覆：${CLINIC_REPLY_LABEL[sent.clinicReply]}`
                   : "等待院方一鍵回覆。這頁會自動更新。"}
               </p>
+              {(() => {
+                const p = sent.payload as
+                  | { forwardedToVetName?: string; forwardedToDoctorCode?: string }
+                  | undefined;
+                if (!p?.forwardedToVetName) return null;
+                return (
+                  <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-900">
+                    院方已轉派給 {p.forwardedToVetName}
+                    {p.forwardedToDoctorCode ? `（${p.forwardedToDoctorCode}）` : ""}接手查看，不需重複傳送。
+                  </p>
+                );
+              })()}
             </div>
           )}
           {sent && sent.targetType === "vet" && (

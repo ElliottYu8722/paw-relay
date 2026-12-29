@@ -22,22 +22,34 @@ export function setStoredGeminiKey(key: string): void {
  * returning null cleanly when offline or unconfigured so deterministic local clinical NLP takes over.
  */
 async function callGeminiPartsJson(
-  parts: Array<{ text: string } | { inline_data: { mime_type: string; data: string } }>
+  parts: Array<{ text: string } | { inline_data: { mime_type: string; data: string } }>,
+  timeoutMs = 12_000
 ): Promise<Record<string, unknown> | null> {
   const payload = {
     contents: [{ role: "user", parts }],
     generationConfig: { temperature: 0.1, responseMimeType: "application/json" },
   };
 
+  const fetchWithTimeout = async (url: string): Promise<Response> => {
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      return await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: controller?.signal,
+      });
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
+
   const localKey = getStoredGeminiKey();
   if (localKey) {
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(localKey)}`;
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
+      const res = await fetchWithTimeout(url);
       if (res.ok) {
         const body = (await res.json()) as {
           candidates?: { content?: { parts?: { text?: string }[] } }[];
@@ -51,11 +63,7 @@ async function callGeminiPartsJson(
   }
 
   try {
-    const res = await fetch("/api/ai", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
+    const res = await fetchWithTimeout("/api/ai");
     if (res.ok) {
       const body = (await res.json()) as {
         candidates?: { content?: { parts?: { text?: string }[] } }[];
@@ -64,13 +72,16 @@ async function callGeminiPartsJson(
       return extractFirstJsonObject(raw);
     }
   } catch {
-    // Static GitHub Pages without /api/ai -> gracefully return null
+    // Static GitHub Pages or offline / timeout -> gracefully return null
   }
   return null;
 }
 
-export async function tryCallGeminiJson(prompt: string): Promise<Record<string, unknown> | null> {
-  return callGeminiPartsJson([{ text: prompt }]);
+export async function tryCallGeminiJson(
+  prompt: string,
+  timeoutMs = 12_000
+): Promise<Record<string, unknown> | null> {
+  return callGeminiPartsJson([{ text: prompt }], timeoutMs);
 }
 
 /**
@@ -79,14 +90,18 @@ export async function tryCallGeminiJson(prompt: string): Promise<Record<string, 
  */
 export async function tryCallGeminiVisionJson(
   prompt: string,
-  imageDataUrl: string
+  imageDataUrl: string,
+  timeoutMs = 20_000
 ): Promise<Record<string, unknown> | null> {
   const match = imageDataUrl.match(/^data:([^;]+);base64,(.+)$/);
   if (!match) return null;
-  return callGeminiPartsJson([
-    { inline_data: { mime_type: match[1], data: match[2] } },
-    { text: prompt },
-  ]);
+  return callGeminiPartsJson(
+    [
+      { inline_data: { mime_type: match[1], data: match[2] } },
+      { text: prompt },
+    ],
+    timeoutMs
+  );
 }
 
 function extractFirstJsonObject(text: string): Record<string, unknown> | null {

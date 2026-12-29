@@ -355,10 +355,10 @@ export function detectCategories(text: string): TriageCategory[] {
   if (/生產|難產|分娩|懷孕|陰部|流膿|子宮|乳腺/.test(lower)) {
     matched.push("reproductive");
   }
-  if (/臉腫|眼皮腫|過敏|蕁麻疹|腫起來|紅疹|腫塊|化膿|蜂螫|蚊蟲咬/.test(lower)) {
+  if (/臉腫|眼皮腫|臉.{0,8}腫|眼皮.{0,8}腫|嘴唇.{0,6}腫|腫成|水腫|過敏|蕁麻疹|腫起來|紅疹|腫塊|化膿|蜂螫|蚊蟲咬/.test(lower)) {
     matched.push("derm_allergy");
   }
-  if (/吐|嘔|乾嘔|拉肚子|軟便|腹瀉|水瀉|脹氣|肚子大|肚子脹|腹脹/.test(lower)) {
+  if (/吐|嘔|乾嘔|拉肚子|軟便|偏軟.{0,4}便|稀便|拉稀|水便|腹瀉|水瀉|脹氣|肚子大|肚子脹|腹脹/.test(lower)) {
     matched.push("gi_distress");
   }
   return matched.length ? matched : ["general"];

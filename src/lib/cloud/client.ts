@@ -4,10 +4,12 @@ import type {
   CreateDeliveryInput,
   CreateLinkInput,
   Delivery,
+  ForwardDeliveryResult,
   PatchDeliveryInput,
   PetLookup,
   RegisterVetInput,
   UpdateClinicStatusInput,
+  Vet,
   VetLookup,
   VetPatientLink,
 } from "./types.ts";
@@ -37,6 +39,11 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 
 export function fetchClinics(): Promise<{ clinics: ClinicView[]; disclaimer: string }> {
   return requestJson("/api/cloud/clinics");
+}
+
+export async function listClinicVets(clinicId: string): Promise<Vet[]> {
+  const body = await requestJson<{ vets: Vet[] }>(`/api/cloud/clinics/${encodeURIComponent(clinicId)}/vets`);
+  return body.vets;
 }
 
 export async function updateClinicStatus(id: string, input: UpdateClinicStatusInput): Promise<ClinicView> {
@@ -115,6 +122,20 @@ export async function patchDelivery(id: string, patch: PatchDeliveryInput): Prom
     body: JSON.stringify(patch),
   });
   return body.delivery;
+}
+
+export async function forwardDeliveryToVet(
+  deliveryId: string,
+  vetId: string,
+  forwardedBy = "急診櫃台"
+): Promise<ForwardDeliveryResult> {
+  return requestJson<ForwardDeliveryResult>(
+    `/api/cloud/deliveries/${encodeURIComponent(deliveryId)}/forward`,
+    {
+      method: "POST",
+      body: JSON.stringify({ vetId, forwardedBy }),
+    }
+  );
 }
 
 export type { ClinicReply };

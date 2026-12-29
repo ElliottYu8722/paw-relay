@@ -149,6 +149,12 @@ export interface PatchDeliveryInput {
   clinicReply?: ClinicReply;
 }
 
+export interface ForwardDeliveryResult {
+  sourceDelivery: Delivery;
+  vetDelivery: Delivery;
+  vet: Vet;
+}
+
 export interface CloudSnapshot {
   clinics: Clinic[];
   vets: Vet[];

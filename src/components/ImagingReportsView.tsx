@@ -45,6 +45,7 @@ import {
   hasImagingOnDate,
   IMAGING_MODALITIES,
   IMAGING_MODALITY_META,
+  inferImagingModalityFromFile,
   sanitizeImagingReportsForSyncPacket,
 } from "@/lib/imagingReport";
 import { generatePetFriendCode } from "@/lib/petUtils";
@@ -73,6 +74,8 @@ function StoredVideo({
 interface DraftPhotoCard {
   id: string;
   modality: ImagingModality;
+  autoDetectedModality?: boolean;
+  detectedReason?: string;
   photoRef: string;
   mediaKind?: "image" | "video" | "dicom";
   fileName?: string;
@@ -258,12 +261,17 @@ export function ImagingReportsView({
         const headerSlice = new Uint8Array(await file.slice(0, 136).arrayBuffer());
         if (isDicomFile(file, headerSlice)) {
           const buf = await file.arrayBuffer();
-          let detectedModality: ImagingModality = defaultModality;
+          const nameInferred = inferImagingModalityFromFile(file.name, "application/dicom", defaultModality);
+          let detectedModality: ImagingModality = nameInferred.modality;
+          let autoDetected = nameInferred.autoDetected;
+          let detectedReason = nameInferred.reason;
           let dicomMeta: ImagingDicomMeta | undefined;
           let seriesTitle = cleanTitle;
           try {
             const parsed = parseDicomBuffer(buf);
             detectedModality = parsed.mappedModality;
+            autoDetected = true;
+            detectedReason = `DICOM 標頭 (${parsed.meta.modalityCode || detectedModality}) 自動判別`;
             dicomMeta = parsed.meta;
             if (parsed.meta.studyDate) setBuilderDate(parsed.meta.studyDate);
             if (!seriesTitle && parsed.seriesDescription) seriesTitle = parsed.seriesDescription;
@@ -278,6 +286,8 @@ export function ImagingReportsView({
           added.push({
             id: `img-dcm-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             modality: detectedModality,
+            autoDetectedModality: autoDetected,
+            detectedReason,
             photoRef,
             mediaKind: "dicom",
             fileName: file.name,
@@ -291,6 +301,11 @@ export function ImagingReportsView({
 
         // 2. Check Ultrasound / Clinical Video (.mp4 / .mov / .webm)
         if (file.type.startsWith("video/") || /\.(mp4|mov|webm|m4v)$/i.test(file.name)) {
+          const inferred = inferImagingModalityFromFile(
+            file.name,
+            file.type || "video/mp4",
+            defaultModality === "外觀" ? "外觀" : "超音波"
+          );
           const uploaded = await uploadCloudMedia(file, {
             fileName: file.name,
             contentType: file.type || "video/mp4",
@@ -298,18 +313,25 @@ export function ImagingReportsView({
           const photoRef = uploaded ? uploaded.url : await saveBlobToDb(file);
           added.push({
             id: `img-vid-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-            modality: defaultModality === "外觀" ? "超音波" : defaultModality === "X光" ? "超音波" : defaultModality,
+            modality: inferred.modality,
+            autoDetectedModality: inferred.autoDetected,
+            detectedReason: inferred.reason,
             photoRef,
             mediaKind: "video",
             fileName: file.name,
             mimeType: file.type || "video/mp4",
-            title: cleanTitle || "超音波動態影片",
+            title: cleanTitle || (inferred.modality === "超音波" ? "超音波動態影片" : "臨床動態影片"),
             annotation: "",
           });
           continue;
         }
 
-        // 3. Standard Image (try Cloudflare R2 for cross-device sync, fallback to IndexedDB)
+        // 3. Standard Image (auto-infer modality from filename so ultrasound PNG/JPG never misfiles as X光)
+        const inferredImage = inferImagingModalityFromFile(
+          file.name,
+          file.type || "image/jpeg",
+          defaultModality
+        );
         const compressed = await compressImageFile(file, 1400, 0.82);
         let photoRef: string;
         try {
@@ -324,7 +346,9 @@ export function ImagingReportsView({
         }
         added.push({
           id: `img-ph-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          modality: defaultModality,
+          modality: inferredImage.modality,
+          autoDetectedModality: inferredImage.autoDetected,
+          detectedReason: inferredImage.reason,
           photoRef,
           mediaKind: "image",
           fileName: file.name,
@@ -338,6 +362,17 @@ export function ImagingReportsView({
     }
     if (added.length > 0) {
       setDraftPhotos((prev) => [...prev, ...added]);
+      const autoDetectedList = added.filter((d) => d.autoDetectedModality);
+      if (autoDetectedList.length > 0) {
+        const detectedMods = Array.from(new Set(autoDetectedList.map((d) => d.modality)));
+        if (detectedMods.length === 1 && detectedMods[0] !== defaultModality) {
+          setDefaultModality(detectedMods[0]);
+        }
+        showToast(
+          `已自動歸類為「${detectedMods.join("／")}」`,
+          "送出前可在下方影像卡片一鍵微調分類。"
+        );
+      }
     }
     e.target.value = "";
   };
@@ -813,39 +848,65 @@ export function ImagingReportsView({
                     key={draft.id}
                     className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 space-y-3"
                   >
-                    {/* Modality selector + Remove */}
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="rounded-md bg-slate-900 px-2 py-0.5 text-[10px] font-bold text-white tabular-nums">
-                          #{idx + 1}
-                        </span>
-                        <select
-                          value={draft.modality}
-                          onChange={(e) => {
-                            const nextMod = e.target.value as ImagingModality;
-                            setDraftPhotos((prev) =>
-                              prev.map((p) => (p.id === draft.id ? { ...p, modality: nextMod } : p))
-                            );
-                          }}
-                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800"
+                    {/* Modality selector chips + Auto-detect badge + Remove */}
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded-md bg-slate-900 px-2 py-0.5 text-[10px] font-bold text-white tabular-nums">
+                            #{idx + 1}
+                          </span>
+                          <span
+                            className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold ${meta.badgeClass}`}
+                          >
+                            目前分類：{draft.modality}
+                          </span>
+                          {draft.autoDetectedModality && (
+                            <span
+                              title={draft.detectedReason}
+                              className="rounded-md bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800"
+                            >
+                              自動辨識
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraftPhotos((prev) => prev.filter((p) => p.id !== draft.id))
+                          }
+                          className="rounded-lg p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                          title="移除此張照片"
                         >
-                          {IMAGING_MODALITIES.map((mod) => (
-                            <option key={mod} value={mod}>
-                              分類資料夾：{mod}
-                            </option>
-                          ))}
-                        </select>
+                          <Trash2 className="h-4 w-4" />
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setDraftPhotos((prev) => prev.filter((p) => p.id !== draft.id))
-                        }
-                        className="rounded-lg p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50"
-                        title="移除此張照片"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                      <div className="flex flex-wrap gap-1" role="group" aria-label="切換影像分類">
+                        {IMAGING_MODALITIES.map((mod) => {
+                          const picked = draft.modality === mod;
+                          return (
+                            <button
+                              key={mod}
+                              type="button"
+                              onClick={() =>
+                                setDraftPhotos((prev) =>
+                                  prev.map((p) =>
+                                    p.id === draft.id
+                                      ? { ...p, modality: mod, autoDetectedModality: false }
+                                      : p
+                                  )
+                                )
+                              }
+                              className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                                picked
+                                  ? "border-slate-900 bg-slate-900 text-white"
+                                  : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900"
+                              }`}
+                            >
+                              {mod}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
 
                     {/* 1. ABOVE PHOTO: 小標題 (Title) */}

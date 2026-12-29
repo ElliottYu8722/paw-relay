@@ -12,11 +12,13 @@ import type {
   DeliveryKind,
   DeliveryTargetType,
   ErStatus,
+  ForwardDeliveryResult,
   PatchDeliveryInput,
   PetLookup,
   RegisterVetInput,
   UpdateClinicStatusInput,
   UrgencyLevel,
+  Vet,
   VetLookup,
   VetPatientLink,
 } from "./types.ts";
@@ -124,6 +126,16 @@ function logFromRow(row: LogRow): ClinicStatusLog {
     status: row.status,
     updatedBy: row.updated_by,
     createdAt: row.created_at,
+  };
+}
+
+function vetFromRow(row: VetRow): Vet {
+  return {
+    id: row.id,
+    clinicId: row.clinic_id,
+    name: row.name,
+    doctorCode: row.doctor_code,
+    specialty: row.specialty,
   };
 }
 
@@ -300,6 +312,13 @@ export function createD1CloudStore(db: D1Database): CloudStore {
       await ensure();
       const board = await loadBoard(db, now);
       return board.clinics.map((clinic) => toClinicView(clinic, board.logs, board.reds, now));
+    },
+    async listClinicVets(clinicId) {
+      await ensure();
+      const list = await rows<VetRow>(
+        db.prepare("SELECT * FROM vets WHERE clinic_id = ? ORDER BY name ASC").bind(clinicId)
+      );
+      return list.map(vetFromRow);
     },
     async updateClinicStatus(id, input: UpdateClinicStatusInput, now) {
       await ensure();
@@ -561,6 +580,151 @@ export function createD1CloudStore(db: D1Database): CloudStore {
         .bind(delivery.etaMinutes, delivery.clinicReply, delivery.clinicReplyAt, delivery.readAt, id)
         .run();
       return delivery;
+    },
+    async forwardDeliveryToVet(deliveryId, vetId, forwardedBy, now): Promise<ForwardDeliveryResult | null> {
+      await ensure();
+      const current = await db.prepare("SELECT * FROM deliveries WHERE id = ?").bind(deliveryId).first<DeliveryRow>();
+      if (!current) return null;
+      const source = deliveryFromRow(current);
+      const vetRow = await db.prepare("SELECT * FROM vets WHERE id = ?").bind(vetId).first<VetRow>();
+      if (!vetRow) throw new CloudInputError("找不到指定的值班獸醫師。", 404);
+      const vet = vetFromRow(vetRow);
+      const clinicRow =
+        (await db.prepare("SELECT * FROM clinics WHERE id = ?").bind(source.targetId).first<ClinicRow>()) ||
+        (await db.prepare("SELECT * FROM clinics WHERE id = ?").bind(vet.clinicId).first<ClinicRow>());
+      const clinicName = clinicRow?.name || "急診院所";
+      const actor = forwardedBy.trim().slice(0, 40) || "急診櫃台";
+      const isoNow = new Date(now).toISOString();
+
+      let srcPayload: Record<string, unknown> = {};
+      try {
+        const parsed = JSON.parse(source.payloadJson) as unknown;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          srcPayload = parsed as Record<string, unknown>;
+        }
+      } catch {
+        srcPayload = {};
+      }
+
+      const existingForVet = await db
+        .prepare("SELECT id FROM vet_patient_links WHERE vet_id = ? AND pet_id = ?")
+        .bind(vet.id, source.petId)
+        .first<{ id: string }>();
+
+      const statements: D1PreparedStatement[] = [];
+      if (!existingForVet) {
+        const anyPetLink = await db
+          .prepare("SELECT * FROM vet_patient_links WHERE pet_id = ? ORDER BY created_at DESC LIMIT 1")
+          .bind(source.petId)
+          .first<LinkRow>();
+        const species =
+          typeof srcPayload.species === "string" && srcPayload.species.trim()
+            ? srcPayload.species.trim()
+            : anyPetLink?.species || "cat";
+        const breed =
+          typeof srcPayload.breed === "string" && srcPayload.breed.trim()
+            ? srcPayload.breed.trim()
+            : anyPetLink?.breed || "";
+        const friendCode =
+          typeof srcPayload.friendCode === "string" && srcPayload.friendCode.trim()
+            ? srcPayload.friendCode.trim()
+            : anyPetLink?.friend_code || `ER-${source.petId.slice(-6).toUpperCase()}`;
+        statements.push(
+          db
+            .prepare(
+              `INSERT INTO vet_patient_links (
+                id, vet_id, pet_id, pet_name, owner_name, case_no, species, breed, friend_code, created_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            )
+            .bind(
+              nid("link"),
+              vet.id,
+              source.petId,
+              source.petName,
+              source.ownerName,
+              `ER-${source.petId.slice(-4).toUpperCase()}`,
+              species,
+              breed,
+              friendCode,
+              isoNow
+            )
+        );
+      }
+
+      const vetPayload = {
+        ...srcPayload,
+        forwardedFromClinicId: clinicRow?.id || source.targetId,
+        forwardedFromClinicName: clinicName,
+        forwardedBy: actor,
+        forwardedAt: isoNow,
+        sourceDeliveryId: source.id,
+      };
+      const vetDelivery: Delivery = {
+        id: nid("del"),
+        petId: source.petId,
+        petName: source.petName,
+        ownerName: source.ownerName,
+        kind: source.kind,
+        targetType: "vet",
+        targetId: vet.id,
+        senderRole: "clinic_er",
+        senderName: `${clinicName} ${actor}（急診轉派）`,
+        urgencyLevel: source.urgencyLevel,
+        etaMinutes: source.etaMinutes,
+        clinicReply: null,
+        clinicReplyAt: null,
+        payloadJson: JSON.stringify(vetPayload),
+        createdAt: isoNow,
+        readAt: null,
+      };
+      statements.push(
+        db
+          .prepare(
+            `INSERT INTO deliveries (
+              id, pet_id, pet_name, owner_name, kind, target_type, target_id, sender_role, sender_name,
+              urgency_level, eta_minutes, clinic_reply, clinic_reply_at, payload_json, created_at, read_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .bind(
+            vetDelivery.id,
+            vetDelivery.petId,
+            vetDelivery.petName,
+            vetDelivery.ownerName,
+            vetDelivery.kind,
+            vetDelivery.targetType,
+            vetDelivery.targetId,
+            vetDelivery.senderRole,
+            vetDelivery.senderName,
+            vetDelivery.urgencyLevel,
+            vetDelivery.etaMinutes,
+            vetDelivery.clinicReply,
+            vetDelivery.clinicReplyAt,
+            vetDelivery.payloadJson,
+            vetDelivery.createdAt,
+            vetDelivery.readAt
+          )
+      );
+
+      if (!source.clinicReply) {
+        source.clinicReply = "accepted";
+        source.clinicReplyAt = isoNow;
+      }
+      source.payloadJson = JSON.stringify({
+        ...srcPayload,
+        forwardedToVetId: vet.id,
+        forwardedToVetName: vet.name,
+        forwardedToDoctorCode: vet.doctorCode,
+        forwardedAt: isoNow,
+        forwardedDeliveryId: vetDelivery.id,
+      });
+      statements.push(
+        db
+          .prepare("UPDATE deliveries SET clinic_reply = ?, clinic_reply_at = ?, payload_json = ? WHERE id = ?")
+          .bind(source.clinicReply, source.clinicReplyAt, source.payloadJson, source.id)
+      );
+
+      await db.batch(statements);
+      return { sourceDelivery: source, vetDelivery, vet };
     },
   };
 }

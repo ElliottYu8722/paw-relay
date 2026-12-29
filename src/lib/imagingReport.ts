@@ -135,6 +135,80 @@ export function isValidImagingModality(val: unknown): val is ImagingModality {
   return typeof val === "string" && (IMAGING_MODALITIES as readonly string[]).includes(val);
 }
 
+export interface InferredModalityResult {
+  modality: ImagingModality;
+  autoDetected: boolean;
+  reason?: string;
+}
+
+/**
+ * Infer imaging modality from filename and MIME type so ultrasound images/videos
+ * (e.g. `feline_thoracic_ultrasound.png`) never silently save under the default `X光` folder.
+ */
+export function inferImagingModalityFromFile(
+  fileName: string,
+  mimeType = "",
+  fallback: ImagingModality = "X光"
+): InferredModalityResult {
+  const cleanName = (fileName || "").trim();
+  const stem = cleanName.replace(/\.[^.]+$/, "");
+  const lower = stem.toLowerCase();
+  const isVideo =
+    mimeType.toLowerCase().startsWith("video/") || /\.(mp4|mov|webm|m4v)$/i.test(cleanName);
+
+  // 1. Ultrasound keywords (highest priority for common thoracic/abdominal/cardiac US files)
+  if (
+    /超音波|心超|腹超|胸超|腎超|膀胱超|都卜勒/.test(stem) ||
+    /ultrasound|sonogram|sonography|echocardiogram|doppler|tfast|afast|vetblue/.test(lower) ||
+    /(?:^|[\s._\-()0-9])(us|usg|echo|bmode|b[-_]?mode)(?:[\s._\-()0-9]|$)/.test(lower)
+  ) {
+    return { modality: "超音波", autoDetected: true, reason: "依檔名自動辨識為超音波" };
+  }
+
+  // 2. MRI keywords
+  if (
+    /磁振|核磁/.test(stem) ||
+    /mri/.test(lower) ||
+    /(?:^|[\s._\-()0-9])(mr|flair|t1w|t2w|dwi|stir)(?:[\s._\-()0-9]|$)/.test(lower)
+  ) {
+    return { modality: "MRI", autoDetected: true, reason: "依檔名自動辨識為 MRI" };
+  }
+
+  // 3. CT keywords (token-bounded so `cat` never falsely matches `ct`)
+  if (
+    /電腦斷層|斷層掃描/.test(stem) ||
+    /(?:^|[\s._\-()0-9])(ct|cta|hrct|cbct|helical)(?:[\s._\-()0-9]|$)/.test(lower)
+  ) {
+    return { modality: "CT", autoDetected: true, reason: "依檔名自動辨識為 CT" };
+  }
+
+  // 4. X-ray / Radiograph keywords
+  if (
+    /[xｘ]光|放射線|胸片|腹片/i.test(stem) ||
+    /x[-_ ]?ray|radiograph/.test(lower) ||
+    /(?:^|[\s._\-()0-9])(xray|xr|cxr|vxr|dr|cr)(?:[\s._\-()0-9]|$)/.test(lower)
+  ) {
+    return { modality: "X光", autoDetected: true, reason: "依檔名自動辨識為 X 光" };
+  }
+
+  // 5. Clinical gross / appearance keywords
+  if (
+    /外觀|傷口|皮膚|紅腫|眼睛|角膜|牙齦|口腔|嘔吐|便便|糞便|步態/.test(stem) ||
+    /(?:^|[\s._\-()0-9])(wound|skin|gross|cornea|lesion|eye|oral|gum|stool|fecal|vomit|gait|rash|incision|appearance)(?:[\s._\-()0-9]|$)/.test(
+      lower
+    )
+  ) {
+    return { modality: "外觀", autoDetected: true, reason: "依檔名自動辨識為外觀照" };
+  }
+
+  // 6. Clinical video defaults to ultrasound when filename has no other modality hint
+  if (isVideo) {
+    return { modality: "超音波", autoDetected: true, reason: "動態影片預設歸類為超音波" };
+  }
+
+  return { modality: fallback, autoDetected: false };
+}
+
 export interface FlattenedImagingPhoto {
   reportId: string;
   photo: ImagingPhotoItem;

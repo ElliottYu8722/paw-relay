@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import {
   CLINIC_REPLY_LABEL,
   DELIVERY_KIND_LABEL,
@@ -10,7 +10,7 @@ import {
   payloadSummary,
   URGENCY_LABEL,
 } from "@/lib/cloud/format";
-import type { ClinicReply, Delivery } from "@/lib/cloud/types";
+import type { ClinicReply, Delivery, Vet } from "@/lib/cloud/types";
 
 const URGENCY_TONE: Record<string, string> = {
   red: "bg-rose-600 text-white",
@@ -18,11 +18,26 @@ const URGENCY_TONE: Record<string, string> = {
   green: "bg-emerald-600 text-white",
 };
 
+function readForwardedInfo(payload: unknown): { vetName: string; doctorCode: string } | null {
+  if (!payload || typeof payload !== "object") return null;
+  const row = payload as { forwardedToVetName?: unknown; forwardedToDoctorCode?: unknown };
+  if (typeof row.forwardedToVetName === "string" && row.forwardedToVetName.trim()) {
+    return {
+      vetName: row.forwardedToVetName.trim(),
+      doctorCode: typeof row.forwardedToDoctorCode === "string" ? row.forwardedToDoctorCode.trim() : "",
+    };
+  }
+  return null;
+}
+
 export function DeliveryList({
   deliveries,
   audience,
   onReply,
   replyingId,
+  clinicVets,
+  onForwardToVet,
+  forwardingId,
   onOpenChat,
   onMarkRead,
   markingReadId,
@@ -33,12 +48,17 @@ export function DeliveryList({
   audience: "owner" | "vet" | "clinic";
   onReply?: (id: string, reply: ClinicReply) => void;
   replyingId?: string | null;
+  clinicVets?: Vet[];
+  onForwardToVet?: (deliveryId: string, vetId: string) => void;
+  forwardingId?: string | null;
   onOpenChat?: (delivery: Delivery) => void;
   onMarkRead?: (delivery: Delivery) => void;
   markingReadId?: string | null;
   isArchiveView?: boolean;
   emptyMessage?: string;
 }) {
+  const [pickedVetByDelivery, setPickedVetByDelivery] = useState<Record<string, string>>({});
+
   if (deliveries.length === 0) {
     return (
       <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-8 text-center text-xs text-slate-500">
@@ -54,6 +74,8 @@ export function DeliveryList({
         const line = audience === "owner" ? ownerInboxLine(summary) : summary;
         const urgency = delivery.urgencyLevel;
         const clickable = audience === "vet" && Boolean(onOpenChat);
+        const forwarded = readForwardedInfo(delivery.payload);
+        const selectedVetId = pickedVetByDelivery[delivery.id] || clinicVets?.[0]?.id || "";
         return (
           <article
             key={delivery.id}
@@ -109,7 +131,7 @@ export function DeliveryList({
               <span className="font-normal text-slate-500"> ・ {delivery.ownerName}</span>
             </p>
             <p className="text-[11px] text-slate-500">來自 {delivery.senderName}</p>
-            {line && <p className="text-xs leading-relaxed text-slate-700">{line}</p>}
+            {line && <p className="text-xs leading-relaxed text-slate-700 whitespace-pre-line">{line}</p>}
             {typeof delivery.etaMinutes === "number" && (
               <p className="inline-flex rounded-full bg-sky-50 border border-sky-200 px-2.5 py-1 text-[11px] font-semibold text-sky-900">
                 出發中：約 {delivery.etaMinutes} 分鐘抵達
@@ -124,6 +146,12 @@ export function DeliveryList({
                 }`}
               >
                 院方回覆：{CLINIC_REPLY_LABEL[delivery.clinicReply]}
+              </p>
+            )}
+            {audience === "clinic" && forwarded && (
+              <p className="rounded-lg border border-brand-200 bg-brand-50/70 px-3 py-2 text-xs font-semibold text-brand-900">
+                已轉派本院獸醫師：{forwarded.vetName}
+                {forwarded.doctorCode ? `（${forwarded.doctorCode}）` : ""}
               </p>
             )}
             {audience === "clinic" && delivery.kind === "er_handover" && !delivery.clinicReply && onReply && (
@@ -146,6 +174,48 @@ export function DeliveryList({
                 </button>
               </div>
             )}
+            {audience === "clinic" &&
+              delivery.kind === "er_handover" &&
+              onForwardToVet &&
+              clinicVets &&
+              clinicVets.length > 0 && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-2.5 space-y-2">
+                  <p className="text-[11px] font-semibold text-slate-700">
+                    {forwarded ? "改派或加派給其他值班獸醫師" : "轉交給本院值班獸醫師（自動建立病歷並通知醫師）"}
+                  </p>
+                  <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                    <select
+                      aria-label="選擇轉派的值班獸醫師"
+                      value={selectedVetId}
+                      onChange={(e) =>
+                        setPickedVetByDelivery((prev) => ({
+                          ...prev,
+                          [delivery.id]: e.target.value,
+                        }))
+                      }
+                      className="flex-1 min-w-0 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-800"
+                    >
+                      {clinicVets.map((vet) => (
+                        <option key={vet.id} value={vet.id}>
+                          {vet.name}（{vet.specialty}・{vet.doctorCode}）
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={!selectedVetId || forwardingId === delivery.id}
+                      onClick={() => onForwardToVet(delivery.id, selectedVetId)}
+                      className="shrink-0 rounded-lg bg-brand-700 px-3 py-2 text-xs font-semibold text-white hover:bg-brand-800 disabled:opacity-50 transition"
+                    >
+                      {forwardingId === delivery.id
+                        ? "轉派中..."
+                        : forwarded
+                        ? "再次轉派"
+                        : "轉派給獸醫"}
+                    </button>
+                  </div>
+                </div>
+              )}
             {audience === "clinic" && delivery.urgencyLevel === "red" && (
               <p className="text-[10px] text-slate-400">{ER_STATUS_LABEL.full.mark} 紅燈交接請優先查看</p>
             )}

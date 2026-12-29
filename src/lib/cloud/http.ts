@@ -81,6 +81,12 @@ export async function handleCloud(request: Request, store: CloudStore, now = Dat
       return json(200, { clinics, disclaimer: ER_DISCLAIMER });
     }
 
+    const clinicVetsPath = path.match(/^\/api\/cloud\/clinics\/([^/]+)\/vets$/);
+    if (clinicVetsPath && request.method === "GET") {
+      const vets = await store.listClinicVets(decodeURIComponent(clinicVetsPath[1]));
+      return json(200, { vets });
+    }
+
     const statusPath = path.match(/^\/api\/cloud\/clinics\/([^/]+)\/status$/);
     if (statusPath && request.method === "POST") {
       const status = oneOf(body.status, ER_STATUSES);
@@ -188,6 +194,25 @@ export async function handleCloud(request: Request, store: CloudStore, now = Dat
         )
       );
       return json(200, { delivery });
+    }
+
+    const forwardPath = path.match(/^\/api\/cloud\/deliveries\/([^/]+)\/forward$/);
+    if (forwardPath && request.method === "POST") {
+      const vetId = typeof body.vetId === "string" ? body.vetId.trim() : "";
+      if (!vetId) return json(400, { error: "請先選擇要轉派的值班獸醫師。" });
+      const forwardedBy = typeof body.forwardedBy === "string" ? body.forwardedBy : "急診櫃台";
+      const result = await store.forwardDeliveryToVet(
+        decodeURIComponent(forwardPath[1]),
+        vetId,
+        forwardedBy,
+        now
+      );
+      if (!result) return json(404, { error: "找不到這則急診交接。" });
+      return json(200, {
+        sourceDelivery: present(result.sourceDelivery),
+        vetDelivery: present(result.vetDelivery),
+        vet: result.vet,
+      });
     }
 
     const patchPath = path.match(/^\/api\/cloud\/deliveries\/([^/]+)$/);

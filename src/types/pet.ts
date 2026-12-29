@@ -90,6 +90,12 @@ export interface SoapHandover {
   recommendedClinics: ClinicRoutingOption[];
   syncedToDiary: boolean;
   suggestedJournalQuery: string;
+  /** Optional Gemini AI structured 30s handover summary (never alters rule-engine `level`) */
+  aiStructuredSummary?: string;
+  aiPreVisitReminders?: string[];
+  aiSummarySource?: "gemini" | "rule_fallback";
+  aiOnsetTimeline?: string;
+  aiFollowUpQa?: { question: string; answer: string }[];
 }
 
 export interface DiaryMessage {

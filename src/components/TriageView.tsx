@@ -12,12 +12,14 @@ import {
   Clock,
   Copy,
   FileText,
+  Loader2,
   Paperclip,
   Plus,
   QrCode,
   RotateCcw,
   Send,
   ShieldCheck,
+  Sparkles,
 } from "lucide-react";
 import { BreathingGuide } from "@/components/BreathingCounter";
 import { ErCapacityBoard } from "@/components/ErCapacityBoard";
@@ -26,6 +28,12 @@ import { Modal } from "@/components/Modal";
 import { NoPetOnboarding } from "@/components/NoPetOnboarding";
 import { QrMark } from "@/components/QrMark";
 import { VoiceButton } from "@/components/VoiceButton";
+import {
+  analyzeComplaintWithAi,
+  generateAiHandoverSummary,
+  type AiFollowUpAnswer,
+  type AiTriageExtraction,
+} from "@/lib/ai/triageAssist";
 import { isHeartRelatedEmergency } from "@/lib/breathingRate";
 import { encodeShare } from "@/lib/share";
 import { useAppStore } from "@/lib/store";
@@ -111,6 +119,11 @@ export function TriageView() {
   const [copiedDjCode, setCopiedDjCode] = useState(false);
   const [showSystemPicker, setShowSystemPicker] = useState(false);
   const [showAllHandovers, setShowAllHandovers] = useState(false);
+  const [analyzingAi, setAnalyzingAi] = useState(false);
+  const [aiExtraction, setAiExtraction] = useState<AiTriageExtraction | null>(null);
+  const [aiFollowUpResponses, setAiFollowUpResponses] = useState<Record<string, string>>({});
+  const [summarizingAi, setSummarizingAi] = useState(false);
+  const handoverRequestIdRef = useRef<string | null>(null);
   const symptomRef = useRef<HTMLTextAreaElement | null>(null);
 
   const autoCategories = useMemo(() => {
@@ -198,6 +211,8 @@ export function TriageView() {
       setVitals(EMPTY_VITALS);
       setTempInput("");
       setRrInput("");
+      setAiExtraction(null);
+      setAiFollowUpResponses({});
       setCurrentResult(null);
       setStep("questions");
     }
@@ -265,10 +280,71 @@ export function TriageView() {
     reader.readAsDataURL(file);
   };
 
+  const handleProceedManual = () => {
+    setAiExtraction(null);
+    setAiFollowUpResponses({});
+    setAnswers({});
+    setOtherSectionNotes({});
+    setVitals(EMPTY_VITALS);
+    setStep("questions");
+    window.scrollTo(0, 0);
+  };
+
+  const handleAnalyzeWithAiAndProceed = async () => {
+    if (!activePet) return;
+    setAnalyzingAi(true);
+    try {
+      const extraction = await analyzeComplaintWithAi({
+        pet: activePet,
+        complaintText: symptomText,
+        otherNote: otherComplaintNote,
+      });
+      setAiExtraction(extraction);
+      setSelectedCategories(extraction.categories);
+      setAnswers(extraction.precheckedAnswers);
+      setOtherSectionNotes({});
+      setAiFollowUpResponses({});
+      setVitals({
+        ...EMPTY_VITALS,
+        ...extraction.precheckedVitals,
+      });
+      setStep("questions");
+      window.scrollTo(0, 0);
+
+      const precheckedCount =
+        Object.values(extraction.precheckedAnswers).reduce((sum, list) => sum + list.length, 0) +
+        Object.values(extraction.precheckedVitals).reduce(
+          (sum, list) => sum + (list ? list.length : 0),
+          0
+        );
+      if (extraction.source === "gemini") {
+        showToast(
+          "Gemini AI 已整理主訴重點",
+          precheckedCount > 0 || extraction.followUpQuestions.length > 0
+            ? `已預勾 ${precheckedCount} 項檢核並提出 ${extraction.followUpQuestions.length} 題補問，請飼主確認。`
+            : "已拆解時間軸與系統分類，請接續確認檢核項目。"
+        );
+      } else if (extraction.fallbackNotice) {
+        showToast("已自動切回本機快速檢核", "AI 暫時無法連線，仍由臨床安全規則完整把關。", "amber");
+      }
+    } finally {
+      setAnalyzingAi(false);
+    }
+  };
+
   const handleEvaluate = () => {
     const tempVal = tempInput.trim() !== "" ? Number(tempInput) : undefined;
     const rrVal = rrInput.trim() !== "" ? Number(rrInput) : undefined;
-    const result = evaluateTriageRuleEngine({
+
+    const answeredFollowUps: AiFollowUpAnswer[] = (aiExtraction?.followUpQuestions || [])
+      .map((fq) => ({
+        question: fq.question,
+        answer: (aiFollowUpResponses[fq.id] || "").trim(),
+      }))
+      .filter((item) => Boolean(item.answer));
+
+    // Step 1: Rule engine deterministically locks RED / AMBER / GREEN (AI can NEVER downgrade this)
+    const baseResult = evaluateTriageRuleEngine({
       pet: activePet,
       activeMeds,
       symptomText: symptomText.trim() || otherComplaintNote.trim() || "其他異常主訴",
@@ -286,9 +362,47 @@ export function TriageView() {
       includeDemoClinics: isDemoActive,
       labValues: latestLabValues,
     });
-    setCurrentResult(result);
+
+    const enrichedResult: SoapHandover = {
+      ...baseResult,
+      keyObservations: [
+        ...baseResult.keyObservations,
+        ...answeredFollowUps.map((qa) => `AI 補問確認｜${qa.question}：${qa.answer}`),
+      ],
+      aiOnsetTimeline: aiExtraction?.onsetTimeline,
+      aiFollowUpQa: answeredFollowUps.length > 0 ? answeredFollowUps : undefined,
+    };
+
+    handoverRequestIdRef.current = enrichedResult.id;
+    setCurrentResult(enrichedResult);
     setStep("result");
     window.scrollTo(0, 0);
+
+    // Step 2: Generate AI structured 30-second handover summary without EVER modifying rule-locked level
+    setSummarizingAi(true);
+    void generateAiHandoverSummary({
+      pet: activePet,
+      handover: enrichedResult,
+      followUpAnswers: answeredFollowUps,
+      onsetTimeline: aiExtraction?.onsetTimeline,
+    })
+      .then((aiRes) => {
+        if (handoverRequestIdRef.current !== enrichedResult.id) return;
+        setCurrentResult((prev) => {
+          if (!prev || prev.id !== enrichedResult.id) return prev;
+          return {
+            ...prev,
+            aiStructuredSummary: aiRes.summary,
+            aiPreVisitReminders: aiRes.preVisitReminders,
+            aiSummarySource: aiRes.source,
+          };
+        });
+      })
+      .finally(() => {
+        if (handoverRequestIdRef.current === enrichedResult.id) {
+          setSummarizingAi(false);
+        }
+      });
   };
 
   const handleSyncToDiary = () => {
@@ -301,7 +415,10 @@ export function TriageView() {
     [
       `【PawRelay 30 秒急診預先交接單（供獸醫師參考，非醫療診斷）】`,
       `毛孩：${activePet.name}（${activePet.species === "cat" ? "貓" : "犬"}／${activePet.breed || "米克斯"}／${activePet.ageYears}歲／${activePet.weightKg}kg）`,
-      `行動分級：${ho.actionTitle}`,
+      `行動分級（規則鎖定）：${ho.actionTitle}`,
+      ho.aiStructuredSummary
+        ? `AI 30 秒結構化交接摘要（${ho.aiSummarySource === "gemini" ? "Gemini AI" : "本機規則備援"}）：\n${ho.aiStructuredSummary}`
+        : "",
       `主訴時間軸：${ho.chiefComplaintTimeline}`,
       ho.otherComplaintNote ? `其他補充主訴：${ho.otherComplaintNote}` : "",
       `臨床觀察與生命徵象（含複選）：\n- ${ho.keyObservations.join("\n- ")}`,
@@ -331,7 +448,7 @@ export function TriageView() {
       otherNote: ho.otherComplaintNote,
       triggers: ho.keyObservations.slice(0, 8).map((obs, idx) => ({ id: `OBS-${idx + 1}`, text: obs })),
       safetyTips: ho.firstAidWarnings,
-      summary: ho.actionSummary,
+      summary: ho.aiStructuredSummary || ho.actionSummary,
       from: "owner",
     });
 
@@ -362,6 +479,10 @@ export function TriageView() {
     setRrInput("");
     setMediaPreview(null);
     setMediaNote("");
+    setAiExtraction(null);
+    setAiFollowUpResponses({});
+    setSummarizingAi(false);
+    handoverRequestIdRef.current = null;
     setCurrentResult(null);
   };
 
@@ -571,21 +692,40 @@ export function TriageView() {
                 </label>
               </div>
 
-              <button
-                disabled={!canProceedToQuestions}
-                onClick={() => {
-                  setAnswers({});
-                  setOtherSectionNotes({});
-                  setVitals(EMPTY_VITALS);
-                  setStep("questions");
-                  window.scrollTo(0, 0);
-                }}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-35 disabled:cursor-not-allowed transition"
-              >
-                下一步：快速檢核
-                <ArrowRight className="h-3.5 w-3.5" strokeWidth={2} />
-              </button>
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+                <button
+                  type="button"
+                  disabled={!canProceedToQuestions || analyzingAi}
+                  onClick={handleProceedManual}
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-35 disabled:cursor-not-allowed transition"
+                >
+                  直接點選清單
+                </button>
+                <button
+                  type="button"
+                  disabled={!canProceedToQuestions || analyzingAi}
+                  onClick={() => void handleAnalyzeWithAiAndProceed()}
+                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-35 disabled:cursor-not-allowed transition"
+                >
+                  {analyzingAi ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      AI 正在拆解症狀與缺漏...
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                      AI 整理狀況並進入檢核
+                      <ArrowRight className="h-3.5 w-3.5" strokeWidth={2} />
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
+
+            <p className="text-[11px] text-slate-500">
+              口語描述可由 Gemini AI 拆解症狀、時間軸與缺漏資訊並提出 1–2 題補問；若 AI 無法連線會自動退回本機點選，最終燈號一律由臨床規則鎖定、不降級、不顯示病名與推薦用藥。
+            </p>
 
             {mediaPreview && (
               <div className="flex items-center gap-2 rounded-lg bg-slate-50 border border-slate-200/80 px-3 py-2 text-xs text-slate-700">
@@ -711,6 +851,130 @@ export function TriageView() {
             )}
           </section>
 
+          {/* AI Extraction + Dynamic Clarifying Follow-up Questions (1-2 questions) */}
+          {aiExtraction && aiExtraction.source === "gemini" && (
+            <section className="rounded-2xl bg-gradient-to-br from-brand-50/70 via-white to-slate-50 border border-brand-200/90 p-4 sm:p-5 shadow-hairline space-y-3.5 animate-fade">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-brand-700 px-2.5 py-0.5 text-[11px] font-semibold text-white">
+                    <Sparkles className="h-3 w-3" />
+                    Gemini AI 語意拆解（請飼主確認）
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-white border border-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                    <ShieldCheck className="h-3 w-3 text-emerald-600" />
+                    燈號由規則鎖定・AI 絕不降級
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                <div className="rounded-xl bg-white/90 border border-slate-200/80 px-3 py-2.5 space-y-1">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    擷取發作時間軸
+                  </p>
+                  <p className="font-medium text-slate-800">{aiExtraction.onsetTimeline}</p>
+                </div>
+                <div className="rounded-xl bg-white/90 border border-slate-200/80 px-3 py-2.5 space-y-1">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    偵測到的敘述重點
+                  </p>
+                  {aiExtraction.extractedSymptoms.length > 0 ? (
+                    <div className="flex flex-wrap gap-1">
+                      {aiExtraction.extractedSymptoms.map((sym) => (
+                        <span
+                          key={sym}
+                          className="rounded-md bg-brand-50 border border-brand-200 px-2 py-0.5 text-[11px] font-medium text-brand-900"
+                        >
+                          {sym}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-slate-600">已自動對應下方系統檢核清單</p>
+                  )}
+                </div>
+              </div>
+
+              {aiExtraction.missingInfo.length > 0 && (
+                <div className="rounded-xl bg-amber-50/70 border border-amber-200/80 px-3 py-2 text-[11px] text-amber-950">
+                  <span className="font-semibold">AI 偵測敘述尚缺資訊：</span>
+                  {aiExtraction.missingInfo.join("、")}
+                </div>
+              )}
+
+              {aiExtraction.followUpQuestions.length > 0 && (
+                <div className="space-y-3 pt-1 border-t border-brand-100">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <h4 className="text-xs font-semibold text-slate-900">
+                      AI 動態追問（補齊最關鍵的 {aiExtraction.followUpQuestions.length} 項資訊）
+                    </h4>
+                    <span className="text-[10px] text-slate-500">選填，回答後會一併寫入急診交接單</span>
+                  </div>
+                  {aiExtraction.followUpQuestions.map((fq, idx) => {
+                    const currentAns = aiFollowUpResponses[fq.id] || "";
+                    return (
+                      <div
+                        key={fq.id}
+                        className="rounded-xl bg-white border border-slate-200/90 p-3 space-y-2"
+                      >
+                        <div>
+                          <p className="text-xs font-semibold text-slate-900">
+                            <span className="text-brand-700 mr-1">Q{idx + 1}.</span>
+                            {fq.question}
+                          </p>
+                          <p className="text-[11px] text-slate-500 mt-0.5">{fq.reason}</p>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {fq.options.map((opt) => {
+                            const selected = currentAns === opt;
+                            return (
+                              <button
+                                key={opt}
+                                type="button"
+                                onClick={() =>
+                                  setAiFollowUpResponses((prev) => ({
+                                    ...prev,
+                                    [fq.id]: selected ? "" : opt,
+                                  }))
+                                }
+                                className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                                  selected
+                                    ? "border-brand-700 bg-brand-700 text-white"
+                                    : "border-slate-200 bg-slate-50/80 text-slate-700 hover:border-brand-400 hover:bg-white"
+                                }`}
+                              >
+                                {selected ? "✓ " : ""}
+                                {opt}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <input
+                          value={currentAns}
+                          onChange={(e) =>
+                            setAiFollowUpResponses((prev) => ({
+                              ...prev,
+                              [fq.id]: e.target.value,
+                            }))
+                          }
+                          placeholder="或直接輸入補充回答..."
+                          className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs focus:bg-white focus:border-brand-700 focus:outline-none"
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+
+          {aiExtraction && aiExtraction.source === "rule_fallback" && aiExtraction.fallbackNotice && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50/75 px-3.5 py-2.5 text-xs text-amber-950 flex items-center gap-2">
+              <ShieldCheck className="h-4 w-4 text-amber-700 shrink-0" />
+              <span>{aiExtraction.fallbackNotice}</span>
+            </div>
+          )}
+
           {/* Part A: Syndrome-Specific Multi-Select Questions + "Other" Option */}
           <section className="rounded-2xl bg-white border border-slate-200/80 p-4 sm:p-5 shadow-hairline space-y-4">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -747,6 +1011,10 @@ export function TriageView() {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {q.options.map((opt) => {
                         const selected = pickedList.includes(opt.value);
+                        const aiPrechecked = Boolean(
+                          aiExtraction?.source === "gemini" &&
+                            aiExtraction.precheckedAnswers[q.id]?.includes(opt.value)
+                        );
                         return (
                           <button
                             key={opt.value}
@@ -758,7 +1026,14 @@ export function TriageView() {
                                 : "border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50/60"
                             }`}
                           >
-                            <span>{opt.label}</span>
+                            <span className="flex flex-wrap items-center gap-1.5">
+                              <span>{opt.label}</span>
+                              {aiPrechecked && (
+                                <span className="rounded bg-brand-100 px-1.5 py-0.5 text-[10px] font-semibold text-brand-800">
+                                  AI 預勾
+                                </span>
+                              )}
+                            </span>
                             {selected && <Check className="h-3.5 w-3.5 text-brand-700 shrink-0" />}
                           </button>
                         );
@@ -807,6 +1082,10 @@ export function TriageView() {
                         const selected = picked.includes(opt.value);
                         const isDangerOpt =
                           opt.redFlag || (opt.catOnlyRedFlag && activePet.species === "cat");
+                        const aiPrechecked = Boolean(
+                          aiExtraction?.source === "gemini" &&
+                            aiExtraction.precheckedVitals[vq.key]?.includes(opt.value)
+                        );
                         return (
                           <button
                             key={opt.value}
@@ -821,7 +1100,18 @@ export function TriageView() {
                             }`}
                           >
                             {selected && <Check className="h-3 w-3" />}
-                            {opt.label}
+                            <span>{opt.label}</span>
+                            {aiPrechecked && (
+                              <span
+                                className={`rounded px-1 py-0.5 text-[9px] font-semibold ${
+                                  selected
+                                    ? "bg-white/20 text-white"
+                                    : "bg-brand-100 text-brand-800"
+                                }`}
+                              >
+                                AI
+                              </span>
+                            )}
                           </button>
                         );
                       })}
@@ -908,7 +1198,7 @@ export function TriageView() {
       {/* STEP 3: RESULT & 30s SOAP HANDOVER */}
       {step === "result" && currentResult && (
         <div className="space-y-5 animate-fade">
-          <DisclaimerBanner label="合規提示" />
+          <DisclaimerBanner label="合規提示（看診前分流端不提供疾病診斷與推薦用藥；處方用藥僅於看診後由獸醫師開立）" />
 
           <section
             className={`rounded-2xl bg-white border border-slate-200/90 border-l-4 ${
@@ -916,14 +1206,20 @@ export function TriageView() {
             } p-5 sm:p-6 shadow-elevated space-y-4`}
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span
-                className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold ${
-                  LEVEL_META[currentResult.level].pill
-                }`}
-              >
-                <span className={`h-2 w-2 rounded-full ${LEVEL_META[currentResult.level].dot}`} />
-                {LEVEL_META[currentResult.level].label}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold ${
+                    LEVEL_META[currentResult.level].pill
+                  }`}
+                >
+                  <span className={`h-2 w-2 rounded-full ${LEVEL_META[currentResult.level].dot}`} />
+                  {LEVEL_META[currentResult.level].label}
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700">
+                  <ShieldCheck className="h-3 w-3 text-emerald-600" />
+                  規則引擎鎖定・AI 絕不降級
+                </span>
+              </div>
               <span className="inline-flex items-center gap-1.5 text-xs text-slate-500">
                 <Clock className="h-3.5 w-3.5 text-slate-400" />
                 再評估時間窗：{currentResult.reevalWindow}
@@ -1019,6 +1315,50 @@ export function TriageView() {
             </div>
 
             <div className="p-5 sm:p-6 space-y-4 text-xs">
+              {/* 00 / Gemini AI 30-Second Structured Handover Summary */}
+              <div className="rounded-xl border border-brand-200/90 bg-brand-50/40 p-4 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-800 flex items-center gap-1.5">
+                    <Sparkles className="h-3.5 w-3.5 text-brand-700" />
+                    00 / AI 30 秒結構化交接摘要（不含病名與推薦用藥）
+                  </p>
+                  {summarizingAi ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-white border border-brand-200 px-2 py-0.5 text-[10px] font-semibold text-brand-800">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      Gemini AI 整理中...
+                    </span>
+                  ) : (
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                        currentResult.aiSummarySource === "gemini"
+                          ? "bg-brand-700 text-white border-brand-700"
+                          : "bg-white text-slate-600 border-slate-200"
+                      }`}
+                    >
+                      {currentResult.aiSummarySource === "gemini"
+                        ? "Gemini AI 結構化整理"
+                        : "本機規則整理（離線備援）"}
+                    </span>
+                  )}
+                </div>
+                {currentResult.aiStructuredSummary ? (
+                  <p className="text-slate-800 leading-relaxed whitespace-pre-line text-xs sm:text-[13px]">
+                    {currentResult.aiStructuredSummary}
+                  </p>
+                ) : (
+                  <p className="text-slate-500 text-xs">
+                    正在彙整主訴、時間軸、檢核重點與授權病史...
+                  </p>
+                )}
+                {currentResult.aiPreVisitReminders && currentResult.aiPreVisitReminders.length > 0 && (
+                  <ul className="pt-1.5 border-t border-brand-200/60 space-y-1 text-[11px] text-brand-950 list-disc pl-4">
+                    {currentResult.aiPreVisitReminders.map((tip) => (
+                      <li key={tip}>{tip}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="rounded-xl bg-slate-50/80 border border-slate-200/70 p-4 space-y-1.5">
                   <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">

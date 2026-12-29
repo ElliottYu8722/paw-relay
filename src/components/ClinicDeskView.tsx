@@ -8,6 +8,8 @@ import { QrHandoffScanner } from "@/components/QrHandoffScanner";
 import {
   createDelivery,
   fetchClinics,
+  forwardDeliveryToVet,
+  listClinicVets,
   listDeliveries,
   patchDelivery,
   updateClinicStatus,
@@ -47,8 +49,12 @@ export function ClinicDeskView() {
   const inbox = useCloudPoll(Boolean(clinicId), `clinic:${clinicId}`, () =>
     listDeliveries("clinic_er", clinicId)
   );
+  const clinicVets = useCloudPoll(Boolean(clinicId), `clinic-vets:${clinicId}`, () =>
+    listClinicVets(clinicId)
+  );
   const [saving, setSaving] = useState(false);
   const [replyingId, setReplyingId] = useState<string | null>(null);
+  const [forwardingId, setForwardingId] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
 
   // ER Handoff QR / DJ1 code receiver
@@ -94,6 +100,23 @@ export function ClinicDeskView() {
       setNote(err instanceof Error ? err.message : "回覆沒有送出");
     } finally {
       setReplyingId(null);
+    }
+  };
+
+  const forwardToVet = async (deliveryId: string, vetId: string) => {
+    setForwardingId(deliveryId);
+    setNote(null);
+    try {
+      const res = await forwardDeliveryToVet(deliveryId, vetId, "急診櫃台");
+      await inbox.refresh();
+      showToast(
+        `已轉派給 ${res.vet.name}`,
+        `急診交接單已送入 ${res.vet.name}（${res.vet.doctorCode}）收件匣並自動加入病患目錄。`
+      );
+    } catch (err) {
+      setNote(err instanceof Error ? err.message : "轉派給獸醫師失敗");
+    } finally {
+      setForwardingId(null);
     }
   };
 
@@ -402,6 +425,9 @@ export function ClinicDeskView() {
               audience="clinic"
               onReply={(id, clinicReply) => void reply(id, clinicReply)}
               replyingId={replyingId}
+              clinicVets={clinicVets.data || []}
+              onForwardToVet={(deliveryId, vetId) => void forwardToVet(deliveryId, vetId)}
+              forwardingId={forwardingId}
             />
           </section>
         </div>

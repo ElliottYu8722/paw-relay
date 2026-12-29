@@ -499,3 +499,88 @@ test("worker media endpoints upload and stream binary DICOM/video via R2 binding
   const bytes = new Uint8Array(await down.arrayBuffer());
   assert.deepEqual(Array.from(bytes), [1, 2, 3, 4, 5]);
 });
+
+test("clinic ER desk can list clinic vets and 1-click forward ER handover to a duty vet", async () => {
+  const store = storeAt();
+
+  const vetsRes = await handleCloud(
+    new Request("http://127.0.0.1/api/cloud/clinics/clinic-ty-24h/vets"),
+    store,
+    NOW
+  );
+  assert.equal(vetsRes.status, 200);
+  const vetsBody = (await vetsRes.json()) as { vets: { id: string; name: string; doctorCode: string }[] };
+  assert.equal(vetsBody.vets.length, 2);
+  assert.ok(vetsBody.vets.some((v) => v.id === "vet-lee" && v.doctorCode === "DR-7K3P"));
+  assert.ok(vetsBody.vets.some((v) => v.id === "vet-yu" && v.doctorCode === "DR-9M2Q"));
+
+  const created = await handleCloud(
+    new Request("http://127.0.0.1/api/cloud/deliveries", {
+      method: "POST",
+      body: JSON.stringify({
+        petId: "pet-er-new-01",
+        petName: "球球",
+        ownerName: "張小姐",
+        kind: "er_handover",
+        targetType: "clinic_er",
+        targetId: "clinic-ty-24h",
+        senderRole: "owner",
+        senderName: "張小姐",
+        urgencyLevel: "red",
+        etaMinutes: 15,
+        payload: {
+          summary: "紅燈・張口呼吸且腹部用力起伏",
+          species: "cat",
+          breed: "英國短毛貓",
+          friendCode: "PAW-BAL001",
+        },
+      }),
+    }),
+    store,
+    NOW
+  );
+  assert.equal(created.status, 200);
+  const erDelivery = ((await created.json()) as { delivery: Delivery }).delivery;
+
+  const forwardRes = await handleCloud(
+    new Request(`http://127.0.0.1/api/cloud/deliveries/${erDelivery.id}/forward`, {
+      method: "POST",
+      body: JSON.stringify({ vetId: "vet-yu", forwardedBy: "夜班急診櫃台" }),
+    }),
+    store,
+    NOW + 30_000
+  );
+  assert.equal(forwardRes.status, 200);
+  const forwarded = (await forwardRes.json()) as {
+    sourceDelivery: Delivery;
+    vetDelivery: Delivery;
+    vet: { id: string; name: string; doctorCode: string };
+  };
+
+  // Original clinic delivery auto-accepts and records who took over
+  assert.equal(forwarded.sourceDelivery.clinicReply, "accepted");
+  assert.equal(
+    (forwarded.sourceDelivery.payload as { forwardedToVetName?: string }).forwardedToVetName,
+    "余仁雋醫師"
+  );
+  assert.equal(
+    (forwarded.sourceDelivery.payload as { forwardedToDoctorCode?: string }).forwardedToDoctorCode,
+    "DR-9M2Q"
+  );
+
+  // Target vet receives the unread ER handover with full urgency & ETA preserved
+  assert.equal(forwarded.vetDelivery.targetType, "vet");
+  assert.equal(forwarded.vetDelivery.targetId, "vet-yu");
+  assert.equal(forwarded.vetDelivery.urgencyLevel, "red");
+  assert.equal(forwarded.vetDelivery.etaMinutes, 15);
+  assert.equal(forwarded.vetDelivery.readAt, null);
+
+  const vetInbox = await store.listDeliveries("vet", "vet-yu");
+  assert.ok(vetInbox.some((d) => d.id === forwarded.vetDelivery.id && d.petName === "球球"));
+
+  // Patient is automatically linked to the assigned duty vet's directory (and isolated from other vets!)
+  const yuPatients = await store.listPatients("vet-yu");
+  const leePatients = await store.listPatients("vet-lee");
+  assert.ok(yuPatients.some((p) => p.petId === "pet-er-new-01" && p.friendCode === "PAW-BAL001"));
+  assert.equal(leePatients.some((p) => p.petId === "pet-er-new-01"), false);
+});

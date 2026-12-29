@@ -9,6 +9,7 @@ import {
   encodePortableImagingPackage,
   hasImagingOnDate,
   IMAGING_MODALITIES,
+  inferImagingModalityFromFile,
   sanitizeImagingReportsForSyncPacket,
 } from "./imagingReport.ts";
 import { decodeVetSyncPacket, encodeVetSyncPacket } from "./syncPacket.ts";
@@ -197,4 +198,45 @@ test("Vet -> Owner PAWSYNC1.* packet and PortableImagingPackage round-trip title
   assert.equal(parsedPkg.reports[0].photos[0].title, "胸腔左側躺");
   assert.equal(parsedPkg.reports[0].photos[0].annotation, "bronchiointerstitial pattern +++");
   assert.equal(parsedPkg.reports[0].photos[0].imageDataUrl, demoSvg);
+});
+
+test("inferImagingModalityFromFile auto-detects ultrasound, CT, MRI, X-ray, and appearance files", () => {
+  // Exact demo ultrasound filename must resolve to 超音波 instead of default X光
+  assert.deepEqual(
+    inferImagingModalityFromFile("feline_thoracic_ultrasound.png", "image/png", "X光"),
+    { modality: "超音波", autoDetected: true, reason: "依檔名自動辨識為超音波" }
+  );
+  assert.equal(
+    inferImagingModalityFromFile("胸腔超音波檢查_01.jpg", "image/jpeg", "X光").modality,
+    "超音波"
+  );
+  assert.equal(
+    inferImagingModalityFromFile("TFAST_cardiac_echo.png", "image/png", "X光").modality,
+    "超音波"
+  );
+  assert.equal(
+    inferImagingModalityFromFile("clip_001.mp4", "video/mp4", "X光").modality,
+    "超音波"
+  );
+  assert.equal(
+    inferImagingModalityFromFile("brain_MRI_T2W.png", "image/png", "X光").modality,
+    "MRI"
+  );
+  assert.equal(
+    inferImagingModalityFromFile("thorax_CT_axial.jpg", "image/jpeg", "X光").modality,
+    "CT"
+  );
+  // Word "cat" must NOT falsely match "ct"
+  assert.deepEqual(
+    inferImagingModalityFromFile("cat_IMG_2026.jpg", "image/jpeg", "X光"),
+    { modality: "X光", autoDetected: false }
+  );
+  assert.equal(
+    inferImagingModalityFromFile("cornea_wound_OD.jpg", "image/jpeg", "X光").modality,
+    "外觀"
+  );
+  assert.equal(
+    inferImagingModalityFromFile("lateral_chest_xray.jpg", "image/jpeg", "超音波").modality,
+    "X光"
+  );
 });

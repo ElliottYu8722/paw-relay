@@ -134,7 +134,7 @@ const NORMAL_UNCERTAIN_INNER_RE = /(?:有沒有|有無|是否|是不是|正不�
 
 /** Double negation (including degree modifiers like "沒有完全不" / "不是完全沒") -> affirmative (keep warning). */
 const DOUBLE_NEG_PREFIX_RE = new RegExp(
-  `${DOUBLE_NEG_CHUNK}(?:有|在|一直|出現|明顯|特別|很|太|看到|看見)?$`
+  `${DOUBLE_NEG_CHUNK}(?:有|在|一直|出現|明顯|特別|很|太|看到|看見|吃過|吃到|吃了|吃|吞過|吞到|吞了|吞|咬過|咬到|咬|舔過|舔到|舔|服用|誤食|误食|接觸|接触|從|从)?$`
 );
 
 /**
@@ -146,7 +146,7 @@ const AMBIGUOUS_NEG_PREFIX_RE =
 
 /** Clear, direct single negation immediately preceding a matched abnormal token within the same clause. */
 const SINGLE_NEG_PREFIX_RE =
-  /(?:沒有|沒|無|並無|未|未見|並未|不|不會|不是|並非|不算|無明顯)(?:有|在|一直|出現|明顯|特別|很|太|什麼|任何|看到|看見|發現)?$/;
+  /(?:沒有|沒|無|並無|未|未見|並未|不|不會|不是|並非|不算|無明顯)(?:有|在|一直|出現|明顯|特別|很|太|什麼|任何|看到|看見|發現|吃過|吃到|吃了|吃|吞過|吞到|吞了|吞|咬過|咬到|咬|舔過|舔到|舔|服用過|服用|誤食過|誤食|误食|接觸過|接觸|接触|碰過|碰到|從|从)?$/;
 
 /** Negator immediately preceding a normal-option phrase (e.g. "不是" / "沒有完全" before "沒有喘" / "不喘"). */
 const NORMAL_CANCEL_PREFIX_RE =
@@ -259,13 +259,13 @@ const PRECHECK_EVIDENCE_RULES: Record<string, EvidenceRule> = {
   "超過 24 小時": abnormalRule(/前天|兩天|三天|幾天|超過\s*24\s*小時|超過一天|\d+\s*天/),
 
   // === trauma ===
-  "車禍高能量撞擊": abnormalRule(/車禍|被車撞|擦撞|汽機車|汽車|機車|撞到車/),
+  "車禍高能量撞擊": abnormalRule(/車禍|车祸|被車撞|被车撞|擦撞|汽機車|汽机车|汽車|汽车|機車|机车|撞到車|撞到车/),
   "高處墜樓或重物壓傷": abnormalRule(
     new RegExp(
-      `(?:從${SAFE_GAP_4})?(?:高處|陽台|樓上|窗戶|窗台|頂樓|屋頂|高樓|高台|樓梯|貓跳台|空中|半空|\\d+樓|[二三四五六七八九十兩]樓)${SAFE_GAP_4}(?:掉下|摔下|跌下|跌落|摔落|墜落|掉|摔|跌|墜)|墜樓|墜落|掉下樓|摔下樓|跌下樓|重物|壓傷|砸到`
+      `(?:[從从]${SAFE_GAP_4})?(?:高處|高处|陽台|阳台|樓上|楼上|窗戶|窗户|窗台|窗邊|窗边|頂樓|顶楼|屋頂|屋顶|高樓|高楼|高台|樓梯|楼梯|貓跳台|猫跳台|櫃子|柜子|桌子|空中|半空|\\d+[樓楼]|[二三四五六七八九十兩两][樓楼])${SAFE_GAP_4}(?:掉下|摔下|跌下|跌落|摔落|墜落|坠落|掉|摔|跌|墜|坠)|墜樓|坠楼|墜落|坠落|掉下[樓楼]|摔下[樓楼]|跌下[樓楼]|重物|壓傷|压伤|砸到`
     )
   ),
-  "胸腹／頸部咬傷": abnormalRule(/咬傷|被狗咬|被咬/),
+  "胸腹／頸部咬傷": abnormalRule(/咬傷|咬伤|被狗咬|被貓咬|被猫咬|被咬/),
   "肢體外傷或疑似骨折": abnormalRule(
     new RegExp(`骨折|脫臼|跛|腿傷|腳傷|後腿${SAFE_GAP_3}傷|外傷`)
   ),
@@ -355,21 +355,32 @@ const PRECHECK_EVIDENCE_RULES: Record<string, EvidenceRule> = {
   "疑似接觸抗凝血物或尖銳異物": abnormalRule(/老鼠藥|異物|骨頭|針|玻璃/),
 
   // === foreign_body ===
-  "尖銳異物": abnormalRule(/玻璃|針|骨頭|魚刺|尖銳/),
-  "線狀異物": abnormalRule(/毛線|縫衣線|細線|線頭|線狀|髮圈|橡皮筋|塑膠繩|繩子/),
-  "電池／磁鐵／腐蝕性異物": abnormalRule(/電池|磁鐵|硬幣|化學/),
-  "一般固體異物": abnormalRule(/布塊|襪子|玩具|塑膠|果核|異物/),
-  "明顯卡喉／無法吞嚥": abnormalRule(/卡喉|噎到|抓嘴|乾嘔|流口水|無法吞嚥/),
+  "尖銳異物": abnormalRule(
+    new RegExp(
+      `玻璃|縫衣針|缝衣针|縫針|缝针|大頭針|大头针|別針|别针|迴紋針|回形针|釘書針|订书针|針頭|针头|(?:吞|吃|誤食|误食|誤吞|误吞|卡|刺)${SAFE_GAP_4}[針针]|骨頭|骨头|魚刺|鱼刺|尖銳|尖锐`
+    )
+  ),
+  "線狀異物": abnormalRule(
+    new RegExp(
+      `釣魚線|钓鱼线|魚線|鱼线|牙線|牙线|耳機線|耳机线|充電線|充电线|數據線|数据线|傳輸線|传输线|電線|电线|電源線|电源线|延長線|延长线|網路線|网线|毛線|毛线|縫衣線|缝衣线|縫線|缝线|棉線|棉线|尼龍線|尼龙线|絲線|丝线|細線|细线|麻線|麻线|塑膠線|塑料线|線頭|线头|線團|线团|線球|线球|線狀|线状|髮圈|发圈|髮帶|发带|橡皮筋|皮筋|塑膠繩|塑料绳|繩子|绳子|繩索|绳索|麻繩|麻绳|棉繩|棉绳|拉繩|拉绳|鞋帶|鞋带|緞帶|缎带|彩帶|彩带|絲帶|丝带|打包帶|打包带|(?:吞|吃|誤食|误食|誤吞|误吞|咬|啃|拉出|卡|纏|缠)${SAFE_GAP_6}[線线]|[線线]${SAFE_GAP_4}(?:吞|吃進|吃进|卡|拉不出|露在|掛在|挂在)`
+    )
+  ),
+  "電池／磁鐵／腐蝕性異物": abnormalRule(/電池|电池|磁鐵|磁铁|硬幣|硬币|化學|化学/),
+  "一般固體異物": abnormalRule(/布塊|布块|襪子|袜子|玩具|塑膠|塑料|果核|異物|异物/),
+  "明顯卡喉／無法吞嚥": abnormalRule(/卡喉|噎到|抓嘴|乾嘔|干呕|流口水|無法吞嚥|无法吞咽/),
   "偶爾嘔吐無卡喉": abnormalRule(/偶爾.{0,2}吐|吐了一/),
   "暫無明顯外顯症狀": normalRule(/沒什麼症狀|外觀正常|目前正常/),
 
   // === toxin ===
-  "極高毒性物質暴露": abnormalRule(/百合|防凍液|老鼠藥|殺蟲劑|農藥/),
+  "極高毒性物質暴露": abnormalRule(/百合|防凍液|防冻液|老鼠藥|老鼠药|殺蟲劑|杀虫剂|農藥|农药/),
   "人類藥物暴露": abnormalRule(
-    new RegExp(`人類${SAFE_GAP_3}藥|人藥|感冒藥|安眠藥|普拿疼|(?:誤食|偷吃|吞)${SAFE_GAP_4}藥`)
+    new RegExp(
+      `人類${SAFE_GAP_4}[藥药]|人(?:吃|用|類|类)(?:的)?[^，。！？、；沒無未不]{0,6}[藥药]|人[藥药]|止痛[藥药]|退[燒烧][藥药]|感冒[藥药]|安眠[藥药]|[鎮镇]定[藥药]|抗[憂优][鬱郁][藥药]|普拿疼|布洛芬|阿斯匹[靈灵]|阿司匹林|乙[醯酰]胺酚|[對对]乙[醯酰]氨基酚|ibuprofen|acetaminophen|paracetamol|tylenol|advil|naproxen|aspirin|(?:誤食|误食|誤吃|误吃|誤服|误服|偷吃|偷吞|誤吞|误吞|不小心(?:吃|吞)|[亂乱]吃|咬破|多吃|[過过]量)[^，。！？、；沒無未不]{0,10}[藥药]`,
+      "i"
+    )
   ),
-  "高風險食物暴露": abnormalRule(/巧克力|葡萄|木糖醇|洋蔥|大蒜|咖啡/),
-  "毒蛇／蟾蜍／毒蟲暴露": abnormalRule(/毒蛇|蛇咬|蟾蜍|毒蜂|虎頭蜂/),
+  "高風險食物暴露": abnormalRule(/巧克力|葡萄|木糖醇|洋蔥|洋葱|大蒜|咖啡/),
+  "毒蛇／蟾蜍／毒蟲暴露": abnormalRule(/毒蛇|蛇咬|蟾蜍|毒蜂|虎頭蜂|虎头蜂|毒蟲|毒虫/),
   "不明物質暴露": abnormalRule(/不明物質|不知道吃/),
   "暴露後 2 小時內": abnormalRule(
     /剛剛|剛才|幾分鐘|半小時|三十分鐘|30\s*分鐘|1\s*小時|2\s*小時內|一小時|兩小時內/
@@ -483,6 +494,75 @@ function pruneConflictingNormalOptions(values: string[]): string[] {
   return values.filter((v) => PRECHECK_EVIDENCE_RULES[v]?.polarity !== "normal");
 }
 
+const HEIGHT_LOCATION_RE =
+  /高處|高处|陽台|阳台|樓上|楼上|窗戶|窗户|窗台|窗邊|窗边|頂樓|顶楼|屋頂|屋顶|高樓|高楼|高台|樓梯|楼梯|貓跳台|猫跳台|櫃子|柜子|桌子|空中|半空|\d+[樓楼]|[二三四五六七八九十兩两][樓楼]/;
+const FALL_ACTION_RE =
+  /掉下來|掉下来|掉下去|摔下來|摔下来|摔下去|跌下來|跌下来|跌下去|跌落|摔落|墜落|坠落/g;
+const SHEDDING_SUBJECT_BEFORE_FALL_RE =
+  /(?:毛|毛髮|毛发|牙齒|牙齿|乳牙|指甲|爪子|皮屑|結痂|结痂)[^，。！？、；]{0,4}$/;
+const VET_PRESCRIBED_NORMAL_USE_RE =
+  /(?:獸醫開的|兽医开的|醫師開的|医师开的|醫生開的|医生开的|醫院開的|医院开的|診所開的|诊所开的|處方|处方|照醫囑|照医嘱|按醫囑|按医嘱|依醫囑|依医嘱|正常服用|按時吃|按时吃|按時服|按时服)/;
+const DRUG_EXPOSURE_OVERRIDE_RE =
+  /(?:誤食|误食|誤吃|误吃|偷吃|偷吞|誤吞|误吞|亂吃|乱吃|咬破|多吃|過量|过量|人類|人类|人吃|人用|人藥|人药)/;
+
+const HEIGHT_NEG_PREFIX_RE =
+  /(?:沒有|沒|無|並無|未|並未|不是|並非|不會)(?:在|從|从|爬到|跑到|站到|跳到|待在)?$/;
+
+function hasCrossClauseHeightFallEvidence(complaintText: string): boolean {
+  const clauses = complaintText
+    .split(CLAUSE_SPLIT_RE)
+    .map((c) => c.trim())
+    .filter(Boolean);
+  if (clauses.length < 2) return false;
+  const heightClauses: number[] = [];
+  const fallClauses: number[] = [];
+  for (let i = 0; i < clauses.length; i += 1) {
+    const clause = clauses[i];
+    const heightMatch = HEIGHT_LOCATION_RE.exec(clause);
+    if (heightMatch) {
+      const hPrefix = clause.slice(Math.max(0, heightMatch.index - 10), heightMatch.index);
+      const heightNegated =
+        isAbnormalMatchNegated(clause, heightMatch.index) ||
+        (!DOUBLE_NEG_PREFIX_RE.test(hPrefix) && HEIGHT_NEG_PREFIX_RE.test(hPrefix));
+      if (!heightNegated) heightClauses.push(i);
+    }
+    FALL_ACTION_RE.lastIndex = 0;
+    let fallMatch: RegExpExecArray | null;
+    while ((fallMatch = FALL_ACTION_RE.exec(clause)) !== null) {
+      if (isAbnormalMatchNegated(clause, fallMatch.index)) continue;
+      if (SHEDDING_SUBJECT_BEFORE_FALL_RE.test(clause.slice(0, fallMatch.index))) continue;
+      fallClauses.push(i);
+      break;
+    }
+  }
+  return heightClauses.some((hi) => fallClauses.some((fi) => fi !== hi));
+}
+
+function hasHumanDrugExposureEvidence(rule: EvidenceRule, complaintText: string): boolean {
+  const clauses = complaintText
+    .split(CLAUSE_SPLIT_RE)
+    .map((c) => c.trim())
+    .filter(Boolean);
+  const baseFlags = rule.pattern.flags.replace(/g/g, "");
+  const globalRe = new RegExp(rule.pattern.source, `${baseFlags}g`);
+  for (const clause of clauses) {
+    // Allow normal vet-prescribed dosing unless overdose / accidental / human drug cues exist
+    if (VET_PRESCRIBED_NORMAL_USE_RE.test(clause) && !DRUG_EXPOSURE_OVERRIDE_RE.test(clause)) {
+      continue;
+    }
+    globalRe.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = globalRe.exec(clause)) !== null) {
+      if (match[0].length === 0) {
+        globalRe.lastIndex += 1;
+        continue;
+      }
+      if (!isAbnormalMatchNegated(clause, match.index)) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Verifies that a candidate AI pre-check option value is explicitly grounded in the
  * owner's original `complaintText`. Options without a matching evidence rule are
@@ -490,8 +570,15 @@ function pruneConflictingNormalOptions(values: string[]): string[] {
  */
 export function hasComplaintEvidence(optionValue: string, complaintText: string): boolean {
   const rule = PRECHECK_EVIDENCE_RULES[optionValue];
-  if (!rule) return false;
-  return matchesEvidenceWithNegation(rule, complaintText);
+  if (!rule || !complaintText || !complaintText.trim()) return false;
+  if (optionValue === "人類藥物暴露") {
+    return hasHumanDrugExposureEvidence(rule, complaintText);
+  }
+  if (matchesEvidenceWithNegation(rule, complaintText)) return true;
+  if (optionValue === "高處墜樓或重物壓傷") {
+    return hasCrossClauseHeightFallEvidence(complaintText);
+  }
+  return false;
 }
 
 interface RuleCriticalAnswerSpec {
@@ -529,8 +616,8 @@ const RULE_CRITICAL_ANSWER_SPECS: RuleCriticalAnswerSpec[] = [
   { category: "hematemesis_bleeding", questionId: "bleedSource", value: "嘔吐物呈咖啡渣樣" },
   { category: "hematemesis_bleeding", questionId: "bleedVolume", value: "大量或持續性出血" },
   { category: "foreign_body", questionId: "fbType", value: "尖銳異物", requireRuleCategory: true },
-  { category: "foreign_body", questionId: "fbType", value: "線狀異物", requireRuleCategory: true },
-  { category: "foreign_body", questionId: "fbType", value: "電池／磁鐵／腐蝕性異物", requireRuleCategory: true },
+  { category: "foreign_body", questionId: "fbType", value: "線狀異物" },
+  { category: "foreign_body", questionId: "fbType", value: "電池／磁鐵／腐蝕性異物" },
   { category: "foreign_body", questionId: "fbSwallow", value: "明顯卡喉／無法吞嚥", requireRuleCategory: true },
   { category: "toxin", questionId: "toxinClass", value: "極高毒性物質暴露" },
   { category: "toxin", questionId: "toxinClass", value: "人類藥物暴露" },

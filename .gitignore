@@ -25,8 +25,11 @@ next-env.d.ts
 
 # Copyrighted textbooks & raw private datasets (NEVER commit)
 *.pdf
+*.dcm
 /textbooks/
 /教科書/
+/血檢檔案/
+/超音波和X光/
 
 # Mobile native builds
 /android/app/build/

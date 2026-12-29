@@ -270,3 +270,45 @@ ALT 93 U/L
   // Normal integer analytes (ALT 93 inside 10-125) are NOT flagged
   assert.equal(suspects["ALT"], undefined);
 });
+
+test("parseLabTextToIdexxMetrics captures plain K (no +), Pancreatic Lipase (PL) distinct from LIPA, Coag Dx cit-PT/cit-aPTT, and flagged/less-than values", () => {
+  const realWorldIdexx = `
+RBC   * 17.16 M/μL   6.54 - 12.20   高
+HCT   * 74.7 %   30.3 - 52.3   高
+ALKP   < 10 U/L   14 - 111   低
+Na   167 mmol/L   150 - 165   高
+K   3.2 mmol/L   3.5 - 5.8   低
+Cl   118 mmol/L   112 - 129
+Pancreatic Lipase   6.7 U/L   0.0 - 4.4   高   30.9 U/L
+cit-PT   14.0 seconds   15.0 - 22.0   低
+cit-aPTT   114.0 seconds   65.0 - 119.0
+`;
+  const parsed = parseLabTextToIdexxMetrics(realWorldIdexx, "cat");
+  const byCode = new Map(parsed.map((m) => [m.code, m]));
+
+  assert.equal(byCode.get("RBC")?.value, 17.16);
+  assert.equal(byCode.get("HCT")?.value, 74.7);
+  assert.equal(byCode.get("ALKP")?.value, 10);
+  assert.equal(byCode.get("NA")?.value, 167);
+  assert.equal(byCode.get("K")?.value, 3.2);
+  assert.equal(byCode.get("K")?.refLow, 3.5);
+  assert.equal(byCode.get("K")?.refHigh, 5.8);
+  assert.equal(byCode.get("CL")?.value, 118);
+  // Pancreatic Lipase MUST route to PL (0.0-4.4) and NEVER collide with traditional LIPA (100-1400)!
+  assert.equal(byCode.get("PL")?.value, 6.7);
+  assert.equal(byCode.get("PL")?.refLow, 0);
+  assert.equal(byCode.get("PL")?.refHigh, 4.4);
+  assert.equal(byCode.get("LIPA"), undefined);
+  // Coagulation panel (Coag Dx)
+  assert.equal(byCode.get("PT")?.value, 14.0);
+  assert.equal(byCode.get("PT")?.refLow, 15.0);
+  assert.equal(byCode.get("PT")?.refHigh, 22.0);
+  assert.equal(byCode.get("APTT")?.value, 114.0);
+  assert.equal(byCode.get("APTT")?.refLow, 65.0);
+  assert.equal(byCode.get("APTT")?.refHigh, 119.0);
+
+  // K/μL must NEVER trigger Potassium K
+  const noFakeK = parseLabTextToIdexxMetrics("WBC 12.68 K/μL 5.05 - 16.76", "dog");
+  assert.equal(noFakeK.find((m) => m.code === "K"), undefined);
+  assert.equal(noFakeK.find((m) => m.code === "WBC")?.value, 12.68);
+});

@@ -35,12 +35,12 @@ import {
 } from "@/components/PacsImageModal";
 import { NoPetOnboarding } from "@/components/NoPetOnboarding";
 import { StoredImage } from "@/components/StoredImage";
+import { assetPath } from "@/lib/assets";
 import { uploadCloudMedia } from "@/lib/cloud/client";
 import { isDicomFile, parseDicomBuffer } from "@/lib/dicom";
 import { saveBlobToDb, saveImageToDb, useStoredBlobUrl } from "@/lib/imageDb";
 import { compressImageFile } from "@/lib/imageUtils";
 import {
-  buildClinicalDemoImagingSvg,
   buildImagingDateFolders,
   hasImagingOnDate,
   IMAGING_MODALITIES,
@@ -397,9 +397,9 @@ export function ImagingReportsView({
     const sampleCard: DraftPhotoCard = {
       id: `img-ph-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       modality: "X光",
-      photoRef: buildClinicalDemoImagingSvg("thorax_xray"),
+      photoRef: assetPath("/samples/imaging/thorax_xray_left.jpg"),
       title: "胸腔左側躺",
-      annotation: "bronchiointerstitial pattern +++",
+      annotation: "胸腔 DR 數位放射線影像（支援窗寬窗位調光與量測）",
     };
     setBuilderDate(today);
     setDefaultModality("X光");

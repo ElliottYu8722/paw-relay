@@ -144,14 +144,15 @@ export function PacsViewport({
   });
   const lastTapRef = useRef<number>(0);
 
-  // Measure viewport dimensions reliably
+  // Measure viewport dimensions reliably (clientWidth/clientHeight stay accurate even under CSS zoom)
   useEffect(() => {
     const el = stageRef.current;
     if (!el) return;
     const measure = () => {
-      const rect = el.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) {
-        setStageSize({ width: rect.width, height: rect.height });
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      if (w > 0 && h > 0) {
+        setStageSize({ width: w, height: h });
       }
     };
     measure();
@@ -479,7 +480,7 @@ export function PacsViewport({
             }) scaleY(${flipV ? -1 : 1})`,
             transformOrigin: "center center",
           }}
-          className="relative flex items-center justify-center will-change-transform pointer-events-none"
+          className="relative shrink-0 flex items-center justify-center will-change-transform pointer-events-none"
         >
           {children}
         </div>

@@ -156,13 +156,23 @@ export const SPECIES_LAB_PANEL: LabMetricSpec[] = [
     plausibleRange: [10, 10000],
   },
   {
+    code: "PL",
+    name: "胰臟脂肪酶 Pancreatic Lipase",
+    category: "肝膽與胰臟",
+    unit: "U/L",
+    catRef: [0.0, 4.4],
+    dogRef: [0, 200],
+    ocrAliases: /(?<![A-Z])(PANCREATIC\s*LIPASE|SPEC\s*[CF]PL|[CF]PL|胰臟?脂肪酶)(?![A-Z])/i,
+    plausibleRange: [0, 2000],
+  },
+  {
     code: "LIPA",
     name: "脂肪酶 Lipase",
     category: "肝膽與胰臟",
     unit: "U/L",
     catRef: [100, 1400],
     dogRef: [200, 1800],
-    ocrAliases: /(?<![A-Z])(LIPASE|LIPA|脂肪酶)(?![A-Z])/i,
+    ocrAliases: /(?<!PANCREATIC\s)(?<![A-Z])(LIPASE|LIPA|(?<!胰臟?)(?<!胰)脂肪酶)(?![A-Z])/i,
     plausibleRange: [5, 10000],
   },
 
@@ -286,7 +296,7 @@ export const SPECIES_LAB_PANEL: LabMetricSpec[] = [
     unit: "mmol/L",
     catRef: [3.5, 5.8],
     dogRef: [3.5, 5.8],
-    ocrAliases: /(?<![A-Z/])(POTASSIUM|K\s*\+|血鉀)(?![A-Z/])/i,
+    ocrAliases: /(?<![A-Z/])(POTASSIUM|K\s*\+|K(?=\s+(?:[<>+*]?\s*\d|mmol|mEq))|血鉀)(?![A-Z/])/i,
     plausibleRange: [1.5, 12],
   },
   {
@@ -584,7 +594,27 @@ export const SPECIES_LAB_PANEL: LabMetricSpec[] = [
     plausibleRange: [0.01, 3.0],
   },
 
-  // === 藥物濃度與其他 ===
+  // === 藥物濃度與其他（含凝血功能 Coag Dx） ===
+  {
+    code: "PT",
+    name: "凝血酶原時間 PT (cit-PT)",
+    category: "藥物濃度與其他",
+    unit: "sec",
+    catRef: [15.0, 22.0],
+    dogRef: [11.0, 17.0],
+    ocrAliases: /(?<![A-Z])(CIT[- ]?PT|PT(?=\s+(?:[<>+*]?\s*\d|sec)))(?![A-Z])/i,
+    plausibleRange: [3, 120],
+  },
+  {
+    code: "APTT",
+    name: "部分凝血活酶時間 aPTT (cit-aPTT)",
+    category: "藥物濃度與其他",
+    unit: "sec",
+    catRef: [65.0, 119.0],
+    dogRef: [72.0, 102.0],
+    ocrAliases: /(?<![A-Z])(CIT[- ]?APTT|APTT|PTT)(?![A-Z])/i,
+    plausibleRange: [10, 300],
+  },
   {
     code: "PB",
     name: "抗癲癇藥物血中濃度 (Phenobarbital)",
@@ -690,6 +720,9 @@ const DECIMAL_SENSITIVE_CODES = new Set([
   "T4",
   "CORTISOL",
   "LACT",
+  "PL",
+  "PT",
+  "APTT",
 ]);
 
 /**
@@ -766,7 +799,7 @@ export function extractLabTitleFromText(rawText: string): string | undefined {
     .map((l) => l.trim())
     .filter(Boolean);
   const clinic = lines.find((l) => /動物醫院|獸醫院|動物診所/.test(l) && l.length <= 28);
-  const hasIdexx = /IDEXX|ProCyte|Catalyst/i.test(rawText);
+  const hasIdexx = /IDEXX|ProCyte|Catalyst|Coag\s*Dx|SNAP\s*Pro/i.test(rawText);
   if (clinic && hasIdexx) return `${clinic}・IDEXX 血檢`;
   if (clinic) return `${clinic} 血檢報告`;
   if (hasIdexx) return "IDEXX ProCyte / Catalyst 血檢報告";
@@ -1360,6 +1393,11 @@ const GEMINI_VISION_CODE_MAP: Record<string, string> = {
   "TOTAL BILIRUBIN": "TBIL",
   CHOLESTEROL: "CHOL",
   AMYLASE: "AMYL",
+  "PANCREATIC LIPASE": "PL",
+  CPL: "PL",
+  FPL: "PL",
+  "SPEC CPL": "PL",
+  "SPEC FPL": "PL",
   LIPASE: "LIPA",
   FRUCTOSAMINE: "FRUC",
   TT4: "T4",
@@ -1385,6 +1423,9 @@ const GEMINI_VISION_CODE_MAP: Record<string, string> = {
   EOSINO: "%EOS",
   "URIC ACID": "URIC",
   LACTATE: "LACT",
+  "CIT-PT": "PT",
+  "CIT-APTT": "APTT",
+  PTT: "APTT",
 };
 
 /** Normalize structured JSON returned by Gemini Vision into validated BloodMetricValue rows. */
@@ -1467,8 +1508,8 @@ const GEMINI_LAB_VISION_PROMPT = `你是專業獸醫臨床血檢單辨識引擎�
 
 代碼對照規則（請務必對應到以下標準代碼）：
 - CBC：RBC, HCT（含 Haemat/PCV）, HGB（含 Hb）, MCV, MCH, MCHC, RDW, %RETIC, RETIC, RETIC-HGB, WBC（若單位是 /uL 例如 12650 /uL，請換算成 K/uL 輸出 12.65）, %NEU（含 Seg %）, %LYM（含 Lympho %）, %MONO（含 Mono %）, %EOS（含 Eosino %）, %BASO（含 Baso %）, NEU, LYM, MONO, EOS, BASO, PLT（含 Platlets/Platelets，單位 10^3/uL 直接輸出原數字如 382）, MPV, PDW, PCT
-- 生化／腎臟／肝膽／內分泌／電解質：SDMA, CREA（含 Creatinine）, BUN, PHOS（含 Phosphorous/Phosphorus）, ALT（含 ALT(SGPT)）, AST（含 AST(SGOT)）, ALKP（含 ALP）, GGT, TBIL（含 Bili. t）, CHOL, TRIG, AMYL, LIPA, GLU（含 Glucose）, FRUC, T4（含 TT4）, CORTISOL（含手寫 Cortisol）, LACT, TP, ALB（含 Albumin）, GLOB, CA（含 Ca.）, ICA（Ionized Ca）, NA（Na+）, K（K+）, CL（Cl-）, MG, CK, URIC, PB
-- 嚴禁把 BUN/CREA 或 ALB/GLOB 比值誤當成 BUN/ALB；嚴禁把單位裡的 10^6 或 10^3 當成數值；不要下診斷或寫病名。`;
+- 生化／腎臟／肝膽／胰臟／內分泌／電解質／凝血：SDMA, CREA（含 Creatinine）, BUN, PHOS（含 Phosphorous/Phosphorus）, ALT（含 ALT(SGPT)）, AST（含 AST(SGOT)）, ALKP（含 ALP）, GGT, TBIL（含 Bili. t）, CHOL, TRIG, AMYL, PL（專指 Pancreatic Lipase／cPL／fPL，切勿與傳統 LIPA 混淆）, LIPA（一般 Lipase）, GLU（含 Glucose）, FRUC, T4（含 TT4）, CORTISOL（含手寫 Cortisol）, LACT, TP, ALB（含 Albumin）, GLOB, CA（含 Ca.）, ICA（Ionized Ca）, NA（含 Na/Na+）, K（含 K/K+）, CL（含 Cl/Cl-）, MG, CK, URIC, PT（含 cit-PT）, APTT（含 cit-aPTT）, PB
+- 若報告有多欄歷史紀錄，只擷取最左側「本次檢驗結果」；遇到 * 或 < / > 記號仍須輸出該數字；嚴禁把 BUN/CREA、ALB/GLOB、NA/K 比值誤當成單項指標；嚴禁把單位裡的 10^6 或 10^3 當成數值；不要下診斷或寫病名。`;
 
 /** Try Gemini Vision multimodal blood lab recognition (returns null cleanly when offline/unconfigured). */
 async function tryGeminiVisionLabOcr(
@@ -1761,41 +1802,83 @@ export async function extractPdfLabReport(
 export function buildSampleIdexxPdfText(species: Species, petName = "毛孩"): string {
   if (species === "cat") {
     return [
-      `IDEXX VetConnect PLUS / Catalyst One & ProCyte Dx Laboratory Report`,
-      `Patient: ${petName} (Feline)   Date: 2026-12-13`,
-      `GLU      184    71 - 159 mg/dL    HIGH`,
-      `SDMA     16     0 - 14 ug/dL      HIGH`,
-      `CREA     2.6    0.8 - 2.4 mg/dL   HIGH`,
-      `BUN      38     16 - 36 mg/dL     HIGH`,
-      `PHOS     5.2    3.1 - 7.5 mg/dL`,
-      `TP       7.4    5.7 - 8.9 g/dL`,
-      `ALB      3.1    2.3 - 3.9 g/dL`,
-      `GLOB     4.3    2.8 - 5.1 g/dL`,
-      `ALT      78     12 - 130 U/L`,
-      `ALKP     52     14 - 111 U/L`,
-      `TBIL     0.3    0.0 - 0.9 mg/dL`,
-      `NA       156    150 - 165 mmol/L`,
-      `K+       4.1    3.5 - 5.8 mmol/L`,
-      `HCT      36.4   30.3 - 52.3 %`,
-      `WBC      9.42   2.87 - 17.02 K/uL`,
-      `PLT      285    151 - 600 K/uL`,
+      `IDEXX VetConnect PLUS / ProCyte Dx & Catalyst One Laboratory Report`,
+      `Patient: ${petName} (Feline)   Date: 2026-12-22`,
+      `RBC       9.39   M/μL    6.54 - 12.20`,
+      `HCT       43.3   %       30.3 - 52.3`,
+      `HGB       14.0   g/dL    9.8 - 16.2`,
+      `MCV       46.1   fL      35.9 - 53.1`,
+      `MCH       14.9   pg      11.8 - 17.3`,
+      `MCHC      32.3   g/dL    28.1 - 35.8`,
+      `RDW       24.4   %       15.0 - 27.0`,
+      `%RETIC    0.2    %`,
+      `RETIC     18.5   K/μL    3.0 - 50.0`,
+      `RETIC-HGB 16.4   pg      15.3 - 22.9`,
+      `WBC       11.77  K/μL    2.87 - 17.02`,
+      `%NEU      60.8   %`,
+      `%LYM      26.7   %`,
+      `%MONO     3.8    %`,
+      `%EOS      7.9    %`,
+      `%BASO     0.8    %`,
+      `NEU       7.16   K/μL    1.48 - 10.29`,
+      `LYM       3.14   K/μL    0.92 - 6.88`,
+      `MONO      0.45   K/μL    0.05 - 0.67`,
+      `EOS       0.93   K/μL    0.17 - 1.57`,
+      `BASO      0.09   K/μL    0.01 - 0.26`,
+      `PLT       342    K/μL    151 - 600`,
+      `MPV       14.7   fL      11.4 - 21.6`,
+      `PDW       13.2   fL      9.0 - 19.0`,
+      `PCT       0.50   %       0.17 - 0.86`,
+      `SDMA      16     μg/dL   0 - 14      HIGH`,
+      `GLU       128    mg/dL   71 - 159`,
+      `CREA      2.5    mg/dL   0.8 - 2.4   HIGH`,
+      `BUN       39     mg/dL   16 - 36     HIGH`,
+      `TP        7.1    g/dL    5.7 - 8.9`,
+      `ALB       3.0    g/dL    2.3 - 3.9`,
+      `GLOB      4.1    g/dL    2.8 - 5.1`,
+      `ALT       48     U/L     12 - 130`,
+      `ALKP      62     U/L     14 - 111`,
+      `NA        157    mmol/L  150 - 165`,
+      `K         4.1    mmol/L  3.5 - 5.8`,
+      `CL        118    mmol/L  112 - 129`,
     ].join("\n");
   }
   return [
-    `IDEXX VetConnect PLUS / Catalyst One & ProCyte Dx Laboratory Report`,
-    `Patient: ${petName} (Canine)   Date: 2026-12-13`,
-    `GLU      108    74 - 143 mg/dL`,
-    `SDMA     11     0 - 14 ug/dL`,
-    `CREA     1.2    0.5 - 1.8 mg/dL`,
-    `BUN      19     7 - 27 mg/dL`,
-    `PHOS     4.4    2.5 - 6.8 mg/dL`,
-    `TP       6.8    5.2 - 8.2 g/dL`,
-    `ALB      3.3    2.3 - 4.0 g/dL`,
-    `ALT      158    10 - 125 U/L      HIGH`,
-    `ALKP     248    23 - 212 U/L      HIGH`,
-    `TBIL     0.4    0.0 - 0.9 mg/dL`,
-    `HCT      45.2   37.3 - 61.7 %`,
-    `WBC      11.3   5.05 - 16.76 K/uL`,
-    `PLT      310    148 - 484 K/uL`,
+    `IDEXX VetConnect PLUS / ProCyte Dx & Catalyst One Laboratory Report`,
+    `Patient: ${petName} (Canine)   Date: 2026-12-22`,
+    `RBC       7.47   M/μL    5.65 - 8.87`,
+    `HCT       52.4   %       37.3 - 61.7`,
+    `HGB       18.0   g/dL    13.1 - 20.5`,
+    `MCV       70.1   fL      61.6 - 73.5`,
+    `MCH       24.1   pg      21.2 - 25.9`,
+    `MCHC      34.4   g/dL    32.0 - 37.9`,
+    `RDW       17.1   %       13.6 - 21.7`,
+    `%RETIC    0.2    %`,
+    `RETIC     13.4   K/μL    10.0 - 110.0`,
+    `RETIC-HGB 24.0   pg      22.3 - 29.6`,
+    `WBC       12.68  K/μL    5.05 - 16.76`,
+    `%NEU      64.3   %`,
+    `%LYM      28.7   %`,
+    `%MONO     3.8    %`,
+    `%EOS      3.0    %`,
+    `%BASO     0.2    %`,
+    `NEU       8.16   K/μL    2.95 - 11.64`,
+    `LYM       3.64   K/μL    1.05 - 5.10`,
+    `MONO      0.48   K/μL    0.16 - 1.12`,
+    `EOS       0.38   K/μL    0.06 - 1.23`,
+    `BASO      0.02   K/μL    0.00 - 0.10`,
+    `PLT       309    K/μL    148 - 484`,
+    `MPV       12.0   fL      8.7 - 13.2`,
+    `PDW       12.7   fL      9.1 - 19.4`,
+    `PCT       0.37   %       0.14 - 0.46`,
+    `SDMA      11     μg/dL   0 - 14`,
+    `GLU       100    mg/dL   74 - 143`,
+    `CREA      1.0    mg/dL   0.5 - 1.8`,
+    `BUN       22     mg/dL   7 - 27`,
+    `TP        6.8    g/dL    5.2 - 8.2`,
+    `ALB       3.9    g/dL    2.3 - 4.0`,
+    `GLOB      3.0    g/dL    2.5 - 4.5`,
+    `ALT       38     U/L     10 - 125`,
+    `ALKP      96     U/L     23 - 212`,
   ].join("\n");
 }

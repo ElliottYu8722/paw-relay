@@ -249,7 +249,60 @@ export function IdexxBloodReportTable({
         </span>
       </div>
 
-      <div className="overflow-x-auto rounded-xl border border-slate-200/80">
+      {/* Mobile stacked red/green table so status badge & 3-zone range bar are always visible without horizontal clipping */}
+      <div className="sm:hidden rounded-xl border border-slate-200/80 overflow-hidden divide-y divide-slate-200/70 tabular-nums">
+        {metrics.map((m) => {
+          const status = evaluateMetricRangeStatus(m.value, m.refLow, m.refHigh);
+          const isNormal = status === "normal";
+          return (
+            <div
+              key={`mob-${m.code}-${m.name}`}
+              className={`px-3 py-2.5 space-y-1.5 box-border ${
+                isNormal ? "lab-row-normal bg-emerald-50/65" : "lab-row-abnormal bg-rose-50/90"
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="font-semibold text-xs text-slate-900 leading-snug">{m.name}</div>
+                  <div className="text-[10px] text-slate-500">
+                    {m.code}
+                    {m.category ? ` ・ ${m.category}` : ""}
+                  </div>
+                </div>
+                {isNormal ? (
+                  <span className="shrink-0 inline-flex items-center rounded-md bg-emerald-100/90 border border-emerald-300 px-2 py-0.5 text-[10px] font-semibold text-emerald-900">
+                    正常區間內
+                  </span>
+                ) : (
+                  <span className="shrink-0 inline-flex items-center rounded-md bg-rose-100 border border-rose-300 px-2 py-0.5 text-[10px] font-semibold text-rose-900">
+                    {status === "high" ? "↑ 高於參考區間" : "↓ 低於參考區間"}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <div
+                  className={`text-sm font-bold leading-none ${
+                    isNormal ? "text-emerald-900" : "text-rose-700"
+                  }`}
+                >
+                  {m.value}{" "}
+                  <span className="text-[11px] font-normal text-slate-500">{m.unit}</span>
+                </div>
+                {!compact ? (
+                  <IdexxVisualRangeBar value={m.value} refLow={m.refLow} refHigh={m.refHigh} />
+                ) : (
+                  <span className="text-[11px] text-slate-600 font-medium">
+                    參考：{m.refLow}–{m.refHigh} {m.unit}
+                  </span>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Desktop / tablet full 5-column table */}
+      <div className="hidden sm:block overflow-x-auto rounded-xl border border-slate-200/80">
         <table className="w-full text-left text-xs">
           <thead className="bg-slate-100/90 border-b border-slate-200/80 text-[11px] text-slate-600">
             <tr>

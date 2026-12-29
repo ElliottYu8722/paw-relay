@@ -4,6 +4,7 @@ import { INITIAL_PETS } from "../../data/demoData.ts";
 import { detectCategories, EMPTY_VITALS, evaluateTriageRuleEngine } from "../triageEngine.ts";
 import {
   analyzeComplaintWithAi,
+  buildTriageExtractionPrompt,
   generateAiHandoverSummary,
   hasComplaintEvidence,
   MAX_AI_EXTRA_CATEGORIES,
@@ -12,6 +13,26 @@ import {
 } from "./triageAssist.ts";
 
 const CAT = INITIAL_PETS[0]; // 布丁, male cat
+const DOG = { ...INITIAL_PETS[2], id: "test-dog-wangcai", name: "旺財", chronicConditions: [] };
+
+function evaluateFromSanitizedAi(
+  pet: typeof CAT,
+  complaintText: string,
+  rawAi: Record<string, unknown>
+) {
+  const extraction = sanitizeAiTriageExtraction(rawAi, pet, complaintText);
+  const handover = evaluateTriageRuleEngine({
+    pet,
+    activeMeds: [],
+    symptomText: complaintText,
+    category: extraction.categories[0] || "general",
+    extraCategories: extraction.categories.slice(1),
+    answers: extraction.precheckedAnswers,
+    vitals: { ...EMPTY_VITALS, ...extraction.precheckedVitals },
+    hasMedia: false,
+  });
+  return { extraction, handover };
+}
 
 test("analyzeComplaintWithAi parses symptoms, timeline, missing info, follow-ups, and whitelisted pre-checks", async () => {
   const res = await analyzeComplaintWithAi(
@@ -304,4 +325,441 @@ test("sanitizePreVisitOwnerText blocks veterinary DDx and Rx words", () => {
   );
   assert.doesNotMatch(out, /HCM|肺水腫|Pimobendan|1\.25mg/);
   assert.match(out, /注意呼吸起伏/);
+});
+
+test("colloquial 7 red-flag complaints stay RED via sanitizeAiTriageExtraction -> evaluateTriageRuleEngine with no owner overrides", () => {
+  const cases: {
+    label: string;
+    pet: typeof CAT;
+    complaint: string;
+    rawAi: Record<string, unknown>;
+    expectedAnswerKey?: [string, string];
+    expectedVitalKey?: [keyof typeof EMPTY_VITALS, string];
+  }[] = [
+    {
+      label: "1. 後腿站不起來用拖的",
+      pet: CAT,
+      complaint: "布丁後半夜開始後腿站不起來，用拖的",
+      rawAi: {
+        categories: ["paralysis_gait"],
+        precheckedAnswers: { limbScope: ["雙後肢無力或癱瘓"] },
+      },
+      expectedAnswerKey: ["limbScope", "雙後肢無力或癱瘓"],
+    },
+    {
+      label: "2. 痛到一直叫碰肚子就叫",
+      pet: DOG,
+      complaint: "旺財痛到一直叫，碰肚子就叫",
+      rawAi: {
+        categories: ["general"],
+        precheckedVitals: {
+          painResponse: ["持續劇烈哀嚎痛苦", "抗拒觸碰特定部位"],
+        },
+      },
+      expectedVitalKey: ["painResponse", "持續劇烈哀嚎痛苦"],
+    },
+    {
+      label: "3. 剛剛暈過去叫了好久才醒",
+      pet: DOG,
+      complaint: "旺財剛剛暈過去，叫了好久才醒",
+      rawAi: {
+        categories: ["seizure_neuro"],
+        precheckedAnswers: { neuroEvent: ["突發昏厥或步態搖晃"] },
+        precheckedVitals: { mentation: ["昏迷／意識喪失"] },
+      },
+      expectedVitalKey: ["mentation", "昏迷／意識喪失"],
+    },
+    {
+      label: "4. 貓嘴巴一直張開喘氣",
+      pet: CAT,
+      complaint: "布丁嘴巴一直張開喘氣",
+      rawAi: {
+        categories: ["respiratory"],
+        precheckedVitals: {
+          breathing: ["張口呼吸", "呼吸變快／胸腹起伏變大"],
+        },
+      },
+      expectedVitalKey: ["breathing", "張口呼吸"],
+    },
+    {
+      label: "5. 舌頭白白的",
+      pet: CAT,
+      complaint: "布丁舌頭白白的",
+      rawAi: {
+        categories: ["general"],
+        precheckedVitals: { mucousMembrane: ["牙齦蒼白發白"] },
+      },
+      expectedVitalKey: ["mucousMembrane", "牙齦蒼白發白"],
+    },
+    {
+      label: "6. 一直蹲砂盆都尿不出來",
+      pet: CAT,
+      complaint: "布丁一直蹲砂盆，都尿不出來",
+      rawAi: {
+        categories: ["urinary"],
+        precheckedAnswers: { urineVolume: ["完全無尿排出"] },
+      },
+      expectedAnswerKey: ["urineVolume", "完全無尿排出"],
+    },
+    {
+      label: "7. 從陽台掉下來",
+      pet: CAT,
+      complaint: "布丁從陽台掉下來",
+      rawAi: {
+        categories: ["trauma"],
+        precheckedAnswers: { traumaMechanism: ["高處墜樓或重物壓傷"] },
+      },
+      expectedAnswerKey: ["traumaMechanism", "高處墜樓或重物壓傷"],
+    },
+  ];
+
+  for (const tc of cases) {
+    const { extraction, handover } = evaluateFromSanitizedAi(tc.pet, tc.complaint, tc.rawAi);
+    assert.equal(handover.level, "red", `${tc.label} must evaluate to RED`);
+    if (tc.expectedAnswerKey) {
+      const [k, v] = tc.expectedAnswerKey;
+      assert.ok(
+        extraction.precheckedAnswers[k]?.includes(v),
+        `${tc.label} must retain precheckedAnswers.${k}=${v}`
+      );
+    }
+    if (tc.expectedVitalKey) {
+      const [k, v] = tc.expectedVitalKey;
+      assert.ok(
+        extraction.precheckedVitals[k]?.includes(v),
+        `${tc.label} must retain precheckedVitals.${k}=${v}`
+      );
+    }
+  }
+
+  // Also verify "碰肚子就叫" is retained in case 2 and dog open-mouth panting stays amber (unchanged rule)
+  const case2 = sanitizeAiTriageExtraction(
+    { precheckedVitals: { painResponse: ["持續劇烈哀嚎痛苦", "抗拒觸碰特定部位"] } },
+    DOG,
+    "旺財痛到一直叫，碰肚子就叫"
+  );
+  assert.ok(case2.precheckedVitals.painResponse?.includes("抗拒觸碰特定部位"));
+
+  const dogPant = evaluateFromSanitizedAi(DOG, "旺財嘴巴一直張開喘氣", {
+    categories: ["respiratory"],
+    precheckedVitals: { breathing: ["張口呼吸"] },
+  });
+  assert.equal(dogPant.handover.level, "amber", "dog open-mouth breathing alone remains amber");
+});
+
+test("colloquial synonyms for all 7 red-flag scenarios stay RED without owner overrides", () => {
+  const synonymCases: { pet: typeof CAT; complaint: string; rawAi: Record<string, unknown> }[] = [
+    {
+      pet: CAT,
+      complaint: "布丁後腳拖著走",
+      rawAi: { categories: ["paralysis_gait"], precheckedAnswers: { limbScope: ["雙後肢無力或癱瘓"] } },
+    },
+    {
+      pet: CAT,
+      complaint: "布丁兩隻後腿沒力",
+      rawAi: { categories: ["paralysis_gait"], precheckedAnswers: { limbScope: ["雙後肢無力或癱瘓"] } },
+    },
+    {
+      pet: DOG,
+      complaint: "旺財痛到哀嚎",
+      rawAi: { precheckedVitals: { painResponse: ["持續劇烈哀嚎痛苦"] } },
+    },
+    {
+      pet: DOG,
+      complaint: "旺財痛到一直哭叫",
+      rawAi: { precheckedVitals: { painResponse: ["持續劇烈哀嚎痛苦"] } },
+    },
+    {
+      pet: DOG,
+      complaint: "旺財剛剛昏過去",
+      rawAi: { categories: ["seizure_neuro"], precheckedVitals: { mentation: ["昏迷／意識喪失"] } },
+    },
+    {
+      pet: DOG,
+      complaint: "旺財昏厥後才醒",
+      rawAi: { categories: ["seizure_neuro"], precheckedVitals: { mentation: ["昏迷／意識喪失"] } },
+    },
+    {
+      pet: CAT,
+      complaint: "布丁嘴巴開開的喘",
+      rawAi: { categories: ["respiratory"], precheckedVitals: { breathing: ["張口呼吸"] } },
+    },
+    {
+      pet: CAT,
+      complaint: "布丁嘴巴張著喘氣",
+      rawAi: { categories: ["respiratory"], precheckedVitals: { breathing: ["張口呼吸"] } },
+    },
+    {
+      pet: CAT,
+      complaint: "布丁舌頭白白",
+      rawAi: { precheckedVitals: { mucousMembrane: ["牙齦蒼白發白"] } },
+    },
+    {
+      pet: CAT,
+      complaint: "布丁舌頭顏色很淡",
+      rawAi: { precheckedVitals: { mucousMembrane: ["牙齦蒼白發白"] } },
+    },
+    {
+      pet: CAT,
+      complaint: "布丁蹲貓砂一直蹲，沒看到尿尿",
+      rawAi: { categories: ["urinary"], precheckedAnswers: { urineVolume: ["完全無尿排出"] } },
+    },
+    {
+      pet: CAT,
+      complaint: "布丁尿不出來",
+      rawAi: { categories: ["urinary"], precheckedAnswers: { urineVolume: ["完全無尿排出"] } },
+    },
+    {
+      pet: CAT,
+      complaint: "布丁蹲砂盆沒尿",
+      rawAi: { categories: ["urinary"], precheckedAnswers: { urineVolume: ["完全無尿排出"] } },
+    },
+    {
+      pet: CAT,
+      complaint: "布丁從陽台摔下來",
+      rawAi: { categories: ["trauma"], precheckedAnswers: { traumaMechanism: ["高處墜樓或重物壓傷"] } },
+    },
+    {
+      pet: CAT,
+      complaint: "布丁從樓上掉下來",
+      rawAi: { categories: ["trauma"], precheckedAnswers: { traumaMechanism: ["高處墜樓或重物壓傷"] } },
+    },
+    {
+      pet: CAT,
+      complaint: "布丁從窗戶跌下去",
+      rawAi: { categories: ["trauma"], precheckedAnswers: { traumaMechanism: ["高處墜樓或重物壓傷"] } },
+    },
+  ];
+
+  for (const tc of synonymCases) {
+    const { handover } = evaluateFromSanitizedAi(tc.pet, tc.complaint, tc.rawAi);
+    assert.equal(handover.level, "red", `synonym "${tc.complaint}" must evaluate to RED`);
+  }
+});
+
+test("case 7 promotes trauma category when AI gives grounded traumaMechanism without category and exposes critical questions in general prompt", () => {
+  // Even when AI omits categories: ["trauma"], verified traumaMechanism promotes trauma -> RED
+  const balcony = evaluateFromSanitizedAi(CAT, "布丁從陽台掉下來", {
+    categories: [],
+    precheckedAnswers: { traumaMechanism: ["高處墜樓或重物壓傷"] },
+  });
+  assert.ok(balcony.extraction.categories.includes("trauma"));
+  assert.deepEqual(balcony.extraction.precheckedAnswers.traumaMechanism, ["高處墜樓或重物壓傷"]);
+  assert.equal(balcony.handover.level, "red");
+
+  // Unseen height-fall phrase where rule detectCategories falls back to ["general"]
+  const highPlatform = evaluateFromSanitizedAi(CAT, "布丁從高台摔落", {
+    categories: ["eye", "derm_allergy", "reproductive"],
+    precheckedAnswers: { traumaMechanism: ["高處墜樓或重物壓傷"] },
+  });
+  assert.equal(detectCategories("布丁從高台摔落")[0], "general");
+  assert.ok(highPlatform.extraction.categories.includes("trauma"));
+  assert.ok(highPlatform.extraction.categories.length <= 3, "AI extra category cap still applies");
+  assert.deepEqual(highPlatform.extraction.precheckedAnswers.traumaMechanism, ["高處墜樓或重物壓傷"]);
+  assert.equal(highPlatform.handover.level, "red");
+
+  // Rule categories are NEVER evicted when an answer-inferred category is promoted
+  const urinaryPlusFall = sanitizeAiTriageExtraction(
+    {
+      categories: ["eye", "derm_allergy", "reproductive"],
+      precheckedAnswers: { traumaMechanism: ["高處墜樓或重物壓傷"] },
+    },
+    CAT,
+    "布丁從高台摔落，現在蹲砂盆尿不出來"
+  );
+  assert.equal(urinaryPlusFall.categories[0], "urinary", "rule category stays first");
+  assert.ok(urinaryPlusFall.categories.includes("trauma"), "verified answer category promoted");
+  assert.equal(urinaryPlusFall.categories.length, 1 + MAX_AI_EXTRA_CATEGORIES);
+
+  // Prompt lists traumaMechanism both when rule detects trauma AND when rule falls back to general
+  const traumaPrompt = buildTriageExtractionPrompt(CAT, "布丁從陽台掉下來");
+  assert.match(traumaPrompt, /questionId="traumaMechanism"/);
+  const generalPrompt = buildTriageExtractionPrompt(CAT, "布丁今天怪怪的");
+  assert.match(generalPrompt, /questionId="traumaMechanism"/);
+  assert.match(generalPrompt, /questionId="urineVolume"/);
+  assert.match(generalPrompt, /questionId="limbScope"/);
+
+  // Ensure T03 rule categories stay unchanged ("後腿小擦傷" must not trigger paralysis_gait)
+  assert.deepEqual(
+    detectCategories("剛剛散步被機車擦撞到，現在站得起來外表只有後腿小擦傷，但一直發抖喘氣"),
+    ["trauma", "respiratory"]
+  );
+});
+
+test("negated symptoms are NOT prechecked and do NOT turn RED, while false-positive phrases stay blocked", () => {
+  const negCases: {
+    pet: typeof CAT;
+    complaint: string;
+    rawAi: Record<string, unknown>;
+    expectedLevel: "green" | "amber";
+    blockedVital?: [keyof typeof EMPTY_VITALS, string];
+    blockedAnswer?: [string, string];
+  }[] = [
+    {
+      pet: CAT,
+      complaint: "沒有發紫，牙齦粉紅",
+      rawAi: {
+        precheckedVitals: { mucousMembrane: ["黏膜發紫發紺", "牙齦粉紅正常"] },
+      },
+      expectedLevel: "green",
+      blockedVital: ["mucousMembrane", "黏膜發紫發紺"],
+    },
+    {
+      pet: CAT,
+      complaint: "沒有張口，呼吸正常",
+      rawAi: {
+        categories: ["respiratory"],
+        precheckedVitals: { breathing: ["張口呼吸", "呼吸平穩"] },
+      },
+      expectedLevel: "green",
+      blockedVital: ["breathing", "張口呼吸"],
+    },
+    {
+      pet: DOG,
+      complaint: "沒有昏迷，叫牠有反應",
+      rawAi: {
+        precheckedVitals: { mentation: ["昏迷／意識喪失", "極度虛弱／反應遲鈍"] },
+      },
+      expectedLevel: "green",
+      blockedVital: ["mentation", "昏迷／意識喪失"],
+    },
+    {
+      pet: DOG,
+      complaint: "沒有痛到叫",
+      rawAi: {
+        precheckedVitals: { painResponse: ["持續劇烈哀嚎痛苦"] },
+      },
+      expectedLevel: "green",
+      blockedVital: ["painResponse", "持續劇烈哀嚎痛苦"],
+    },
+    {
+      pet: CAT,
+      complaint: "沒喘，只是一直吐",
+      rawAi: {
+        categories: ["gi_distress", "respiratory"],
+        precheckedAnswers: { giFreq: ["頻繁發作 4 次以上"] },
+        precheckedVitals: { breathing: ["呼吸變快／胸腹起伏變大", "呼吸平穩"] },
+      },
+      expectedLevel: "amber",
+      blockedVital: ["breathing", "呼吸變快／胸腹起伏變大"],
+    },
+    {
+      pet: CAT,
+      complaint: "有尿尿，沒有尿血",
+      rawAi: {
+        categories: ["urinary"],
+        precheckedAnswers: { urineVolume: ["完全無尿排出"] },
+      },
+      expectedLevel: "green",
+      blockedAnswer: ["urineVolume", "完全無尿排出"],
+    },
+    {
+      pet: CAT,
+      complaint: "布丁毛一直掉下來，牙齒掉下來",
+      rawAi: {
+        categories: ["trauma"],
+        precheckedAnswers: { traumaMechanism: ["高處墜樓或重物壓傷"] },
+      },
+      expectedLevel: "green",
+      blockedAnswer: ["traumaMechanism", "高處墜樓或重物壓傷"],
+    },
+    {
+      pet: CAT,
+      complaint: "不確定有沒有發紫",
+      rawAi: {
+        precheckedVitals: { mucousMembrane: ["黏膜發紫發紺"] },
+      },
+      expectedLevel: "green",
+      blockedVital: ["mucousMembrane", "黏膜發紫發紺"],
+    },
+  ];
+
+  for (const tc of negCases) {
+    const { extraction, handover } = evaluateFromSanitizedAi(tc.pet, tc.complaint, tc.rawAi);
+    assert.equal(handover.level, tc.expectedLevel, `"${tc.complaint}" expected ${tc.expectedLevel}`);
+    if (tc.blockedVital) {
+      const [k, v] = tc.blockedVital;
+      assert.ok(
+        !extraction.precheckedVitals[k]?.includes(v),
+        `"${tc.complaint}" must NOT precheck vitals.${k}=${v}`
+      );
+    }
+    if (tc.blockedAnswer) {
+      const [k, v] = tc.blockedAnswer;
+      assert.ok(
+        !extraction.precheckedAnswers[k]?.includes(v),
+        `"${tc.complaint}" must NOT precheck answers.${k}=${v}`
+      );
+    }
+  }
+
+  // Infix negation checks
+  assert.equal(hasComplaintEvidence("黏膜發紫發紺", "牙齦沒有發紫"), false);
+  assert.equal(hasComplaintEvidence("張口呼吸", "嘴巴沒有張開"), false);
+  assert.equal(hasComplaintEvidence("牙齦蒼白發白", "舌頭沒有白白的"), false);
+});
+
+test("double negation, ambiguous denial, contrast clauses, and inherently negative symptoms preserve alerts", () => {
+  // Double negation: must keep breathing alert and must NOT precheck "呼吸平穩"
+  const doubleNeg = evaluateFromSanitizedAi(CAT, "不是沒有喘，是一直喘", {
+    categories: ["respiratory"],
+    precheckedVitals: { breathing: ["呼吸平穩", "呼吸變快／胸腹起伏變大"] },
+  });
+  assert.deepEqual(doubleNeg.extraction.precheckedVitals.breathing, ["呼吸變快／胸腹起伏變大"]);
+  assert.equal(doubleNeg.handover.level, "amber");
+
+  // Double negation alone without trailing clause still preserves alert
+  assert.equal(hasComplaintEvidence("呼吸變快／胸腹起伏變大", "不是沒有喘"), true);
+  assert.equal(hasComplaintEvidence("呼吸平穩", "不是沒有喘"), false);
+
+  // Ambiguous/hedged negation and degree-modified double negation keep alerts conservatively
+  assert.equal(hasComplaintEvidence("呼吸變快／胸腹起伏變大", "好像沒有喘"), true);
+  assert.equal(hasComplaintEvidence("呼吸變快／胸腹起伏變大", "沒有完全不喘"), true);
+  for (const phrase of [
+    "沒有完全不喘",
+    "不完全不喘",
+    "沒完全不喘",
+    "不是完全沒喘",
+    "並非完全不喘",
+  ]) {
+    const res = evaluateFromSanitizedAi(CAT, phrase, {
+      categories: ["respiratory"],
+      precheckedVitals: { breathing: ["呼吸平穩", "呼吸變快／胸腹起伏變大"] },
+    });
+    assert.deepEqual(
+      res.extraction.precheckedVitals.breathing,
+      ["呼吸變快／胸腹起伏變大"],
+      `"${phrase}" must keep abnormal breathing alert and drop normal option`
+    );
+    assert.equal(res.handover.level, "amber", `"${phrase}" must stay amber`);
+  }
+
+  // Genuine single negations remain strictly blocked
+  for (const denied of ["沒有喘", "沒喘", "不喘", "完全沒喘"]) {
+    assert.equal(
+      hasComplaintEvidence("呼吸變快／胸腹起伏變大", denied),
+      false,
+      `"${denied}" must NOT match abnormal breathing`
+    );
+  }
+
+  // Contrast clause: normal option pruned in favor of abnormal option in same vital field
+  const contrast = sanitizeAiTriageExtraction(
+    {
+      categories: ["respiratory"],
+      precheckedVitals: { breathing: ["呼吸平穩", "呼吸變快／胸腹起伏變大"] },
+    },
+    CAT,
+    "本來沒喘，現在一直喘"
+  );
+  assert.deepEqual(contrast.precheckedVitals.breathing, ["呼吸變快／胸腹起伏變大"]);
+
+  // Inherently negative symptom phrases must NEVER be harmed by negation handling
+  assert.equal(hasComplaintEvidence("精神低落／嗜睡", "不太想動"), true);
+  assert.equal(hasComplaintEvidence("精神低落／嗜睡", "不想動"), true);
+  assert.equal(hasComplaintEvidence("精神低落／嗜睡", "沒精神"), true);
+  assert.equal(hasComplaintEvidence("完全拒食或不喝水", "今天都不吃不喝"), true);
+  assert.equal(hasComplaintEvidence("完全無尿排出", "都尿不出來"), true);
+  assert.equal(hasComplaintEvidence("雙後肢無力或癱瘓", "後腿站不起來"), true);
+  assert.equal(hasComplaintEvidence("昏迷／意識喪失", "叫不醒"), true);
 });

@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { INITIAL_PETS } from "../../data/demoData.ts";
-import { EMPTY_VITALS, evaluateTriageRuleEngine } from "../triageEngine.ts";
+import { detectCategories, EMPTY_VITALS, evaluateTriageRuleEngine } from "../triageEngine.ts";
 import {
   analyzeComplaintWithAi,
   generateAiHandoverSummary,
+  MAX_AI_EXTRA_CATEGORIES,
   sanitizeAiTriageExtraction,
   sanitizePreVisitOwnerText,
 } from "./triageAssist.ts";
@@ -92,6 +93,9 @@ test("sanitizeAiTriageExtraction preserves rule-detected critical categories eve
   assert.ok(sanitized.categories.includes("trauma"));
   assert.ok(sanitized.categories.includes("toxin"));
   assert.ok(sanitized.categories.includes("gi_distress"));
+  // Rule categories come first
+  assert.equal(sanitized.categories[0], "trauma");
+  assert.equal(sanitized.categories[1], "toxin");
 
   // Disease names & drug names stripped from owner-facing output
   const allText = [
@@ -100,6 +104,93 @@ test("sanitizeAiTriageExtraction preserves rule-detected critical categories eve
     ...sanitized.followUpQuestions.map((q) => q.question),
   ].join(" ");
   assert.doesNotMatch(allText, /肺水腫|心臟病|心衰竭|Pimobendan|Furosemide|5mg|中毒/);
+});
+
+test("AI returning 4 unrelated categories NEVER evicts rule categories or downgrades T02/T04 RED to GREEN", async () => {
+  // T02: male cat urinary obstruction + AI hallucinates 4 completely unrelated categories
+  const t02Extraction = await analyzeComplaintWithAi(
+    {
+      pet: CAT,
+      complaintText: "凌晨一點半開始一直進出貓砂盆超過六次，每次蹲很久但完全尿不出來，還會低鳴舔肚子",
+    },
+    async () => ({
+      categories: ["eye", "derm_allergy", "reproductive", "foreign_body"],
+      extractedSymptoms: ["蹲砂盆"],
+      onsetTimeline: "凌晨 01:30",
+      missingInfo: [],
+      followUpQuestions: [],
+      precheckedAnswers: {},
+      precheckedVitals: {},
+    })
+  );
+  assert.equal(t02Extraction.categories[0], "urinary", "rule category `urinary` must stay first");
+  assert.equal(
+    t02Extraction.categories.length,
+    1 + MAX_AI_EXTRA_CATEGORIES,
+    "AI extra categories must be capped without dropping rule categories"
+  );
+  const t02Handover = evaluateTriageRuleEngine({
+    pet: CAT,
+    activeMeds: [],
+    symptomText: "凌晨一點半開始一直進出貓砂盆超過六次，每次蹲很久但完全尿不出來，還會低鳴舔肚子",
+    category: t02Extraction.categories[0],
+    extraCategories: t02Extraction.categories.slice(1),
+    answers: { urineVolume: ["完全無尿排出"], duration: ["1–6 小時"] },
+    vitals: { ...EMPTY_VITALS, painResponse: ["低鳴／弓背保護"] },
+    hasMedia: false,
+  });
+  assert.equal(t02Handover.level, "red");
+
+  // T04: cat acute hindlimb paralysis + AI hallucinates 4 completely unrelated categories
+  const t04Extraction = await analyzeComplaintWithAi(
+    {
+      pet: CAT,
+      complaintText: "十幾分鐘前突然慘叫，現在兩隻後腳完全站不起來用拖的，摸牠後腳肉墊冰冰的",
+    },
+    async () => ({
+      categories: ["eye", "derm_allergy", "reproductive", "gi_distress"],
+      extractedSymptoms: ["後腳無力"],
+      onsetTimeline: "十幾分鐘前",
+      missingInfo: [],
+      followUpQuestions: [],
+      precheckedAnswers: {},
+      precheckedVitals: {},
+    })
+  );
+  assert.equal(
+    t04Extraction.categories[0],
+    "paralysis_gait",
+    "rule category `paralysis_gait` must stay first"
+  );
+  assert.equal(t04Extraction.categories.length, 1 + MAX_AI_EXTRA_CATEGORIES);
+  const t04Handover = evaluateTriageRuleEngine({
+    pet: CAT,
+    activeMeds: [],
+    symptomText: "十幾分鐘前突然慘叫，現在兩隻後腳完全站不起來用拖的，摸牠後腳肉墊冰冰的",
+    category: t04Extraction.categories[0],
+    extraCategories: t04Extraction.categories.slice(1),
+    answers: {
+      limbScope: ["雙後肢無力或癱瘓"],
+      onsetSpeed: ["急性突發"],
+      pawPerfusion: ["肢端冰冷／蒼白發紫"],
+    },
+    vitals: { ...EMPTY_VITALS, painResponse: ["持續劇烈哀嚎痛苦"] },
+    hasMedia: false,
+  });
+  assert.equal(t04Handover.level, "red");
+
+  // Multi-system critical case with 5+ rule categories must keep ALL rule categories intact
+  const multiText = "剛剛被車撞到後腳癱瘓、抽搐、張口喘氣又吐血";
+  const expectedRuleCats = detectCategories(multiText);
+  const multiRule = sanitizeAiTriageExtraction(
+    { categories: ["eye", "reproductive", "derm_allergy", "foreign_body"] },
+    CAT,
+    multiText
+  );
+  for (const critical of expectedRuleCats) {
+    assert.ok(multiRule.categories.includes(critical), `must retain ${critical}`);
+  }
+  assert.equal(multiRule.categories.length, expectedRuleCats.length + MAX_AI_EXTRA_CATEGORIES);
 });
 
 test("analyzeComplaintWithAi gracefully falls back to local rules when AI is offline or throws", async () => {

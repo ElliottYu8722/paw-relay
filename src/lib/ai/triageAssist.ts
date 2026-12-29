@@ -211,10 +211,14 @@ ${vitalCatalog}
 }`;
 }
 
+export const MAX_AI_EXTRA_CATEGORIES = 2;
+
 /**
  * Validates and sanitizes raw AI JSON against the deterministic rule catalog and safety filter.
  * Ensures:
- * - Rule-detected high-risk categories are NEVER dropped by AI.
+ * - Rule-detected categories ALWAYS come first and are NEVER evicted or sliced away by AI.
+ * - Extra categories added by AI beyond rule categories are capped (`MAX_AI_EXTRA_CATEGORIES`)
+ *   so hallucinated categories cannot flood Step 2 or displace critical rule checks.
  * - Pre-checked answer IDs and vital values strictly match `triageEngine.ts`.
  * - Zero disease names or drug names leak into owner-facing text.
  */
@@ -231,16 +235,31 @@ export function sanitizeAiTriageExtraction(
       )
     : [];
 
-  // Union rule-detected + AI-detected categories so AI can ADD nuance but NEVER erase a rule category
-  const mergedSet = new Set<TriageCategory>();
-  for (const c of aiCategories) {
-    if (c !== "general") mergedSet.add(c);
-  }
+  // 1. Always preserve ALL non-general rule-detected categories first (never sliced!)
+  const preservedRuleCategories: TriageCategory[] = [];
+  const seen = new Set<TriageCategory>();
   for (const c of ruleCategories) {
-    if (c !== "general") mergedSet.add(c);
+    if (c !== "general" && !seen.has(c)) {
+      seen.add(c);
+      preservedRuleCategories.push(c);
+    }
   }
+
+  // 2. Append only a bounded number of additional AI categories beyond rule categories
+  const maxExtras = preservedRuleCategories.length > 0 ? MAX_AI_EXTRA_CATEGORIES : 3;
+  const aiExtraCategories: TriageCategory[] = [];
+  for (const c of aiCategories) {
+    if (c !== "general" && !seen.has(c)) {
+      seen.add(c);
+      aiExtraCategories.push(c);
+      if (aiExtraCategories.length >= maxExtras) break;
+    }
+  }
+
   const finalCategories: TriageCategory[] =
-    mergedSet.size > 0 ? Array.from(mergedSet).slice(0, 4) : ["general"];
+    preservedRuleCategories.length > 0 || aiExtraCategories.length > 0
+      ? [...preservedRuleCategories, ...aiExtraCategories]
+      : ["general"];
 
   // Whitelist precheckedAnswers against exact real questions for finalCategories
   const realQuestions = getMultiCategoryQuestions(finalCategories, pet);

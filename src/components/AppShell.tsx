@@ -251,6 +251,22 @@ export function AppShell() {
     if (session.role === "owner" || session.role === "vet") setMode(session.role);
   }, [session.role, setMode]);
 
+  useEffect(() => {
+    const root = document.documentElement;
+    const isProConsole =
+      session.ready &&
+      !session.gateOpen &&
+      (session.role === "clinic" || session.role === "vet");
+    if (isProConsole && session.role) {
+      root.dataset.workspaceRole = session.role;
+    } else {
+      delete root.dataset.workspaceRole;
+    }
+    return () => {
+      delete root.dataset.workspaceRole;
+    };
+  }, [session.ready, session.role, session.gateOpen]);
+
   const handleToggleTheme = () => {
     const next: ThemeChoice = themeChoice === "dark" ? "light" : "dark";
     setThemeChoice(next);
@@ -448,7 +464,7 @@ export function AppShell() {
           </div>
 
           {/* Right Controls (Decluttered) */}
-          <div className="flex items-center gap-1.5 sm:gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             {showWorkspace && roleChrome && (
               <>
                 <span

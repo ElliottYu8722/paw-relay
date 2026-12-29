@@ -1298,11 +1298,11 @@ export function VetWorkspaceView() {
       {!showingChart && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex rounded-xl bg-slate-200/70 p-1 text-xs">
+            <div className="inline-flex max-w-full overflow-x-auto no-scrollbar rounded-xl bg-slate-200/70 p-1 text-xs">
               <button
                 type="button"
                 onClick={() => setHomeTab("directory")}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 font-semibold transition ${
+                className={`shrink-0 inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 font-semibold transition ${
                   homeTab === "directory"
                     ? "bg-white text-slate-950 shadow-hairline"
                     : "text-slate-600 hover:text-slate-900"
@@ -1314,7 +1314,7 @@ export function VetWorkspaceView() {
               <button
                 type="button"
                 onClick={() => setHomeTab("inbox")}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 font-semibold transition ${
+                className={`shrink-0 inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 font-semibold transition ${
                   homeTab === "inbox"
                     ? "bg-white text-slate-950 shadow-hairline"
                     : "text-slate-600 hover:text-slate-900"
@@ -1331,7 +1331,7 @@ export function VetWorkspaceView() {
               <button
                 type="button"
                 onClick={() => setHomeTab("pubmed")}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 font-semibold transition ${
+                className={`shrink-0 inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 font-semibold transition ${
                   homeTab === "pubmed"
                     ? "bg-white text-slate-950 shadow-hairline"
                     : "text-slate-600 hover:text-slate-900"

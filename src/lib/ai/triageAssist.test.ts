@@ -663,15 +663,6 @@ test("negated symptoms are NOT prechecked and do NOT turn RED, while false-posit
       expectedLevel: "green",
       blockedAnswer: ["traumaMechanism", "高處墜樓或重物壓傷"],
     },
-    {
-      pet: CAT,
-      complaint: "不確定有沒有發紫",
-      rawAi: {
-        precheckedVitals: { mucousMembrane: ["黏膜發紫發紺"] },
-      },
-      expectedLevel: "green",
-      blockedVital: ["mucousMembrane", "黏膜發紫發紺"],
-    },
   ];
 
   for (const tc of negCases) {
@@ -711,6 +702,20 @@ test("double negation, ambiguous denial, contrast clauses, and inherently negati
   // Double negation alone without trailing clause still preserves alert
   assert.equal(hasComplaintEvidence("呼吸變快／胸腹起伏變大", "不是沒有喘"), true);
   assert.equal(hasComplaintEvidence("呼吸平穩", "不是沒有喘"), false);
+
+  // Uncertainty queries conservatively keep AI-proposed alerts and NEVER precheck normal options
+  const uncertainCyanosis = evaluateFromSanitizedAi(CAT, "不確定有沒有發紫", {
+    precheckedVitals: { mucousMembrane: ["黏膜發紫發紺", "牙齦粉紅正常"] },
+  });
+  assert.deepEqual(uncertainCyanosis.extraction.precheckedVitals.mucousMembrane, ["黏膜發紫發紺"]);
+  assert.equal(uncertainCyanosis.handover.level, "red");
+
+  assert.equal(hasComplaintEvidence("黏膜發紫發紺", "不確定舌頭有沒有發紫"), true);
+  assert.equal(hasComplaintEvidence("牙齦蒼白發白", "不知道牙齦有沒有白白的"), true);
+  assert.equal(hasComplaintEvidence("牙齦粉紅正常", "不知道牙齦有沒有粉紅"), false);
+  assert.equal(hasComplaintEvidence("呼吸變快／胸腹起伏變大", "不確定有沒有喘"), true);
+  assert.equal(hasComplaintEvidence("呼吸平穩", "不確定有沒有喘"), false);
+  assert.equal(hasComplaintEvidence("呼吸平穩", "不確定呼吸是否平穩"), false);
 
   // Ambiguous/hedged negation and degree-modified double negation keep alerts conservatively
   assert.equal(hasComplaintEvidence("呼吸變快／胸腹起伏變大", "好像沒有喘"), true);

@@ -107,20 +107,26 @@ const DOUBLE_NEG_CHUNK =
 
 /**
  * Safe in-clause bridge between a subject (e.g. 舌頭/嘴巴/後腿/牙齦) and a predicate:
- * allows non-negation modifiers OR an explicit double-negation chunk (e.g. 嘴巴不是沒有張開、嘴巴沒有完全不張開),
- * while rejecting single-negation bridges (e.g. 嘴巴沒有張開 / 牙齦沒有發紫).
+ * allows non-negation modifiers, explicit double-negation chunks (e.g. 嘴巴不是沒有張開、嘴巴沒有完全不張開),
+ * or uncertainty bridges (有沒有／有無), while rejecting single-negation bridges (e.g. 嘴巴沒有張開 / 牙齦沒有發紫).
  */
-const SAFE_GAP_3 = `(?:${DOUBLE_NEG_CHUNK}|[^，。！？、；沒無未不]){0,3}`;
-const SAFE_GAP_4 = `(?:${DOUBLE_NEG_CHUNK}|[^，。！？、；沒無未不]){0,4}`;
-const SAFE_GAP_5 = `(?:${DOUBLE_NEG_CHUNK}|[^，。！？、；沒無未不]){0,5}`;
-const SAFE_GAP_6 = `(?:${DOUBLE_NEG_CHUNK}|[^，。！？、；沒無未不]){0,6}`;
+const SAFE_GAP_3 = `(?:${DOUBLE_NEG_CHUNK}|有沒有|有無|[^，。！？、；沒無未不]){0,3}`;
+const SAFE_GAP_4 = `(?:${DOUBLE_NEG_CHUNK}|有沒有|有無|[^，。！？、；沒無未不]){0,4}`;
+const SAFE_GAP_5 = `(?:${DOUBLE_NEG_CHUNK}|有沒有|有無|[^，。！？、；沒無未不]){0,5}`;
+const SAFE_GAP_6 = `(?:${DOUBLE_NEG_CHUNK}|有沒有|有無|[^，。！？、；沒無未不]){0,6}`;
 
 const CLAUSE_SPLIT_RE =
   /[，,。！？!?;；、\n]+|(?=(?:但是|但|不過|可是|反而|卻|結果|後來|現在|只是))/;
 
-/** Pure uncertainty query ("不確定有沒有發紫", "不知道有沒有喘") -> owner did NOT confirm the symptom. */
-const PURE_UNCERTAIN_QUERY_PREFIX_RE =
-  /(?:不確定|不太確定|不知道|不清楚|看不出來|看不太出來|分不出來|沒辦法確認|無法確認)(?:有沒|是否|是不是)(?:有|在|一直|出現)?$/;
+/**
+ * Uncertainty query ("不確定有沒有發紫", "不知道舌頭有沒有發紫", "看不出來有沒有喘"):
+ * conservatively keep AI-proposed abnormal alerts so potential red flags are not silently dropped,
+ * while preventing normal/reassuring options from being prechecked.
+ */
+const UNCERTAIN_QUERY_PREFIX_RE =
+  /(?:(?:不確定|不太確定|不知道|不清楚|看不出來|看不太出來|分不出來|沒辦法確認|無法確認)[^，。！？、；沒無未不]{0,4}(?:有沒有|有沒|有無|是否|是不是)?|有沒有|有無|是不是)(?:有|在|一直|出現|很|太)?$/;
+
+const NORMAL_UNCERTAIN_INNER_RE = /(?:有沒有|有無|是否|是不是|正不正常)/;
 
 /** Double negation (including degree modifiers like "沒有完全不" / "不是完全沒") -> affirmative (keep warning). */
 const DOUBLE_NEG_PREFIX_RE = new RegExp(
@@ -422,15 +428,20 @@ const PRECHECK_EVIDENCE_RULES: Record<string, EvidenceRule> = {
 function isAbnormalMatchNegated(clause: string, matchIndex: number): boolean {
   const prefix = clause.slice(Math.max(0, matchIndex - 14), matchIndex);
   if (!prefix) return false;
-  if (PURE_UNCERTAIN_QUERY_PREFIX_RE.test(prefix)) return true;
+  if (UNCERTAIN_QUERY_PREFIX_RE.test(prefix)) return false;
   if (DOUBLE_NEG_PREFIX_RE.test(prefix)) return false;
   if (AMBIGUOUS_NEG_PREFIX_RE.test(prefix)) return false;
   return SINGLE_NEG_PREFIX_RE.test(prefix);
 }
 
-function isNormalMatchCancelled(clause: string, matchIndex: number): boolean {
-  const prefix = clause.slice(Math.max(0, matchIndex - 10), matchIndex);
+function isNormalMatchCancelled(clause: string, matchIndex: number, matchText: string): boolean {
+  if (NORMAL_UNCERTAIN_INNER_RE.test(matchText)) return true;
+  const prefix = clause.slice(Math.max(0, matchIndex - 14), matchIndex);
   if (!prefix) return false;
+  if ((matchText.startsWith("沒有") || matchText.startsWith("沒")) && prefix.endsWith("有")) {
+    return true;
+  }
+  if (UNCERTAIN_QUERY_PREFIX_RE.test(prefix)) return true;
   return NORMAL_CANCEL_PREFIX_RE.test(prefix);
 }
 
@@ -452,7 +463,7 @@ function matchesEvidenceWithNegation(rule: EvidenceRule, complaintText: string):
         continue;
       }
       if (rule.polarity === "normal") {
-        if (!isNormalMatchCancelled(clause, match.index)) return true;
+        if (!isNormalMatchCancelled(clause, match.index, match[0])) return true;
       } else {
         if (!isAbnormalMatchNegated(clause, match.index)) return true;
       }
